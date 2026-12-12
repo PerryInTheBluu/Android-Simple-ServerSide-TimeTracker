@@ -1,112 +1,110 @@
 # Caddy Reverse Proxy & Static Hosting Setup
 
-Diese Anleitung beschreibt die einmalige Einrichtung von Caddy auf dem Proxmox LXC Container (CT), um:
-1. Den FastAPI-Docker-Container (`127.0.0.1:8080`) sicher über das Tailnet per HTTPS bereitzustellen.
-2. Das statische Web-Dashboard (`website/`) performant direkt über Caddy mit Gzip/Zstandard auszuliefern.
+Diese Anleitung beschreibt die Einrichtung von Caddy auf dem Proxmox LXC Container **`ct-caddy`**, um:
+1. Das FastAPI-Backend auf **`ct-time` (`192.168.0.15:8080`)** per HTTPS (Cloudflare DNS-01 Challenge) im Tailnet bereitzustellen.
+2. Das Web-Dashboard (`website/index.html`) 24/7 für PC, Tablet und Laptop direkt über Caddy auszuliefern.
 
 ---
 
 ## 1. Architektur-Übersicht
 
 ```
-[ Tailscale Clients (S20, Tab S7+, Laptop) ]
+[ Clients im Tailnet (Handy, Tablet, Laptop, PC) ]
                     │
-                    ▼ (HTTPS: time.ts.piusdischinger.com)
-     ┌──────────────────────────────┐
-     │ Caddy Webserver (CT / Host)  │
-     └──────────────┬───────────────┘
+                    ▼ (HTTPS: https://time.ts.piusdischinger.com)
+     ┌───────────────────────────────────────────┐
+     │ ct-caddy (/usr/local/bin/caddy-cloudflare)│
+     │ TLS: dns cloudflare {env.CLOUDFLARE_API_TOKEN}
+     └──────────────┬────────────────────────────┘
                     │
          ┌──────────┴──────────┐
          │                     │
          ▼                     ▼
-    `/api/*`               `/*` (Web-App)
-[ Docker: FastAPI:8080 ]   [ /var/www/timetracker/index.html ]
+    `/api/*`               `/*` (Web-Dashboard)
+[ ct-time: 192.168.0.15:8080 ]   [ /var/www/timetracker/index.html ]
 ```
 
 ---
 
-## 2. Einmalige Caddy-Konfiguration
+## 2. Caddy-Konfiguration (`/etc/caddy/Caddyfile` auf `ct-caddy`)
 
-1. Öffne die Caddyfile auf dem CT:
-   ```bash
-   sudo nano /etc/caddy/Caddyfile
-   ```
+Auf `ct-caddy` läuft Caddy über das Custom-Binary `/usr/local/bin/caddy-cloudflare` mit `EnvironmentFile=/etc/caddy/cloudflare.env` (damit Paket-Updates das Cloudflare-DNS-Plugin nicht überschreiben).
 
-2. Füge den folgenden Block ein (oder ersetze den bestehenden Eintrag für `time.ts.piusdischinger.com`):
-   ```caddyfile
-   time.ts.piusdischinger.com {
-       tls {
-           get_certificate tailscale
-       }
+```caddyfile
+time.ts.piusdischinger.com {
+    tls {
+        dns cloudflare {env.CLOUDFLARE_API_TOKEN}
+    }
 
-       encode gzip zstd
+    encode gzip zstd
 
-       handle /api/* {
-           reverse_proxy 127.0.0.1:8080 {
-               header_up X-Real-IP {remote_host}
-               header_up X-Forwarded-For {remote_host}
-               header_up X-Forwarded-Proto {scheme}
-           }
-       }
+    header Strict-Transport-Security "max-age=15552000; includeSubDomains"
 
-       handle {
-           root * /var/www/timetracker
-           file_server
-           try_files {path} /index.html
-       }
+    handle /api/* {
+        reverse_proxy 192.168.0.15:8080 {
+            header_up X-Real-IP {remote_host}
+            header_up X-Forwarded-For {remote_host}
+            header_up X-Forwarded-Proto {scheme}
+        }
+    }
 
-       header {
-           X-Content-Type-Options nosniff
-           X-Frame-Options SAMEORIGIN
-           Referrer-Policy strict-origin-when-cross-origin
-       }
-   }
-   ```
+    handle {
+        root * /var/www/timetracker
+        file_server
+        try_files {path} /index.html
+    }
 
-3. Konfiguration prüfen:
-   ```bash
-   caddy validate --config /etc/caddy/Caddyfile
-   ```
+    header {
+        X-Content-Type-Options nosniff
+        X-Frame-Options SAMEORIGIN
+        Referrer-Policy strict-origin-when-cross-origin
+    }
+}
+```
 
-4. Caddy neu laden:
-   ```bash
-   sudo systemctl reload caddy
-   ```
+### Prüfen & Neuladen (auf `ct-caddy`)
+
+Wichtig: Zum Validieren **nicht** `/usr/bin/caddy` (Standard-Binary ohne Cloudflare-Plugin) aufrufen, sondern das Custom-Binary:
+
+```bash
+/usr/local/bin/caddy-cloudflare validate --config /etc/caddy/Caddyfile
+systemctl reload caddy
+```
 
 ---
 
 ## 3. Website-Dateien bereitstellen / aktualisieren
 
-Führe einfach das mitgelieferte Deployment-Skript aus:
+Vom Entwicklungs-PC aus die aktuelle `website/index.html` auf `ct-caddy` kopieren:
+
+```bash
+scp website/index.html root@<ip-von-caddy>:/var/www/timetracker/index.html
+```
+
+Beim ersten Mal zuvor auf `ct-caddy` das Verzeichnis anlegen und Rechte setzen:
+
+```bash
+mkdir -p /var/www/timetracker
+chown -R caddy:caddy /var/www/timetracker
+chmod -R 755 /var/www/timetracker
+```
+
+Alternativ auf `ct-caddy` selbst, falls das Repo dort lokal liegt:
 ```bash
 ./server/caddy/deploy_website.sh
 ```
 
-Alternativ manuell:
-```bash
-sudo mkdir -p /var/www/timetracker
-sudo cp website/index.html /var/www/timetracker/
-sudo chown -R caddy:caddy /var/www/timetracker
-sudo chmod -R 755 /var/www/timetracker
-```
-
 ---
 
-## 4. Docker Container starten (falls noch nicht aktiv)
+## 4. Verifikation
 
-Im Verzeichnis `server/`:
-```bash
-cd server
-docker compose up -d
-```
-
----
-
-## 5. Verifikation
-
-- **Web-Dashboard**: Im Browser `https://time.ts.piusdischinger.com` aufrufen. Das Dashboard öffnet sich sofort ohne Ladeverzögerung.
-- **API Health**: Im Browser oder per curl:
+- **Web-Dashboard:** `https://time.ts.piusdischinger.com` im Browser öffnen (PC, Tablet, Laptop).
+- **API Health (von `ct-caddy` oder PC):**
   ```bash
-  curl -k https://time.ts.piusdischinger.com/api/docs
+  curl -i https://time.ts.piusdischinger.com/api/docs
   ```
-- **Android App Sync**: In den App-Einstellungen unter *Synchronisierung* die URL `https://time.ts.piusdischinger.com` verwenden.
+- **API direkt auf `ct-time`:**
+  ```bash
+  curl -i http://192.168.0.15:8080/api/docs
+  ```
+- **Android App Sync:** In der App unter *Einstellungen → Synchronisierung → Server* `https://time.ts.piusdischinger.com` mit Benutzername & Passwort eintragen.

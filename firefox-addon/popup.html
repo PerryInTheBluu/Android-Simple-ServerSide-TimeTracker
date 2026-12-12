@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <title>Simple Time Tracker</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="app">
+    <header class="header">
+      <div class="brand">
+        <span class="brandDot" id="brandDot"></span>
+        <span class="brandTitle">Time Tracker</span>
+      </div>
+      <div class="headerActions">
+        <button id="openDashboardBtn" class="btn btnPrimary" title="Vollständiges Dashboard in neuem Tab öffnen">
+          Dashboard ↗
+        </button>
+        <button id="refreshBtn" class="btn btnIcon" title="Aktualisieren">↻</button>
+        <button id="settingsBtn" class="btn btnIcon" title="Verbindung &amp; Login">⚙</button>
+      </div>
+    </header>
+
+    <div id="errorBanner" class="errorBanner hidden"></div>
+
+    <!-- Einstellungen / Login (eingeklappt wenn konfiguriert) -->
+    <section id="settingsPanel" class="card settingsPanel hidden">
+      <div class="sectionTitle">Verbindung</div>
+      <label class="fieldLabel" for="serverUrlInput">Server-URL</label>
+      <input type="text" id="serverUrlInput" placeholder="https://time.ts.piusdischinger.com">
+
+      <div class="dividerText">Anmelden (holt Token automatisch)</div>
+      <div class="row2">
+        <input type="text" id="usernameInput" placeholder="Benutzername" autocomplete="username">
+        <input type="password" id="passwordInput" placeholder="Passwort" autocomplete="current-password">
+      </div>
+      <button id="loginBtn" class="btn btnAccent fullWidth">Anmelden &amp; Token speichern</button>
+
+      <div class="dividerText">oder Bearer-Token direkt einfügen</div>
+      <div class="rowToken">
+        <input type="password" id="tokenInput" placeholder="API-Token…">
+        <button id="saveTokenBtn" class="btn">Speichern</button>
+      </div>
+    </section>
+
+    <!-- Aktuell laufender Timer -->
+    <section id="currentCard" class="card currentCard">
+      <div id="runningView" class="runningView hidden">
+        <div class="runningInfo">
+          <div class="runningNameRow">
+            <span class="pulseDot"></span>
+            <span id="runningName" class="runningName">–</span>
+          </div>
+          <div id="runningMeta" class="runningMeta"></div>
+        </div>
+        <div class="runningRight">
+          <div id="runningClock" class="runningClock">00:00:00</div>
+          <button id="stopBtn" class="btn btnDanger">⏹ Stopp</button>
+        </div>
+      </div>
+      <div id="idleView" class="idleView">
+        <span>Kein Timer aktiv</span>
+        <span class="muted">Kachel anklicken zum Starten</span>
+      </div>
+    </section>
+
+    <!-- Schnellstart & Kacheln -->
+    <section id="tilesSection" class="tilesSection">
+      <div class="controlsBar">
+        <div class="offsets" id="offsetChips">
+          <button class="chip active" data-offset="0">Sofort</button>
+          <button class="chip" data-offset="5">-5m</button>
+          <button class="chip" data-offset="15">-15m</button>
+          <button class="chip" data-offset="30">-30m</button>
+        </div>
+        <input type="text" id="commentInput" class="commentInput" placeholder="Notiz…">
+      </div>
+      <div id="tilesGrid" class="tilesGrid"></div>
+    </section>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>

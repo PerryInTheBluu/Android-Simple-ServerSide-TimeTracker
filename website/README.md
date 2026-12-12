@@ -1,27 +1,41 @@
-# Stundenplan-Auswertung (Website)
+# Stundenplan-Auswertung & Live-Dashboard (Website)
 
-Lokale Weboberfläche zur Analyse der Uni-Daten (Anwesenheit, Stunden pro
-Fach, Vorbereitungen) auf großen Bildschirmen. Läuft komplett lokal auf
-dem Laptop/PC, der Server muss dafür nicht angepasst werden.
+Weboberfläche zur Live-Zeiterfassung und Analyse der Uni-Daten (Anwesenheit, Stunden pro Fach, Vorbereitungen) auf PC, Laptop und Tablet.
 
-## Start
+## Betrieb
 
-    python3 serve.py
+### Option A: Dauerhaft 24/7 über Caddy (empfohlen für PC, Tablet & Laptop)
 
-Dann im Browser öffnen: http://127.0.0.1:8765
+`index.html` wird statisch von `ct-caddy` unter `/var/www/timetracker/index.html` ausgeliefert, während `/api/*` an `ct-time` (`192.168.0.15:8080`) weitergeleitet wird (siehe [`../server/caddy/README.md`](../server/caddy/README.md)).
 
-- API-Token eintragen (gleiches Token wie in der App-Konfiguration),
-  es wird nur lokal im Browser gespeichert.
-- Zeitraum einstellen (Standard: ältester Eintrag bis heute) und
-  „Laden" drücken.
+- Im Browser öffnen: `https://time.ts.piusdischinger.com`
+- Aktualisieren vom PC aus:
+  ```bash
+  scp website/index.html root@<ip-von-caddy>:/var/www/timetracker/index.html
+  ```
 
-Optional:
+### Option B: Lokal auf dem PC via `serve.py`
 
-    python3 serve.py --port 9000 --server https://<eigene-server-url>
+```bash
+cd website
+python3 serve.py --server http://192.168.0.15:8080
+# oder: python3 serve.py --server https://time.ts.piusdischinger.com
+```
 
-`serve.py` serviert die Seite und leitet `/api/…`-Anfragen an den
-Time-Tracker-Server weiter — dadurch ist keine CORS-Freigabe auf dem
-Server nötig. Nur Python-Standardbibliothek, keine Abhängigkeiten.
+Dann im Browser öffnen: `http://127.0.0.1:8765`
+
+`serve.py` serviert die Seite lokal und leitet `/api/…`-Anfragen an den Time-Tracker-Server weiter — dadurch ist keine CORS-Freigabe auf dem Server nötig. Nur Python-Standardbibliothek, keine Abhängigkeiten.
+
+## Anmeldung (API-Token)
+
+- API-Token per `curl` abrufen (falls noch nicht vorhanden):
+  ```bash
+  curl -X POST https://time.ts.piusdischinger.com/api/auth/login \
+    -H 'Content-Type: application/json' \
+    -d '{"username": "pius", "password": "..."}'
+  ```
+- Den Wert von `"access_token"` oben in das Feld **Bearer Token eingeben** einfügen (wird nur lokal im Browser gespeichert) und **↻** klicken.
+- Zeitraum einstellen (Standard: ältester Eintrag bis heute) und **Laden** drücken.
 
 ## Was gezeigt wird
 
@@ -35,12 +49,16 @@ Server nötig. Nur Python-Standardbibliothek, keine Abhängigkeiten.
   Fortschrittsbalken gegen das Stundenziel (inkl. ECTS-Schätzung,
   1 ECTS = 30 h).
 - **Alle Aktivitäten**: Stunden und Anteil je Aktivität.
-- **1-Klick Kacheln (Live-Tracking ohne Dropdowns)**:
+- **1-Klick Kacheln (Live-Tracking ohne Dropdowns) & Sortierung**:
   Alle aktiven Aktivitäten werden als übersichtliche Kacheln dargestellt.
   Ein Klick auf eine Kachel startet die Aktivität sofort (oder wechselt
   direkt dorthin, falls bereits ein Timer läuft). Ein Klick auf die
   laufende Kachel stoppt die Erfassung sofort (1-Klick Stop). Jede Kachel
   zeigt die heute getrackte Dauer des jeweiligen Fachs.
+  Über das Sortier-Menü (`Manuell`, `Name`, `Farbe`) und **`⇅ Anordnen`**
+  lassen sich die Kacheln per Drag & Drop (PC) oder **◀ / ▶**-Buttons
+  (Tablet/Touch) neu ordnen; **`✓ Fertig`** speichert die `sort_order`
+  via `PATCH /api/activities/{id}` dauerhaft auf dem Server.
 - **Max. 2-Klick Start mit Offset oder Notiz**:
   Vor dem Klick auf eine Kachel kann per Schnell-Chip ein Start-Offset
   gewählt werden (`Sofort`, `vor 5m`, `vor 15m`, `vor 30m`) sowie eine

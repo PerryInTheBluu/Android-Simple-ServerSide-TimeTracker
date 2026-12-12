@@ -1,29 +1,28 @@
 # Caddy Configuration for TimeTracker
 # Domain: time.ts.piusdischinger.com
 # Architecture:
-#   - Caddy is the Tailscale Node on the host/CT
-#   - API runs in Docker container on 127.0.0.1:8080
-#   - Static website is served directly by Caddy for maximum performance
+#   - ct-caddy: Caddy (caddy-cloudflare) with Cloudflare DNS-01 TLS + static webroot
+#   - ct-time (192.168.0.15): FastAPI + PostgreSQL in Docker Compose on 192.168.0.15:8080
 
 time.ts.piusdischinger.com {
-    # Tailscale TLS certificate (or automatic TLS)
     tls {
-        get_certificate tailscale
+        dns cloudflare {env.CLOUDFLARE_API_TOKEN}
     }
 
-    # Enable compression for faster mobile and web loading
     encode gzip zstd
 
-    # Route 1: Forward all API calls to the FastAPI backend
+    header Strict-Transport-Security "max-age=15552000; includeSubDomains"
+
+    # Route 1: Forward all API & WebSocket calls to the FastAPI backend on ct-time
     handle /api/* {
-        reverse_proxy 127.0.0.1:8080 {
+        reverse_proxy 192.168.0.15:8080 {
             header_up X-Real-IP {remote_host}
             header_up X-Forwarded-For {remote_host}
             header_up X-Forwarded-Proto {scheme}
         }
     }
 
-    # Route 2: Serve the static Single Page Application (HTML, JS, CSS)
+    # Route 2: Serve the interactive Single Page Application (website/index.html)
     handle {
         root * /var/www/timetracker
         file_server

@@ -106,6 +106,13 @@ tr:last-child td { border-bottom: 0; }
 .tileTitle, .tileCompactTitle { font-size: 13px; font-weight: 600; color: var(--text); display: flex; align-items: center; gap: 6px; word-break: break-word; }
 .tileSub, .tileCompactSub { font-size: 11px; color: var(--muted); margin-top: 4px; display: flex; justify-content: space-between; align-items: center; }
 .tileRunningBadge { font-size: 11px; font-weight: 700; color: var(--green); font-family: ui-monospace, SFMono-Regular, monospace; }
+.tile.reordering { cursor: grab; border-style: dashed; }
+.tile.reordering:hover { transform: none; }
+.tile.dragOver { border-color: var(--accent) !important; box-shadow: 0 0 0 2px var(--accent) inset; }
+.tileReorderControls { display: flex; gap: 4px; align-items: center; }
+.tileMoveBtn { background: var(--chip); color: var(--text); border: 1px solid var(--line); border-radius: 5px; padding: 1px 6px; font-size: 11px; cursor: pointer; line-height: 1.4; }
+.tileMoveBtn:hover { background: var(--card); border-color: var(--accent); }
+.tileMoveBtn:disabled { opacity: 0.3; cursor: default; }
 
 /* Tracking Split View (1-Day vs Week) */
 .trackingSplit { display: grid; grid-template-columns: 1fr 340px; gap: 16px; align-items: start; }
@@ -349,12 +356,22 @@ tr:last-child td { border-bottom: 0; }
           <h2 style="margin:0;font-size:15px;font-weight:600">Aktivität aufzeichnen</h2>
           <input type="text" id="tileCommentInput" placeholder="Notiz (optional)…" style="width:120px;padding:5px 8px;font-size:12px">
         </div>
-        <div style="display:flex;align-items:center;gap:4px;margin-bottom:10px">
-          <span style="font-size:11px;color:var(--muted);margin-right:2px">Start:</span>
-          <button class="offsetChip on" id="off0">Sofort</button>
-          <button class="offsetChip" id="off5">vor 5m</button>
-          <button class="offsetChip" id="off15">vor 15m</button>
-          <button class="offsetChip" id="off30">vor 30m</button>
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:10px">
+          <div style="display:flex;align-items:center;gap:4px">
+            <span style="font-size:11px;color:var(--muted);margin-right:2px">Start:</span>
+            <button class="offsetChip on" id="off0">Sofort</button>
+            <button class="offsetChip" id="off5">vor 5m</button>
+            <button class="offsetChip" id="off15">vor 15m</button>
+            <button class="offsetChip" id="off30">vor 30m</button>
+          </div>
+          <div style="display:flex;align-items:center;gap:4px">
+            <select id="tileSortMode" onchange="onTileSortModeChange(this.value)" title="Sortierung der Kacheln" style="padding:3px 6px;font-size:11px;border-radius:6px;background:var(--chip);color:var(--text);border:1px solid var(--line)">
+              <option value="manual">Manuell</option>
+              <option value="name">Name</option>
+              <option value="color">Farbe</option>
+            </select>
+            <button class="offsetChip" id="tileReorderBtn" onclick="toggleTileReorderMode()" title="Kachel-Reihenfolge anpassen">⇅ Anordnen</button>
+          </div>
         </div>
 
         <!-- Hidden fallback controls for compatibility -->
@@ -580,7 +597,7 @@ tr:last-child td { border-bottom: 0; }
     <div class="settingsSection">
       <h3>Daten-Export</h3>
       <div class="small muted" style="margin-bottom:6px">Exportiere alle berechneten Daten, Termine und Notizen als CSV.</div>
-      <button id="csv" style="background:#333;color:var(--text);padding:8px 16px">📥 CSV herunterladen</button>
+      <button id="csv" style="background:var(--chip);color:var(--text);border:1px solid var(--line);padding:8px 16px">📥 CSV herunterladen</button>
     </div>
 
     <div class="settingsSection" style="margin-bottom:0">
@@ -849,14 +866,25 @@ let chartMode = localStorage.getItem("tt_chart_mode") || "day";
 
 // Theme: auto follows the system, dark and light are manual.
 let theme = localStorage.getItem("tt_theme") || "auto";
+const systemLightQuery = typeof window !== "undefined" && window.matchMedia
+  ? window.matchMedia("(prefers-color-scheme: light)")
+  : null;
 function applyTheme() {
-  document.documentElement.setAttribute("data-theme", theme);
+  const effective = theme === "auto"
+    ? (systemLightQuery && systemLightQuery.matches ? "light" : "dark")
+    : theme;
+  document.documentElement.setAttribute("data-theme", effective);
   $("theme").textContent = theme === "auto" ? "Design: Auto" : theme === "dark" ? "Design: Dunkel" : "Design: Hell";
 }
 function nextTheme() {
   theme = theme === "auto" ? "dark" : theme === "dark" ? "light" : "auto";
   localStorage.setItem("tt_theme", theme);
   applyTheme();
+}
+if (systemLightQuery && systemLightQuery.addEventListener) {
+  systemLightQuery.addEventListener("change", () => {
+    if (theme === "auto") applyTheme();
+  });
 }
 applyTheme();
 
@@ -974,11 +1002,168 @@ function findActivity(id) {
   return null;
 }
 
+let TILE_SORT_MODE = (typeof localStorage !== "undefined" && localStorage.getItem("tt_tile_sort_mode")) || "manual";
+let TILE_REORDER_MODE = false;
+let TILE_DRAG_ID = null;
+let TILE_REORDER_SNAPSHOT = null;
+
+function sortActivitiesForTiles(activities) {
+  const mode = TILE_SORT_MODE || "manual";
+  const activeList = [...(activities || [])].filter((a) => !a.archived);
+  if (mode === "color") {
+    return activeList.sort((a, b) => ((a.color_id || 0) - (b.color_id || 0)) || a.name.localeCompare(b.name));
+  }
+  if (mode === "name") {
+    return activeList.sort((a, b) => a.name.localeCompare(b.name));
+  }
+  return activeList.sort((a, b) => ((a.sort_order ?? 0) - (b.sort_order ?? 0)) || a.name.localeCompare(b.name));
+}
+
+function syncTileSortControls() {
+  const sel = $("tileSortMode");
+  if (sel && sel.value !== TILE_SORT_MODE) sel.value = TILE_SORT_MODE;
+  const btn = $("tileReorderBtn");
+  if (btn) {
+    if (TILE_REORDER_MODE) btn.classList.add("on");
+    else btn.classList.remove("on");
+    btn.textContent = TILE_REORDER_MODE ? "✓ Fertig" : "⇅ Anordnen";
+  }
+}
+
+function onTileSortModeChange(mode) {
+  TILE_SORT_MODE = mode || "manual";
+  try { localStorage.setItem("tt_tile_sort_mode", TILE_SORT_MODE); } catch (e) {}
+  if (TILE_SORT_MODE !== "manual" && TILE_REORDER_MODE) {
+    TILE_REORDER_MODE = false;
+    TILE_REORDER_SNAPSHOT = null;
+  }
+  syncTileSortControls();
+  populateTimerActivities(DATA ? active(DATA.activities) : undefined);
+}
+
+async function toggleTileReorderMode() {
+  if (!TILE_REORDER_MODE) {
+    TILE_SORT_MODE = "manual";
+    try { localStorage.setItem("tt_tile_sort_mode", "manual"); } catch (e) {}
+    const ordered = sortActivitiesForTiles(DATA ? active(DATA.activities) : []);
+    TILE_REORDER_SNAPSHOT = {};
+    ordered.forEach((a) => { TILE_REORDER_SNAPSHOT[a.id] = a.sort_order ?? 0; });
+    TILE_REORDER_MODE = true;
+    syncTileSortControls();
+    renderActivityTiles();
+    return;
+  }
+  TILE_REORDER_MODE = false;
+  syncTileSortControls();
+  renderActivityTiles();
+  await saveTileSortOrders();
+}
+
+function applyTileOrderList(orderedIds) {
+  const activities = DATA ? active(DATA.activities) : [];
+  const byId = {};
+  for (const a of activities) byId[a.id] = a;
+  orderedIds.forEach((id, idx) => {
+    if (byId[id]) byId[id].sort_order = idx;
+  });
+  try { localStorage.setItem("tt_cached_activities", JSON.stringify(activities)); } catch (e) {}
+  renderActivityTiles(activities);
+}
+
+function moveTileOrder(actId, delta) {
+  const ordered = sortActivitiesForTiles(DATA ? active(DATA.activities) : []);
+  const idx = ordered.findIndex((a) => a.id === actId);
+  const targetIdx = idx + delta;
+  if (idx < 0 || targetIdx < 0 || targetIdx >= ordered.length) return;
+  const ids = ordered.map((a) => a.id);
+  const [moved] = ids.splice(idx, 1);
+  ids.splice(targetIdx, 0, moved);
+  applyTileOrderList(ids);
+}
+
+function onTileDragStart(ev, actId) {
+  if (!TILE_REORDER_MODE) return;
+  TILE_DRAG_ID = actId;
+  if (ev.dataTransfer) {
+    ev.dataTransfer.effectAllowed = "move";
+    ev.dataTransfer.setData("text/plain", actId);
+  }
+}
+
+function onTileDragOver(ev, el) {
+  if (!TILE_REORDER_MODE || !TILE_DRAG_ID) return;
+  ev.preventDefault();
+  if (el) el.classList.add("dragOver");
+}
+
+function onTileDragLeave(el) {
+  if (el) el.classList.remove("dragOver");
+}
+
+function onTileDrop(ev, targetId, el) {
+  if (el) el.classList.remove("dragOver");
+  if (!TILE_REORDER_MODE || !TILE_DRAG_ID || TILE_DRAG_ID === targetId) return;
+  ev.preventDefault();
+  const ordered = sortActivitiesForTiles(DATA ? active(DATA.activities) : []);
+  const ids = ordered.map((a) => a.id);
+  const fromIdx = ids.indexOf(TILE_DRAG_ID);
+  const toIdx = ids.indexOf(targetId);
+  if (fromIdx >= 0 && toIdx >= 0) {
+    const [moved] = ids.splice(fromIdx, 1);
+    ids.splice(toIdx, 0, moved);
+    applyTileOrderList(ids);
+  }
+  TILE_DRAG_ID = null;
+}
+
+async function saveTileSortOrders() {
+  const token = $("token") ? $("token").value.trim() : "";
+  const activities = DATA ? active(DATA.activities) : [];
+  const snap = TILE_REORDER_SNAPSHOT || {};
+  TILE_REORDER_SNAPSHOT = null;
+  const changed = sortActivitiesForTiles(activities).filter((a) => (a.sort_order ?? 0) !== snap[a.id]);
+  if (!changed.length || !token) return;
+  const nowIso = new Date().toISOString();
+  try {
+    await Promise.all(changed.map(async (act) => {
+      const body = {
+        id: act.id,
+        name: act.name,
+        color: act.color || "",
+        color_id: act.color_id ?? 0,
+        icon: act.icon || "",
+        sort_order: act.sort_order ?? 0,
+        archived: !!act.archived,
+        parent_activity_id: act.parent_activity_id || null,
+        category: act.category || "",
+        goal_seconds_per_week: act.goal_seconds_per_week ?? 0,
+        goal_seconds_total: act.goal_seconds_total ?? 0,
+        goal_days_per_month: act.goal_days_per_month ?? 0,
+        updated_at: nowIso,
+      };
+      const res = await fetch("/api/activities/" + encodeURIComponent(act.id), {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + token,
+        },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) throw new Error(res.status + " " + (await res.text()));
+      act.updated_at = nowIso;
+    }));
+    showUndoToast("Kachel-Reihenfolge gespeichert.", false);
+  } catch (e) {
+    showError("Reihenfolge konnte nicht gespeichert werden: " + e.message);
+  }
+}
+
 function renderActivityTiles(activities) {
+  syncTileSortControls();
   const container = $("activityTiles");
   if (!container) return;
   const list = activities || (DATA ? active(DATA.activities) : []);
-  const sorted = [...list].filter((a) => !a.archived).sort((a, b) => a.name.localeCompare(b.name));
+  const sorted = sortActivitiesForTiles(list);
   if (!sorted.length) {
     container.innerHTML = "<div class='muted small' style='padding:10px 0'>Keine aktiven Aktivitäten geladen. Bitte oben „↻“ klicken.</div>";
     return;
@@ -988,7 +1173,8 @@ function renderActivityTiles(activities) {
   const currentActId = CURRENT_TIMER && CURRENT_TIMER.running && CURRENT_TIMER.entry ? CURRENT_TIMER.entry.activity_id : null;
 
   let html = "";
-  for (const act of sorted) {
+  for (let i = 0; i < sorted.length; i++) {
+    const act = sorted[i];
     const isRunning = currentActId === act.id;
     const color = activityColor(act);
     const icon = getActivityIcon(act);
@@ -996,18 +1182,35 @@ function renderActivityTiles(activities) {
     const durText = formatDuration(secs);
 
     const activeClass = isRunning ? " active" : "";
+    const reorderClass = TILE_REORDER_MODE ? " reordering" : "";
     const borderStyle = isRunning
       ? "style=\"border-left-color:" + color + ";border-color:" + color + ";box-shadow:0 0 14px " + color + "55\""
       : "style=\"border-left-color:" + color + "\"";
 
-    html += "<div class=\"tile" + activeClass + "\" " + borderStyle + " onclick=\"handleTileClick('" + act.id + "')\" title=\"" + (isRunning ? "Klick zum Stoppen" : "Starten: " + escapeHtml(act.name)) + "\">";
+    if (TILE_REORDER_MODE) {
+      html += "<div class=\"tile" + activeClass + reorderClass + "\" " + borderStyle
+        + " draggable=\"true\""
+        + " ondragstart=\"onTileDragStart(event, '" + act.id + "')\""
+        + " ondragover=\"onTileDragOver(event, this)\""
+        + " ondragleave=\"onTileDragLeave(this)\""
+        + " ondrop=\"onTileDrop(event, '" + act.id + "', this)\""
+        + " title=\"Ziehen oder Pfeile nutzen zum Sortieren\">";
+    } else {
+      html += "<div class=\"tile" + activeClass + "\" " + borderStyle + " onclick=\"handleTileClick('" + act.id + "')\" title=\"" + (isRunning ? "Klick zum Stoppen" : "Starten: " + escapeHtml(act.name)) + "\">";
+    }
     html += "<div class=\"tileTitle\">";
     html += "<span style=\"font-size:16px;line-height:1\">" + icon + "</span>";
     html += "<span>" + escapeHtml(act.name) + "</span>";
     html += "</div>";
 
     html += "<div class=\"tileSub\">";
-    if (isRunning) {
+    if (TILE_REORDER_MODE) {
+      html += "<span class=\"muted\">#" + (i + 1) + "</span>";
+      html += "<span class=\"tileReorderControls\">"
+        + "<button class=\"tileMoveBtn\" onclick=\"event.stopPropagation();moveTileOrder('" + act.id + "', -1)\"" + (i === 0 ? " disabled" : "") + " title=\"Nach vorne\">◀</button>"
+        + "<button class=\"tileMoveBtn\" onclick=\"event.stopPropagation();moveTileOrder('" + act.id + "', 1)\"" + (i === sorted.length - 1 ? " disabled" : "") + " title=\"Nach hinten\">▶</button>"
+        + "</span>";
+    } else if (isRunning) {
       const elapsed = CURRENT_TIMER && CURRENT_TIMER.entry ? Math.max(0, Math.floor((Date.now() - new Date(CURRENT_TIMER.entry.started_at).getTime()) / 1000)) : 0;
       html += "<span class=\"tileRunningBadge\" style=\"color:" + color + "\"><span id=\"tileLiveClock_" + act.id + "\">" + formatElapsedSeconds(elapsed) + "</span></span>";
     } else {
@@ -1052,7 +1255,7 @@ function populateTimerActivities(activities) {
   if (!select) return;
   const currentVal = select.value;
   let html = '<option value="">Aktivität wählen…</option>';
-  const sorted = [...(activities || [])].filter((a) => !a.archived).sort((a, b) => a.name.localeCompare(b.name));
+  const sorted = sortActivitiesForTiles(activities);
   for (const act of sorted) {
     html += `<option value="${act.id}">${act.name}</option>`;
   }

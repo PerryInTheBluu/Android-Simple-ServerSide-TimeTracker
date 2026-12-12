@@ -1,0 +1,394 @@
+:root {
+  --bg: #11151c;
+  --card: #1a202c;
+  --card2: #222a38;
+  --hover: #283142;
+  --line: #2d3748;
+  --text: #e2e8f0;
+  --muted: #94a3b8;
+  --accent: #d4a84f;
+  --green: #7bb661;
+  --red: #e06c75;
+  --error-text: #fca5a5;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #ffffff;
+    --card: #f8fafc;
+    --card2: #f1f5f9;
+    --hover: #e2e8f0;
+    --line: #cbd5e1;
+    --text: #1e293b;
+    --muted: #64748b;
+    --accent: #5d8a35;
+    --green: #4d8a35;
+    --red: #b04343;
+    --error-text: #991b1b;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.app {
+  width: min(396px, 100vw);
+  max-height: 550px;
+  display: flex;
+  flex-direction: column;
+  padding: 12px;
+  gap: 10px;
+}
+
+.hidden {
+  display: none !important;
+}
+
+.muted {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+/* Header */
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+  font-size: 14px;
+}
+
+.brandDot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.brandDot.active {
+  background: var(--green);
+  box-shadow: 0 0 8px var(--green);
+}
+
+.headerActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Buttons & Inputs */
+.btn {
+  background: var(--card2);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.btn:hover {
+  background: var(--hover);
+  border-color: #64748b;
+}
+
+.btnIcon {
+  padding: 5px 8px;
+}
+
+.btnPrimary {
+  background: rgba(212, 168, 79, 0.16);
+  color: var(--accent);
+  border-color: rgba(212, 168, 79, 0.45);
+}
+
+.btnPrimary:hover {
+  background: rgba(212, 168, 79, 0.26);
+  border-color: var(--accent);
+}
+
+.btnAccent {
+  background: var(--accent);
+  color: #111;
+  border-color: var(--accent);
+}
+
+.btnAccent:hover {
+  background: #e0b762;
+}
+
+.btnDanger {
+  background: rgba(224, 108, 117, 0.18);
+  color: var(--red);
+  border-color: rgba(224, 108, 117, 0.45);
+  padding: 5px 11px;
+}
+
+.btnDanger:hover {
+  background: rgba(224, 108, 117, 0.3);
+}
+
+.fullWidth {
+  width: 100%;
+}
+
+input[type="text"],
+input[type="password"] {
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-size: 12px;
+  outline: none;
+  width: 100%;
+}
+
+input:focus {
+  border-color: var(--accent);
+}
+
+/* Cards */
+.card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+
+.errorBanner {
+  background: rgba(224, 108, 117, 0.16);
+  border: 1px solid rgba(224, 108, 117, 0.45);
+  color: var(--error-text);
+  border-radius: 8px;
+  padding: 7px 10px;
+  font-size: 12px;
+}
+
+/* Settings */
+.settingsPanel {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.sectionTitle {
+  font-weight: 700;
+  font-size: 12px;
+  color: var(--accent);
+}
+
+.fieldLabel {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.dividerText {
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.row2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.rowToken {
+  display: flex;
+  gap: 6px;
+}
+
+/* Current Timer */
+.currentCard {
+  padding: 10px 12px;
+}
+
+.runningView {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.runningInfo {
+  min-width: 0;
+  flex: 1;
+}
+
+.runningNameRow {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.pulseDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--green);
+  flex-shrink: 0;
+  animation: pulse 1.8s infinite;
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.5; transform: scale(1.2); }
+}
+
+.runningName {
+  font-weight: 700;
+  font-size: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.runningMeta {
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.runningRight {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.runningClock {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--green);
+  font-variant-numeric: tabular-nums;
+}
+
+.idleView {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* Controls & Tiles */
+.tilesSection {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+
+.controlsBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.offsets {
+  display: flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.chip {
+  background: var(--card2);
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 4px 7px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.chip.active {
+  background: var(--accent);
+  color: #111;
+  border-color: var(--accent);
+}
+
+.commentInput {
+  flex: 1;
+  min-width: 80px;
+}
+
+.tilesGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 8px;
+  max-height: 310px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.tile {
+  background: var(--card2);
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--muted);
+  border-radius: 8px;
+  padding: 8px 10px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-height: 48px;
+  transition: transform 0.12s, border-color 0.12s, background 0.12s;
+  text-align: left;
+  color: var(--text);
+}
+
+.tile:hover {
+  transform: translateY(-1px);
+  border-color: #64748b;
+  background: var(--hover);
+}
+
+.tile.active {
+  background: rgba(123, 182, 97, 0.14);
+  border-color: var(--green);
+}
+
+.tileName {
+  font-size: 12px;
+  font-weight: 600;
+  word-break: break-word;
+}
+
+.tileSub {
+  font-size: 10px;
+  color: var(--muted);
+  margin-top: 4px;
+}
+
+.tile.active .tileSub {
+  color: var(--green);
+  font-weight: 600;
+}
