@@ -14,6 +14,27 @@ plugins {
 
 applyAndroidLibrary()
 
+fun signingProp(vararg keys: String): String? {
+    for (key in keys) {
+        val fromGradle = (project.findProperty(key) as? String)?.trim()
+        if (!fromGradle.isNullOrEmpty()) return fromGradle
+        val fromEnv = System.getenv(key)?.trim()
+        if (!fromEnv.isNullOrEmpty()) return fromEnv
+    }
+    return null
+}
+
+val releaseStorePath = signingProp("TIMETRACKER_RELEASE_STORE_FILE", "ANDROID_RELEASE_STORE_FILE")
+    ?.let { raw -> if (raw.startsWith("~/")) System.getProperty("user.home") + raw.substring(1) else raw }
+val releaseStoreFileObj = releaseStorePath?.let(::file)?.takeIf { it.isFile }
+val releaseStorePassword = signingProp("TIMETRACKER_RELEASE_STORE_PASSWORD", "ANDROID_RELEASE_STORE_PASSWORD")
+val releaseKeyAlias = signingProp("TIMETRACKER_RELEASE_KEY_ALIAS", "ANDROID_RELEASE_KEY_ALIAS")
+val releaseKeyPassword = signingProp("TIMETRACKER_RELEASE_KEY_PASSWORD", "ANDROID_RELEASE_KEY_PASSWORD")
+val hasReleaseSigning = releaseStoreFileObj != null &&
+    !releaseStorePassword.isNullOrEmpty() &&
+    !releaseKeyAlias.isNullOrEmpty() &&
+    !releaseKeyPassword.isNullOrEmpty()
+
 android {
     namespace = Base.namespace
 
@@ -25,6 +46,17 @@ android {
         testInstrumentationRunner = "com.example.util.simpletimetracker.utils.CustomTestRunner"
 
         buildConfigField("String", "WEAR_API_VERSION", "\"${Base.wearApiVersion}\"")
+    }
+
+    if (hasReleaseSigning) {
+        signingConfigs {
+            create("release") {
+                storeFile = releaseStoreFileObj
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
     }
 
     buildTypes {
@@ -42,6 +74,9 @@ android {
         release {
             isMinifyEnabled = true
             isCrunchPngs = false
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android.txt"),
                 "proguard-rules.pro",

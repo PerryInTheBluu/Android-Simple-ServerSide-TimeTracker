@@ -108,3 +108,23 @@ Alternativ auf `ct-caddy` selbst, falls das Repo dort lokal liegt:
   curl -i http://192.168.0.15:8080/api/docs
   ```
 - **Android App Sync:** In der App unter *Einstellungen → Synchronisierung → Server* `https://time.ts.piusdischinger.com` mit Benutzername & Passwort eintragen.
+
+---
+
+## 5. Statischer Update-Hub (`updates.ts.piusdischinger.com`)
+
+Für automatische Firefox-Add-on-Updates (`updates.json` + `.xpi`) und Android-APK-Updates (Obtainium-HTML / `latest.json` + `.apk`) liefert `ct-caddy` zusätzlich den statischen Host `updates.ts.piusdischinger.com` aus `/var/www/updates`:
+
+```text
+/var/www/updates/
+├── firefox/<project>/   (updates.json + *.xpi)
+└── android/<project>/   (index.html, latest.json + *.apk)
+```
+
+- Caddy-Konfiguration: Siehe [Caddyfile.updates](Caddyfile.updates) (in `/etc/caddy/Caddyfile` ergänzen, danach mit `/usr/local/bin/caddy-cloudflare validate --config /etc/caddy/Caddyfile` prüfen und `systemctl reload caddy` ausführen).
+- Verzeichnis einmalig auf `ct-caddy` anlegen:
+  ```bash
+  mkdir -p /var/www/updates/firefox /var/www/updates/android
+  chown -R caddy:caddy /var/www/updates
+  chmod -R 755 /var/www/updates
+  ```
