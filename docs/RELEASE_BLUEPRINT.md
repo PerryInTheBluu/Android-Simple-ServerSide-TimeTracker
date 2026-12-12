@@ -33,7 +33,7 @@ Alle Einstellungen, Tokens und Datenbanken auf Server und Clients bleiben beim U
 2. Den Server-Block aus [Caddyfile.updates](../server/caddy/Caddyfile.updates) in `/etc/caddy/Caddyfile` aufnehmen.
 3. Konfiguration prüfen und Caddy neu laden:
    ```bash
-   /usr/local/bin/caddy-cloudflare validate --config /etc/caddy/Caddyfile
+   /usr/local/bin/caddy-cloudflare validate --envfile /etc/caddy/cloudflare.env --config /etc/caddy/Caddyfile
    systemctl reload caddy
    ```
 4. Sicherstellen, dass `updates.ts.piusdischinger.com` (wie `time.ts.piusdischinger.com`) per DNS auf `ct-caddy` zeigt.

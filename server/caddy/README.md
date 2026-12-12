@@ -67,7 +67,7 @@ time.ts.piusdischinger.com {
 Wichtig: Zum Validieren **nicht** `/usr/bin/caddy` (Standard-Binary ohne Cloudflare-Plugin) aufrufen, sondern das Custom-Binary:
 
 ```bash
-/usr/local/bin/caddy-cloudflare validate --config /etc/caddy/Caddyfile
+/usr/local/bin/caddy-cloudflare validate --envfile /etc/caddy/cloudflare.env --config /etc/caddy/Caddyfile
 systemctl reload caddy
 ```
 
@@ -121,7 +121,7 @@ Für automatische Firefox-Add-on-Updates (`updates.json` + `.xpi`) und Android-A
 └── android/<project>/   (index.html, latest.json + *.apk)
 ```
 
-- Caddy-Konfiguration: Siehe [Caddyfile.updates](Caddyfile.updates) (in `/etc/caddy/Caddyfile` ergänzen, danach mit `/usr/local/bin/caddy-cloudflare validate --config /etc/caddy/Caddyfile` prüfen und `systemctl reload caddy` ausführen).
+- Caddy-Konfiguration: Siehe [Caddyfile.updates](Caddyfile.updates) (in `/etc/caddy/Caddyfile` ergänzen, danach mit `/usr/local/bin/caddy-cloudflare validate --envfile /etc/caddy/cloudflare.env --config /etc/caddy/Caddyfile` prüfen und `systemctl reload caddy` ausführen).
 - Verzeichnis einmalig auf `ct-caddy` anlegen:
   ```bash
   mkdir -p /var/www/updates/firefox /var/www/updates/android
