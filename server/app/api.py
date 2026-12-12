@@ -645,6 +645,33 @@ def start_timer(body: TimerStartIn, db: Session = Depends(get_db), user_id: str 
             active.updated_at = now
             active.sync_status = "synced"
 
+    if _aware(start_dt) < now:
+        overlapping_finished = (
+            db.query(TimeEntry)
+            .filter(
+                TimeEntry.user_id == user_id,
+                TimeEntry.ended_at.isnot(None),
+                TimeEntry.deleted_at.is_(None),
+                TimeEntry.ended_at > start_dt,
+                TimeEntry.started_at < now,
+            )
+            .order_by(TimeEntry.started_at)
+            .all()
+        )
+        for finished in overlapping_finished:
+            f_start = _aware(finished.started_at)
+            f_end = _aware(finished.ended_at)
+            if f_start >= _aware(start_dt):
+                start_dt = min(now, max(_aware(start_dt), f_end))
+        for finished in overlapping_finished:
+            f_start = _aware(finished.started_at)
+            f_end = _aware(finished.ended_at)
+            if f_start < _aware(start_dt) < f_end:
+                finished.ended_at = start_dt
+                finished.duration_seconds = max(0, int((_aware(start_dt) - f_start).total_seconds()))
+                finished.updated_at = now
+                finished.sync_status = "synced"
+
     tags_str = (body.tags or "").strip()
     if len(tags_str) > 4096:
         raise HTTPException(status_code=400, detail="tags payload too large")
@@ -1181,13 +1208,70 @@ def sync_push(body: SyncPushRequest, db: Session = Depends(get_db), user_id: str
                 if not data.get("activity_id") or not data.get("started_at"):
                     conflicts.append({"entity_type": entity_type, "id": data["id"], "resolution": "invalid"})
                     continue
+                incoming_started = parse_dt(data["started_at"])
+                incoming_ended = parse_dt(data["ended_at"]) if data.get("ended_at") else None
+                if incoming_ended is None:
+                    has_newer_db = (
+                        db.query(TimeEntry.id)
+                        .filter(
+                            TimeEntry.user_id == user_id,
+                            TimeEntry.deleted_at.is_(None),
+                            TimeEntry.started_at > incoming_started,
+                        )
+                        .first()
+                        is not None
+                    )
+                    has_newer_mem = any(
+                        e.user_id == user_id
+                        and e.deleted_at is None
+                        and _aware(e.started_at) > _aware(incoming_started)
+                        for e in entries_map.values()
+                    )
+                    if has_newer_db or has_newer_mem:
+                        conflicts.append(
+                            {"entity_type": entity_type, "id": data["id"], "resolution": "stale_running_ignored"}
+                        )
+                        continue
+                    other_running = {
+                        e.id: e
+                        for e in (
+                            db.query(TimeEntry)
+                            .filter(
+                                TimeEntry.user_id == user_id,
+                                TimeEntry.ended_at.is_(None),
+                                TimeEntry.deleted_at.is_(None),
+                                TimeEntry.id != data["id"],
+                            )
+                            .all()
+                        )
+                    }
+                    for mem_entry in entries_map.values():
+                        if (
+                            mem_entry.user_id == user_id
+                            and mem_entry.ended_at is None
+                            and mem_entry.deleted_at is None
+                            and mem_entry.id != data["id"]
+                        ):
+                            other_running[mem_entry.id] = mem_entry
+                    now_sync = utcnow()
+                    for other in other_running.values():
+                        o_start = _aware(other.started_at)
+                        if o_start < _aware(incoming_started):
+                            other.ended_at = incoming_started
+                            other.duration_seconds = max(
+                                0, int((_aware(incoming_started) - o_start).total_seconds())
+                            )
+                        else:
+                            other.deleted_at = now_sync
+                        other.updated_at = now_sync
+                        other.sync_status = "synced"
                 new_entry = TimeEntry(
                     id=data["id"],
                     user_id=user_id,
                     activity_id=data["activity_id"],
                     parent_activity_ids=data.get("parent_activity_ids", ""),
-                    started_at=parse_dt(data["started_at"]),
-                    ended_at=parse_dt(data["ended_at"]) if data.get("ended_at") else None,
+                    started_at=incoming_started,
+                    ended_at=incoming_ended,
                     duration_seconds=data.get("duration_seconds", 0),
                     comment=data.get("comment", ""),
                     tags=data.get("tags", ""),

@@ -18,8 +18,14 @@
 - [x] **6. `website/test_edge_cases.js` datumsunabhängig fixen**
   - Test 4 pinnt explizit den 10-Tage-Datensatz (`2026-09-26` bis `2026-10-06`) und prüft zusätzlich Einspaltigkeit sowie „Nicht verfolgt“-Lücken.
 
-- [ ] **7. Firefox Add-on dauerhaft signieren (`firefox-addon/simple-time-tracker-1.1.0.zip`)**
-  - Fertiges v1.1.0-ZIP (inkl. YouTube-/Shorts-Tracking, 5-Min-Rückfrage & External-Bridge) ist lokal unter `firefox-addon/simple-time-tracker-1.1.0.zip` gebaut. Noch manuell im Mozilla Add-on Developer Hub zur Selbst-Distribution hochladen.
+- [x] **7. Firefox Add-on dauerhaft signieren (`firefox-addon/simple-time-tracker-1.1.0.zip`)**
+  - Signiert und via `./scripts/publish-addon.sh` auf `ct-caddy` veröffentlicht (`updates.ts.piusdischinger.com/firefox/timetracker/`).
 
 - [x] **8. Lokales Repo aufräumen**
   - `.gitignore` um `*.zip`, `firefox-addon/*.xpi` und `firefox-addon/addon-inspiration/` ergänzt; lokale Altlasten auf dem Laptop (`cachyos-T14s`) bereinigt (offene lokale Reste auf `pius-pc` ggf. dort kurz prüfen).
+
+- [x] **9. Geister-Timer & Überschneidungen bei Multi-Device-Sync beheben (`SyncEngine.kt`, `server/app/api.py`)**
+  - `SyncEngine.applyServerRunningEntry()` nutzt jetzt `addAfterChange()` statt `startTimer()` (löst kein `processMultitasking` / `removeWithRecordAdd` mehr aus), `importEntry()` beendet bei deaktiviertem Multitasking veraltete lokale Running-Timer aller Aktivitäten sauber über `remove()`, und `POST /api/sync/push` ignoriert veraltete Running-Timer (`stale_running_ignored`) bzw. schließt ältere offene Server-Timer; `POST /api/timer/start` berücksichtigt zudem überlappende beendete Einträge.
+
+- [ ] **10. Login in der Release-App (Obtainium) prüfen**
+  - Anmeldung in der per Obtainium installierten Release-App schlug vor Ausrollen von v1.61 weiterhin mit „Login fehlgeschlagen“ fehl. Nach Veröffentlichung von v1.61 (`versionCode 149`, inkl. R8-/Moshi-Fix in `app/proguard-rules.pro`) via `./scripts/publish-apk.sh` erneut testen; falls es weiterhin fehlschlägt, GrapheneOS-Netzwerkberechtigung, Tailscale-Split-Tunneling für `de.piusdischinger.timetracker` sowie `adb logcat` (`SyncLoginInteractor`) prüfen.

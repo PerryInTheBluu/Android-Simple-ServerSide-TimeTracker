@@ -234,7 +234,9 @@ class SyncEngine @Inject constructor(
                             ),
                         )
                     }
-                    CONFLICT_TOMBSTONE_KEPT -> {
+                    CONFLICT_TOMBSTONE_KEPT,
+                    CONFLICT_STALE_RUNNING_IGNORED,
+                    -> {
                         skipMirrorKeys.add(conflictKey)
                         if (conflict.entity_type == ENTITY_TIME_ENTRY) {
                             skipMirrorKeys.add(deltaCalculator.key(ENTITY_RUNNING_RECORD, conflict.id))
@@ -1464,17 +1466,19 @@ class SyncEngine @Inject constructor(
                 tags = localizeTags(parsed.tags, mappings),
             ),
         )
-        if (runningRecordRepo.has(typeLocalId)) {
-            val localRunning = runningRecordRepo.get(typeLocalId)
-            if (localRunning != null && localRunning.timeStarted <= parsed.timeEnded) {
-                Timber.i("Stopping local running timer %d because finished entry was imported from sync", typeLocalId)
-                removeRunningRecordMediator.remove(typeId = typeLocalId)
-                val runningSyncId = mappings.existingSyncId(ENTITY_RUNNING_RECORD, typeLocalId)
-                if (runningSyncId != null) {
-                    mappings.forget(ENTITY_RUNNING_RECORD, runningSyncId)
-                    syncStateDao.remove(ENTITY_RUNNING_RECORD, runningSyncId)
-                }
+        val allowMultitasking = prefsInteractor.getAllowMultitasking()
+        val staleRunning = if (allowMultitasking) {
+            listOfNotNull(runningRecordRepo.get(typeLocalId))
+                .filter { it.timeStarted <= parsed.timeEnded }
+        } else {
+            runningRecordRepo.getAll().filter {
+                (it.id == typeLocalId && it.timeStarted <= parsed.timeEnded) ||
+                    (it.id != typeLocalId && it.timeStarted < parsed.timeEnded)
             }
+        }
+        staleRunning.forEach { localRunning ->
+            Timber.i("Stopping stale local running timer %d because newer finished entry was imported from sync", localRunning.id)
+            stopStaleLocalRunningTimer(localRunning.id, mappings)
         }
         mappings.remember(ENTITY_TIME_ENTRY, localId, entry.id)
         syncStateDao.insertAll(
@@ -1623,17 +1627,25 @@ class SyncEngine @Inject constructor(
         val parsedTags = decodeTags(entry.tags)
         val localTags = localizeTags(parsedTags, mappings)
         Timber.i("Importing running record %s from sync", entry.id)
+        if (!prefsInteractor.getAllowMultitasking()) {
+            runningRecordRepo.getAll()
+                .filter { it.id != typeLocalId }
+                .forEach { stale ->
+                    Timber.i("Removing stale local running timer %d before importing %s", stale.id, entry.id)
+                    stopStaleLocalRunningTimer(stale.id, mappings)
+                }
+        }
         // The timer may already run locally if a previous sync was
         // interrupted between starting it and writing the mapping; never
-        // start it twice. Mapping and mirror are written after the start
-        // so an interrupted import is retried idempotently.
+        // start it twice. Use addAfterChange so sync imports never trigger
+        // AddRunningRecordMediator.processMultitasking (which would fabricate a
+        // finished record using currentTime).
         if (!runningRecordRepo.has(typeLocalId)) {
-            addRunningRecordMediator.startTimer(
+            addRunningRecordMediator.addAfterChange(
                 typeId = typeLocalId,
-                tags = localTags,
+                timeStarted = timeStarted,
                 comment = entry.comment,
-                timeStarted = AddRunningRecordMediator.StartTime.Timestamp(timeStarted),
-                checkDefaultDuration = false,
+                tags = localTags,
             )
         }
         mappings.remember(ENTITY_RUNNING_RECORD, typeLocalId, entry.id)
@@ -1655,6 +1667,20 @@ class SyncEngine @Inject constructor(
                 ),
             ),
         )
+    }
+
+    private suspend fun stopStaleLocalRunningTimer(
+        typeId: Long,
+        mappings: IdMappings,
+    ) {
+        if (runningRecordRepo.has(typeId)) {
+            removeRunningRecordMediator.remove(typeId = typeId)
+        }
+        val runningSyncId = mappings.existingSyncId(ENTITY_RUNNING_RECORD, typeId)
+        if (runningSyncId != null) {
+            mappings.forget(ENTITY_RUNNING_RECORD, runningSyncId)
+            syncStateDao.remove(ENTITY_RUNNING_RECORD, runningSyncId)
+        }
     }
 
     private fun entryPayloadContent(
@@ -1932,6 +1958,7 @@ class SyncEngine @Inject constructor(
         private const val ENTITY_SUBJECT_GOAL = "subject_goal"
         private const val CONFLICT_UNKNOWN_TYPE = "unknown_type"
         private const val CONFLICT_TOMBSTONE_KEPT = "tombstone_kept"
+        private const val CONFLICT_STALE_RUNNING_IGNORED = "stale_running_ignored"
         private const val RESOLUTION_LOCAL_KEPT_NAME = "local_kept_name"
         private const val RESOLUTION_LOCAL_KEPT_START = "local_kept_start_time"
         private const val MIN_RECORD_DURATION_MILLIS = 60_000L

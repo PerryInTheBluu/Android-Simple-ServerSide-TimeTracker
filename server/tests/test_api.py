@@ -772,3 +772,224 @@ def test_bulk_sync_push_and_pull():
     assert len(pull_data["timetable_events"]) >= 5
 
 
+def create_isolated_user(username: str) -> str:
+    from app.security import create_api_token
+
+    Base.metadata.create_all(bind=engine)
+    db = SessionLocal()
+    user = db.query(User).filter(User.username == username).first()
+    if user is None:
+        user = User(id=new_id(), username=username, password_hash=hash_password("password123"))
+        db.add(user)
+        db.commit()
+    token = create_api_token(db, user.id, name=username)
+    db.close()
+    return token
+
+
+def test_sync_push_ignores_stale_running_timer_and_stops_older_running_timer():
+    from datetime import datetime, timedelta, timezone
+
+    client = TestClient(app)
+    token = create_isolated_user("test_sync_overlap_user")
+
+    base = datetime.now(timezone.utc) + timedelta(days=30)
+    t_stale = base - timedelta(hours=3)
+    t_fin_start = base - timedelta(hours=2)
+    t_newer = base - timedelta(hours=1)
+    t_newest = base - timedelta(minutes=33)
+
+    push_item(
+        client,
+        token,
+        "activity",
+        {"id": "act-sync-overlap-a", "name": "Lernen", "updated_at": t_stale.isoformat()},
+    )
+    push_item(
+        client,
+        token,
+        "activity",
+        {"id": "act-sync-overlap-b", "name": "Pause", "updated_at": t_stale.isoformat()},
+    )
+
+    # Device A finished an entry and started a newer timer at t_newer.
+    push_item(
+        client,
+        token,
+        "time_entry",
+        {
+            "id": "entry-finished-newer",
+            "activity_id": "act-sync-overlap-b",
+            "started_at": t_fin_start.isoformat(),
+            "ended_at": t_newer.isoformat(),
+            "duration_seconds": 3600,
+            "updated_at": t_newer.isoformat(),
+        },
+    )
+    newer_running = push_item(
+        client,
+        token,
+        "time_entry",
+        {
+            "id": "entry-running-newer",
+            "activity_id": "act-sync-overlap-a",
+            "started_at": t_newer.isoformat(),
+            "ended_at": None,
+            "duration_seconds": 0,
+            "updated_at": t_newer.isoformat(),
+        },
+    )
+    assert newer_running["applied"] == 1
+    assert newer_running["conflicts"] == []
+
+    # Offline Device B pushes a stale running timer from t_stale -> must be ignored.
+    stale_res = push_item(
+        client,
+        token,
+        "time_entry",
+        {
+            "id": "entry-running-stale",
+            "activity_id": "act-sync-overlap-a",
+            "started_at": t_stale.isoformat(),
+            "ended_at": None,
+            "duration_seconds": 0,
+            "updated_at": base.isoformat(),
+        },
+    )
+    assert stale_res["applied"] == 0
+    assert stale_res["conflicts"] == [
+        {"entity_type": "time_entry", "id": "entry-running-stale", "resolution": "stale_running_ignored"}
+    ]
+
+    # Current running timer must still be entry-running-newer.
+    curr = client.get("/api/timer/current", headers=auth_headers(token)).json()
+    assert curr["running"] is True
+    assert curr["entry"]["id"] == "entry-running-newer"
+
+    # Pushing an even newer running timer at t_newest stops entry-running-newer at t_newest.
+    newest_res = push_item(
+        client,
+        token,
+        "time_entry",
+        {
+            "id": "entry-running-newest",
+            "activity_id": "act-sync-overlap-b",
+            "started_at": t_newest.isoformat(),
+            "ended_at": None,
+            "duration_seconds": 0,
+            "updated_at": t_newest.isoformat(),
+        },
+    )
+    assert newest_res["applied"] == 1
+    pulled = client.get("/api/sync/pull", headers=auth_headers(token)).json()
+    prev_running = next(e for e in pulled["time_entries"] if e["id"] == "entry-running-newer")
+    assert prev_running["ended_at"] is not None
+    assert prev_running["duration_seconds"] == 27 * 60
+    assert all(e["id"] != "entry-running-stale" for e in pulled["time_entries"])
+
+    client.post("/api/timer/stop", headers=auth_headers(token))
+
+
+def test_timer_start_backdated_trims_and_clamps_overlapping_finished_entries():
+    client = TestClient(app)
+    token = create_isolated_user("test_backdate_overlap_user")
+
+    push_item(
+        client,
+        token,
+        "activity",
+        {"id": "act-backdate-a", "name": "Lernen", "updated_at": "2026-12-12T00:00:00+00:00"},
+    )
+    push_item(
+        client,
+        token,
+        "activity",
+        {"id": "act-backdate-b", "name": "YouTube", "updated_at": "2026-12-12T00:00:00+00:00"},
+    )
+
+    from datetime import datetime, timedelta, timezone
+
+    now = datetime.now(timezone.utc)
+    t_30m_ago = now - timedelta(minutes=30)
+    t_15m_ago = now - timedelta(minutes=15)
+    t_10m_ago = now - timedelta(minutes=10)
+    t_5m_ago = now - timedelta(minutes=5)
+
+    # Finished entry 1: 30m ago .. 15m ago
+    push_item(
+        client,
+        token,
+        "time_entry",
+        {
+            "id": "entry-fin-1",
+            "activity_id": "act-backdate-a",
+            "started_at": t_30m_ago.isoformat(),
+            "ended_at": t_15m_ago.isoformat(),
+            "duration_seconds": 15 * 60,
+            "updated_at": t_15m_ago.isoformat(),
+        },
+    )
+    # Finished entry 2: 10m ago .. 5m ago (completely inside [20m ago, now])
+    push_item(
+        client,
+        token,
+        "time_entry",
+        {
+            "id": "entry-fin-2",
+            "activity_id": "act-backdate-a",
+            "started_at": t_10m_ago.isoformat(),
+            "ended_at": t_5m_ago.isoformat(),
+            "duration_seconds": 5 * 60,
+            "updated_at": t_5m_ago.isoformat(),
+        },
+    )
+
+    # Backdate timer start to 20m ago: entry-fin-2 is inside [20m ago, now] so start_dt clamps
+    # to t_5m_ago, and entry-fin-1 (ending at t_15m_ago) keeps its full 15 * 60 duration.
+    start_res = client.post(
+        "/api/timer/start",
+        json={"activity_id": "act-backdate-b", "started_at": (now - timedelta(minutes=20)).isoformat()},
+        headers=auth_headers(token),
+    )
+    assert start_res.status_code == 200, start_res.text
+    started_entry = start_res.json()["entry"]
+    started_dt = datetime.fromisoformat(started_entry["started_at"].replace("Z", "+00:00"))
+    if started_dt.tzinfo is None:
+        started_dt = started_dt.replace(tzinfo=timezone.utc)
+    assert abs((started_dt - t_5m_ago).total_seconds()) < 2
+
+    pulled_after_clamp = client.get("/api/sync/pull", headers=auth_headers(token)).json()
+    fin_1 = next(e for e in pulled_after_clamp["time_entries"] if e["id"] == "entry-fin-1")
+    assert fin_1["duration_seconds"] == 15 * 60
+
+    # Clean up and test trimming when only a single overlapping finished entry straddles start_dt
+    client.post("/api/timer/stop", headers=auth_headers(token))
+    t_3m_ago = now - timedelta(minutes=3)
+    t_1m_ago = now - timedelta(minutes=1)
+    push_item(
+        client,
+        token,
+        "time_entry",
+        {
+            "id": "entry-fin-3",
+            "activity_id": "act-backdate-a",
+            "started_at": t_3m_ago.isoformat(),
+            "ended_at": t_1m_ago.isoformat(),
+            "duration_seconds": 120,
+            "updated_at": t_1m_ago.isoformat(),
+        },
+    )
+    t_2m_ago = now - timedelta(minutes=2)
+    trim_res = client.post(
+        "/api/timer/start",
+        json={"activity_id": "act-backdate-b", "started_at": t_2m_ago.isoformat()},
+        headers=auth_headers(token),
+    )
+    assert trim_res.status_code == 200, trim_res.text
+    pulled = client.get("/api/sync/pull", headers=auth_headers(token)).json()
+    fin_3 = next(e for e in pulled["time_entries"] if e["id"] == "entry-fin-3")
+    assert 58 <= fin_3["duration_seconds"] <= 62
+
+    client.post("/api/timer/stop", headers=auth_headers(token))
+
+
