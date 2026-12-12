@@ -1,6 +1,7 @@
 package com.example.util.simpletimetracker.data_sync.di
 
 import android.content.Context
+import com.example.util.simpletimetracker.data_sync.api.CurrentTimerResponse
 import com.example.util.simpletimetracker.data_sync.api.LoginRequest
 import com.example.util.simpletimetracker.data_sync.api.SyncApi
 import com.example.util.simpletimetracker.data_sync.api.SyncConflict
@@ -14,6 +15,8 @@ import com.example.util.simpletimetracker.data_sync.db.SyncDatabase
 import com.example.util.simpletimetracker.data_sync.db.SyncIdMapDao
 import com.example.util.simpletimetracker.data_sync.db.SyncStateDao
 import com.example.util.simpletimetracker.data_sync.keystore.SyncCredentialStore
+import com.example.util.simpletimetracker.data_sync.work.RemoteRunningCheckInteractorImpl
+import com.example.util.simpletimetracker.domain.notifications.interactor.RemoteRunningCheckInteractor
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import dagger.Module
@@ -89,6 +92,12 @@ object DataSyncModule {
             okHttpClient = authClient,
         )
     }
+
+    @Provides
+    @Singleton
+    fun provideRemoteRunningCheckInteractor(
+        impl: RemoteRunningCheckInteractorImpl,
+    ): RemoteRunningCheckInteractor = impl
 }
 
 class UrlSwitchingSyncApi(
@@ -130,6 +139,8 @@ class UrlSwitchingSyncApi(
     override suspend fun pull(since: String?): SyncPullResponse = api().pull(since)
 
     override suspend fun conflicts(): List<SyncConflict> = api().conflicts()
+
+    override suspend fun currentTimer(): CurrentTimerResponse = api().currentTimer()
 }
 
 class SyncNotConfiguredException : IllegalStateException("Sync server is not configured")

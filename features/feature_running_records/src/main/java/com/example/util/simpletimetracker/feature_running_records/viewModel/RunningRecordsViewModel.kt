@@ -64,10 +64,12 @@ import com.example.util.simpletimetracker.domain.base.DurationFormat
 import com.example.util.simpletimetracker.domain.recordTag.model.RecordTag
 import com.example.util.simpletimetracker.domain.recordType.model.RecordTypeGoal
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 @HiltViewModel
@@ -115,6 +117,7 @@ class RunningRecordsViewModel @Inject constructor(
     private var completeTypeIds: Set<Long> = emptySet()
     private var navBarHeightDp: Int = 0
     private var searchText: String = ""
+    private var isViewVisible: Boolean = false
 
     // Performance: cache metadata during 1-second ticks so we avoid hitting Room DB & SharedPreferences every 1000ms
     private var cachedRecordTypes: Map<Long, RecordType>? = null
@@ -486,12 +489,15 @@ class RunningRecordsViewModel @Inject constructor(
     }
 
     fun onVisible() {
+        isViewVisible = true
         updateRunningRecords()
         startTimerTick()
         if (!uniMode) checkForRetroActiveMultitaskHint()
     }
 
     fun onHidden() {
+        isViewVisible = false
+        dataChangeJob?.cancel()
         stopTimerTick()
     }
 
@@ -616,10 +622,11 @@ class RunningRecordsViewModel @Inject constructor(
         viewModelScope.launch {
             LocalDataChangedBus.events.collect {
                 invalidateTickCache()
+                if (!isViewVisible) return@collect
                 dataChangeJob?.cancel()
                 dataChangeJob = viewModelScope.launch {
                     delay(DATA_CHANGE_DEBOUNCE_MS)
-                    if (updateJob?.isCompleted != false) updateRunningRecords()
+                    if (isViewVisible && updateJob?.isCompleted != false) updateRunningRecords()
                 }
             }
         }
@@ -646,43 +653,43 @@ class RunningRecordsViewModel @Inject constructor(
     }
 
     private suspend fun tickRunningRecords() {
-        val runningRecords = runningRecordInteractor.getAll()
-        if (runningRecords.isEmpty()) return
+        val updates = withContext(Dispatchers.Default) {
+            val runningRecords = runningRecordInteractor.getAll()
+            if (runningRecords.isEmpty()) return@withContext emptyList()
 
-        if (!cachedPrefsLoaded) {
-            cachedIsDarkTheme = prefsInteractor.getDarkMode()
-            cachedUseMilitaryTime = prefsInteractor.getUseMilitaryTimeFormat()
-            cachedDurationFormat = prefsInteractor.getDurationFormat()
-            cachedShowSeconds = prefsInteractor.getShowSeconds()
-            cachedPrefsLoaded = true
-        }
+            if (!cachedPrefsLoaded) {
+                cachedIsDarkTheme = prefsInteractor.getDarkMode()
+                cachedUseMilitaryTime = prefsInteractor.getUseMilitaryTimeFormat()
+                cachedDurationFormat = prefsInteractor.getDurationFormat()
+                cachedShowSeconds = prefsInteractor.getShowSeconds()
+                cachedPrefsLoaded = true
+            }
 
-        val recordTypes = cachedRecordTypes
-            ?: recordTypeInteractor.getAll().associateBy(RecordType::id).also { cachedRecordTypes = it }
-        val recordTags = cachedRecordTags
-            ?: recordTagInteractor.getAll().also { cachedRecordTags = it }
-        val goals = cachedGoals
-            ?: filterGoalsByDayOfWeekInteractor
-                .execute(recordTypeGoalInteractor.getAllTypeGoals())
-                .groupBy { it.idData.value }
-                .also { cachedGoals = it }
+            val recordTypes = cachedRecordTypes
+                ?: recordTypeInteractor.getAll().associateBy(RecordType::id).also { cachedRecordTypes = it }
+            val recordTags = cachedRecordTags
+                ?: recordTagInteractor.getAll().also { cachedRecordTags = it }
+            val goals = cachedGoals
+                ?: filterGoalsByDayOfWeekInteractor
+                    .execute(recordTypeGoalInteractor.getAllTypeGoals())
+                    .groupBy { it.idData.value }
+                    .also { cachedGoals = it }
 
-        runningRecords.forEach { runningRecord ->
-            val type = recordTypes[runningRecord.id] ?: return@forEach
-            val data = getRunningRecordViewDataMediator.execute(
-                type = type,
-                tags = recordTags,
-                goals = goals[runningRecord.id].orEmpty(),
-                record = runningRecord,
-                nowIconVisible = false,
-                goalsVisible = true,
-                totalDurationVisible = true,
-                isDarkTheme = cachedIsDarkTheme,
-                useMilitaryTime = cachedUseMilitaryTime,
-                durationFormat = cachedDurationFormat,
-                showSeconds = cachedShowSeconds,
-            )
-            previewUpdate.set(
+            runningRecords.mapNotNull { runningRecord ->
+                val type = recordTypes[runningRecord.id] ?: return@mapNotNull null
+                val data = getRunningRecordViewDataMediator.execute(
+                    type = type,
+                    tags = recordTags,
+                    goals = goals[runningRecord.id].orEmpty(),
+                    record = runningRecord,
+                    nowIconVisible = false,
+                    goalsVisible = true,
+                    totalDurationVisible = true,
+                    isDarkTheme = cachedIsDarkTheme,
+                    useMilitaryTime = cachedUseMilitaryTime,
+                    durationFormat = cachedDurationFormat,
+                    showSeconds = cachedShowSeconds,
+                )
                 UpdateRunningRecordsInteractor.Update(
                     id = data.id,
                     timer = data.timer,
@@ -701,9 +708,10 @@ class RunningRecordsViewModel @Inject constructor(
                         )
                     },
                     additionalData = null,
-                ),
-            )
+                )
+            }
         }
+        updates.forEach { previewUpdate.set(it) }
     }
 
     companion object {

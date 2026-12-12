@@ -8,6 +8,7 @@ import androidx.emoji2.bundled.BundledEmojiCompatConfig
 import androidx.emoji2.text.EmojiCompat
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
+import com.example.util.simpletimetracker.data_sync.keystore.SyncCredentialStore
 import com.example.util.simpletimetracker.data_sync.work.SyncOnDataChangeInteractor
 import com.example.util.simpletimetracker.data_sync.work.SyncScheduler
 import dagger.hilt.android.HiltAndroidApp
@@ -30,6 +31,9 @@ class TimeTrackerApp : Application(), Configuration.Provider {
 
     @Inject
     lateinit var syncOnDataChangeInteractor: SyncOnDataChangeInteractor
+
+    @Inject
+    lateinit var syncCredentialStore: SyncCredentialStore
 
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder()
@@ -80,6 +84,8 @@ class TimeTrackerApp : Application(), Configuration.Provider {
     private fun warmUpTimezoneDatabase() {
         CoroutineScope(Dispatchers.IO).launch {
             Calendar.getInstance().firstDayOfWeek
+            // Pre-warm EncryptedSharedPreferences / Android Keystore off the main thread.
+            runCatching { syncCredentialStore.isConfigured }
         }
     }
 

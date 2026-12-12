@@ -20,6 +20,7 @@ from fastapi import (
 )
 from pydantic import BaseModel, Field
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import Config
@@ -28,6 +29,7 @@ from app.db import (
     ConflictLog,
     Goal,
     SessionLocal,
+    SiteUsageDaily,
     SyncCategory,
     SyncLog,
     SyncTag,
@@ -444,11 +446,68 @@ def delete_time_entry(entry_id: str, db: Session = Depends(get_db), user_id: str
 # Timer (Start / Stop / Current)
 # ---------------------------------------------------------------------------
 
+@api_router.get("/tags")
+def list_tags(db: Session = Depends(get_db), user_id: str = Depends(require_user)):
+    """Return all non-deleted synced tags with explicit and historically used activity IDs."""
+    tag_rows = (
+        db.query(SyncTag)
+        .filter(SyncTag.user_id == user_id, SyncTag.deleted_at.is_(None))
+        .all()
+    )
+    used_by_tag: dict[str, set[str]] = {}
+    entry_rows = (
+        db.query(TimeEntry.activity_id, TimeEntry.tags)
+        .filter(
+            TimeEntry.user_id == user_id,
+            TimeEntry.deleted_at.is_(None),
+            TimeEntry.tags != "",
+        )
+        .all()
+    )
+    for act_id, raw_tags in entry_rows:
+        if not raw_tags or not raw_tags.startswith("["):
+            continue
+        try:
+            parsed = json.loads(raw_tags)
+        except Exception:
+            continue
+        if not isinstance(parsed, list):
+            continue
+        for item in parsed:
+            if isinstance(item, dict) and isinstance(item.get("id"), str):
+                used_by_tag.setdefault(item["id"], set()).add(act_id)
+
+    result = []
+    for row in tag_rows:
+        try:
+            payload = json.loads(row.data) if row.data else {}
+        except Exception:
+            payload = {}
+        if not isinstance(payload, dict):
+            payload = {}
+        tag_id = payload.get("id") or row.id
+        explicit_ids = payload.get("activity_ids")
+        if not isinstance(explicit_ids, list):
+            explicit_ids = []
+        explicit_ids = [str(x) for x in explicit_ids if x]
+        used_ids = sorted(used_by_tag.get(tag_id, set()))
+        payload["id"] = tag_id
+        payload["activity_ids"] = explicit_ids
+        payload["used_activity_ids"] = used_ids
+        payload["sort_order"] = int(payload.get("sort_order") or 0)
+        payload["updated_at"] = iso(row.updated_at)
+        result.append(payload)
+
+    result.sort(key=lambda t: (int(t.get("sort_order") or 0), str(t.get("name") or "").lower()))
+    return result
+
+
 class TimerStartIn(BaseModel):
     activity_id: Optional[str] = None
     activity_name: Optional[str] = None
     comment: Optional[str] = ""
     tags: Optional[str] = ""
+    tag_ids: Optional[list[str]] = None
     started_at: Optional[str] = None
 
 
@@ -574,10 +633,29 @@ def start_timer(body: TimerStartIn, db: Session = Depends(get_db), user_id: str 
         .all()
     )
     for active in active_entries:
-        active.ended_at = start_dt
-        active.duration_seconds = max(0, int((_aware(start_dt) - _aware(active.started_at)).total_seconds()))
-        active.updated_at = now
-        active.sync_status = "synced"
+        if _aware(start_dt) <= _aware(active.started_at):
+            active.ended_at = active.started_at
+            active.duration_seconds = 0
+            active.deleted_at = now
+            active.updated_at = now
+            active.sync_status = "synced"
+        else:
+            active.ended_at = start_dt
+            active.duration_seconds = max(0, int((_aware(start_dt) - _aware(active.started_at)).total_seconds()))
+            active.updated_at = now
+            active.sync_status = "synced"
+
+    tags_str = (body.tags or "").strip()
+    if len(tags_str) > 4096:
+        raise HTTPException(status_code=400, detail="tags payload too large")
+    if not tags_str and body.tag_ids:
+        if len(body.tag_ids) > 50:
+            raise HTTPException(status_code=400, detail="Too many tag_ids")
+        clean_ids = [str(tid).strip() for tid in body.tag_ids if str(tid).strip()]
+        if any(len(tid) > 128 for tid in clean_ids):
+            raise HTTPException(status_code=400, detail="Invalid tag_id length")
+        if clean_ids:
+            tags_str = json.dumps([{"id": tid, "value": None} for tid in clean_ids])
 
     entry = TimeEntry(
         id=new_id(),
@@ -588,7 +666,7 @@ def start_timer(body: TimerStartIn, db: Session = Depends(get_db), user_id: str 
         ended_at=None,
         duration_seconds=0,
         comment=body.comment or "",
-        tags=body.tags or "",
+        tags=tags_str,
         created_at=now,
         updated_at=now,
         sync_status="synced",
@@ -1382,3 +1460,291 @@ def import_simple_time_tracker(body: SimpleTimeTrackerCsvRow, db: Session = Depe
         created += 1
     db.commit()
     return {"created": created}
+
+
+# ---------------------------------------------------------------------------
+# Per-Site Usage Tracking (e.g. YouTube total & YouTube Shorts across devices)
+# ---------------------------------------------------------------------------
+
+SITE_USAGE_GROUPS: dict[str, tuple[str, ...]] = {
+    "youtube": ("youtube", "youtube_video", "youtube_shorts"),
+}
+
+_SITE_KEY_RE = re.compile(r"^[a-z0-9._-]{1,64}$")
+_DEVICE_ID_RE = re.compile(r"^[a-zA-Z0-9._:@-]{1,64}$")
+_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _normalize_site_key(raw: str) -> str:
+    site = (raw or "").strip().lower()
+    if site == "*":
+        return "*"
+    if not _SITE_KEY_RE.match(site):
+        raise HTTPException(status_code=400, detail="Invalid site key")
+    return site
+
+
+def _normalize_device_id(raw: Optional[str]) -> str:
+    dev = (raw or "default").strip()
+    if not dev:
+        return "default"
+    if not _DEVICE_ID_RE.match(dev):
+        raise HTTPException(status_code=400, detail="Invalid device_id")
+    return dev
+
+
+def _normalize_usage_date(raw: Optional[str]) -> str:
+    if not raw:
+        return utcnow().strftime("%Y-%m-%d")
+    val = raw.strip()
+    if not _DATE_RE.match(val):
+        raise HTTPException(status_code=400, detail="Date must be YYYY-MM-DD")
+    try:
+        datetime.strptime(val, "%Y-%m-%d")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid calendar date") from exc
+    return val
+
+
+def _site_filter_values(site: str) -> Optional[tuple[str, ...]]:
+    if site == "*":
+        return None
+    if site in SITE_USAGE_GROUPS:
+        return SITE_USAGE_GROUPS[site]
+    return (site,)
+
+
+def _aggregate_site_usage_rows(site: str, rows: list[SiteUsageDaily]) -> dict:
+    total_seconds = 0
+    breakdown: dict[str, int] = {}
+    by_device: dict[str, int] = {}
+    by_device_breakdown: dict[str, dict[str, int]] = {}
+    latest_updated: Optional[datetime] = None
+
+    if site == "youtube":
+        breakdown["youtube_video"] = 0
+        breakdown["youtube_shorts"] = 0
+
+    for row in rows:
+        secs = max(0, int(row.watched_seconds or 0))
+        total_seconds += secs
+        breakdown[row.site] = breakdown.get(row.site, 0) + secs
+        by_device[row.device_id] = by_device.get(row.device_id, 0) + secs
+        dev_map = by_device_breakdown.setdefault(row.device_id, {})
+        dev_map[row.site] = dev_map.get(row.site, 0) + secs
+        if row.updated_at is not None:
+            row_ts = _aware(row.updated_at)
+            if latest_updated is None or row_ts > latest_updated:
+                latest_updated = row_ts
+
+    return {
+        "total_seconds": total_seconds,
+        "total_minutes": total_seconds // 60,
+        "breakdown": breakdown,
+        "by_device": by_device,
+        "by_device_breakdown": by_device_breakdown,
+        "updated_at": iso(latest_updated),
+    }
+
+
+def _query_site_usage_day(db: Session, user_id: str, site: str, usage_date: str) -> dict:
+    q = db.query(SiteUsageDaily).filter(
+        SiteUsageDaily.user_id == user_id,
+        SiteUsageDaily.usage_date == usage_date,
+    )
+    site_values = _site_filter_values(site)
+    if site_values is not None:
+        q = q.filter(SiteUsageDaily.site.in_(site_values))
+    rows = q.all()
+    agg = _aggregate_site_usage_rows(site, rows)
+    return {
+        "site": site,
+        "date": usage_date,
+        **agg,
+    }
+
+
+class SiteUsageHeartbeatItem(BaseModel):
+    site: str
+    delta_seconds: int = Field(..., ge=1, le=3600)
+    usage_date: Optional[str] = None
+    device_id: Optional[str] = "default"
+
+
+class SiteUsageHeartbeatIn(BaseModel):
+    site: Optional[str] = None
+    delta_seconds: Optional[int] = Field(default=None, ge=1, le=3600)
+    usage_date: Optional[str] = None
+    device_id: Optional[str] = "default"
+    items: Optional[list[SiteUsageHeartbeatItem]] = None
+
+
+@api_router.post("/site-usage/heartbeat")
+def record_site_usage_heartbeat(
+    body: SiteUsageHeartbeatIn,
+    db: Session = Depends(get_db),
+    user_id: str = Depends(require_user),
+):
+    """Accumulate active watch/usage time deltas per site, local date, and device."""
+    raw_items: list[SiteUsageHeartbeatItem] = []
+    if body.items:
+        raw_items.extend(body.items)
+    elif body.site is not None and body.delta_seconds is not None:
+        raw_items.append(
+            SiteUsageHeartbeatItem(
+                site=body.site,
+                delta_seconds=body.delta_seconds,
+                usage_date=body.usage_date,
+                device_id=body.device_id,
+            )
+        )
+    else:
+        raise HTTPException(status_code=400, detail="Provide either (site, delta_seconds) or items[]")
+
+    if len(raw_items) > 100:
+        raise HTTPException(status_code=400, detail="Too many heartbeat items in one batch")
+
+    now = utcnow()
+    # Pre-aggregate duplicate (site, usage_date, device_id) keys in the batch so
+    # autoflush=False cannot trigger duplicate primary-key inserts.
+    aggregated: dict[tuple[str, str, str], int] = {}
+    affected_dates: list[tuple[str, str]] = []
+    accepted = 0
+    total_batch_delta = 0
+
+    for item in raw_items:
+        site_key = _normalize_site_key(item.site)
+        if site_key == "*":
+            raise HTTPException(status_code=400, detail="Wildcard site not allowed in heartbeat")
+        usage_date = _normalize_usage_date(item.usage_date)
+        device_id = _normalize_device_id(item.device_id)
+        delta = int(item.delta_seconds)
+        total_batch_delta += delta
+        if total_batch_delta > 7200:
+            raise HTTPException(status_code=400, detail="Batch delta_seconds exceeds limit")
+        key = (site_key, usage_date, device_id)
+        aggregated[key] = aggregated.get(key, 0) + delta
+        accepted += 1
+        group_site = "youtube" if site_key in SITE_USAGE_GROUPS["youtube"] else site_key
+        affected_dates.append((group_site, usage_date))
+
+    for (site_key, usage_date, device_id), delta in aggregated.items():
+        updated_rows = (
+            db.query(SiteUsageDaily)
+            .filter(
+                SiteUsageDaily.user_id == user_id,
+                SiteUsageDaily.site == site_key,
+                SiteUsageDaily.usage_date == usage_date,
+                SiteUsageDaily.device_id == device_id,
+            )
+            .update(
+                {
+                    SiteUsageDaily.watched_seconds: SiteUsageDaily.watched_seconds + delta,
+                    SiteUsageDaily.updated_at: now,
+                },
+                synchronize_session=False,
+            )
+        )
+        if updated_rows == 0:
+            try:
+                with db.begin_nested():
+                    db.add(
+                        SiteUsageDaily(
+                            user_id=user_id,
+                            site=site_key,
+                            usage_date=usage_date,
+                            device_id=device_id,
+                            watched_seconds=delta,
+                            updated_at=now,
+                        )
+                    )
+                    db.flush()
+            except IntegrityError:
+                db.query(SiteUsageDaily).filter(
+                    SiteUsageDaily.user_id == user_id,
+                    SiteUsageDaily.site == site_key,
+                    SiteUsageDaily.usage_date == usage_date,
+                    SiteUsageDaily.device_id == device_id,
+                ).update(
+                    {
+                        SiteUsageDaily.watched_seconds: SiteUsageDaily.watched_seconds + delta,
+                        SiteUsageDaily.updated_at: now,
+                    },
+                    synchronize_session=False,
+                )
+
+    db.commit()
+
+    primary_site, primary_date = affected_dates[-1]
+    today_snapshot = _query_site_usage_day(db, user_id, primary_site, primary_date)
+    manager.broadcast_sync(user_id, {"event": "site_usage_updated", "data": today_snapshot})
+    return {
+        "accepted": accepted,
+        "today": today_snapshot,
+    }
+
+
+@api_router.get("/site-usage/today")
+def get_site_usage_today(
+    site: str = Query(default="youtube"),
+    date: Optional[str] = Query(default=None),
+    db: Session = Depends(get_db),
+    user_id: str = Depends(require_user),
+):
+    """Return total active usage time for a site (or group like 'youtube') on a given day."""
+    site_key = _normalize_site_key(site)
+    usage_date = _normalize_usage_date(date)
+    return _query_site_usage_day(db, user_id, site_key, usage_date)
+
+
+@api_router.get("/site-usage/summary")
+def get_site_usage_summary(
+    site: str = Query(default="youtube"),
+    from_date: Optional[str] = Query(default=None, alias="from"),
+    to_date: Optional[str] = Query(default=None, alias="to"),
+    db: Session = Depends(get_db),
+    user_id: str = Depends(require_user),
+):
+    """Return multi-day aggregated site usage across all devices."""
+    site_key = _normalize_site_key(site)
+    end_str = _normalize_usage_date(to_date)
+    if from_date:
+        start_str = _normalize_usage_date(from_date)
+    else:
+        start_dt = datetime.strptime(end_str, "%Y-%m-%d") - timedelta(days=6)
+        start_str = start_dt.strftime("%Y-%m-%d")
+
+    start_dt_parsed = datetime.strptime(start_str, "%Y-%m-%d")
+    end_dt_parsed = datetime.strptime(end_str, "%Y-%m-%d")
+    if start_dt_parsed > end_dt_parsed:
+        raise HTTPException(status_code=400, detail="'from' must not be after 'to'")
+    if (end_dt_parsed - start_dt_parsed).days > 366:
+        raise HTTPException(status_code=400, detail="Date range must not exceed 366 days")
+
+    q = db.query(SiteUsageDaily).filter(
+        SiteUsageDaily.user_id == user_id,
+        SiteUsageDaily.usage_date >= start_str,
+        SiteUsageDaily.usage_date <= end_str,
+    )
+    site_values = _site_filter_values(site_key)
+    if site_values is not None:
+        q = q.filter(SiteUsageDaily.site.in_(site_values))
+    rows = q.order_by(SiteUsageDaily.usage_date.asc()).all()
+
+    by_day_rows: dict[str, list[SiteUsageDaily]] = {}
+    for row in rows:
+        by_day_rows.setdefault(row.usage_date, []).append(row)
+
+    days = []
+    for day_str in sorted(by_day_rows.keys()):
+        day_agg = _aggregate_site_usage_rows(site_key, by_day_rows[day_str])
+        days.append({"date": day_str, **day_agg})
+
+    total_agg = _aggregate_site_usage_rows(site_key, rows)
+    return {
+        "site": site_key,
+        "from": start_str,
+        "to": end_str,
+        **total_agg,
+        "days": days,
+    }

@@ -129,14 +129,24 @@ async function runEdgeCaseTests() {
     assert(dayCalOct2.includes("bio"), "Oct 2 must render bio slot");
     assert(dayCalOct2.includes("pause"), "Oct 2 must render pause slot");
     assert(dayCalOct2.includes("social"), "Oct 2 must render social slot");
-    // Check that box height has a minimum of 14px so it is never 0 or collapsed
+    // Check that box height has a minimum and never collapses to 0
     assert(!dayCalOct2.includes("height:0"), "Slots must not collapse to 0 height");
-    console.log("  ✓ Test 3 Passed: Micro slots render with minimum height and full text metadata.");
+    // Sequential non-overlapping micro slots must stay single-column (no width:calc(50% ...))
+    assert(!dayCalOct2.includes("width:calc(50.0%"), "Sequential non-overlapping slots must NOT split into 2 columns");
+    assert(!dayCalOct2.includes("width:calc(25.0%"), "Sequential non-overlapping micro slots must NOT split into 4 columns");
+    // Untracked gaps on Oct 2 must render as clickable 'Nicht verfolgt' blocks
+    assert(dayCalOct2.includes("dayCalSlotUntracked"), "Day calendar must render untracked gaps");
+    assert(dayCalOct2.includes("Nicht verfolgt"), "Untracked gap must display 'Nicht verfolgt'");
+    assert(dayCalOct2.includes("openManualAttendanceModal('','2026-10-02'"), "Untracked gap must open assign modal");
+    console.log("  ✓ Test 3 Passed: Micro slots stay single-column and untracked gaps are clickable.");
   }
 
   // TEST 4: Week View & Table Attendance Consistency
   console.log("\n[Test 4] Attendance Consistency Across Week View, Table, and CSV...");
   {
+    // Pin explicit 10-day dataset date window so the test is independent of today's wall-clock date
+    makeEl("from").value = "2026-09-26";
+    makeEl("to").value = "2026-10-06";
     // Render the analytics view
     render();
     const attHtml = makeEl("attendance").innerHTML;
@@ -214,8 +224,36 @@ async function runEdgeCaseTests() {
     console.log("  ✓ Test 7 Passed: Notes explorer searches accurately and handles empty states.");
   }
 
+  // TEST 8: Tag Picker & Android-Compatible Tag Encoding
+  console.log("\n[Test 8] Tag Picker on Lernen & Android JSON Tag Formatting...");
+  {
+    const learnAct = DATA.activities.find((a) => a.name.toLowerCase().includes("get")) || DATA.activities[0];
+    const origTags = DATA.tags;
+    DATA.tags = [
+      { id: "tag-1", name: "Thermodynamik", color_id: 10, archived: false, sort_order: 0, activity_ids: [learnAct.id] },
+      { id: "x'\" onclick=alert(1)", name: "<img src=x onerror=alert(1)>", color: "red;background:url(evil)", archived: false, sort_order: 1, activity_ids: [learnAct.id] },
+    ];
+    const promptTags = getPromptTagsForActivity(learnAct.id);
+    assert.strictEqual(promptTags.length, 2, "Activity with linked tags must return prompt tags");
+    openTagPickerModal(learnAct.id);
+    assert(!makeEl("tagPickerModal").classList.contains("hide"), "Tag picker modal must open");
+    const chipsHtml = makeEl("tagPickerChips").innerHTML;
+    assert(chipsHtml.includes("Thermodynamik"), "Tag picker must show Thermodynamik chip");
+    assert(!chipsHtml.includes("<img"), "Tag name must be HTML-escaped against XSS");
+    assert(!chipsHtml.includes('onclick="'), "Tag picker chips must not embed inline onclick handlers");
+    assert(chipsHtml.includes('data-tag-id="x&#39;&quot; onclick=alert(1)"'), "Tag ID quotes must be escaped inside data-tag-id");
+    assert(!chipsHtml.includes("url(evil)"), "Tag CSS color must be sanitized against style injection");
+    const encoded = encodeTagIdsForSync(["tag-1"]);
+    assert.strictEqual(encoded, '[{"id":"tag-1","value":null}]', "Tags must encode in Android SyncEngine JSON format");
+    const names = formatEntryTagNames({ tags: encoded });
+    assert.deepStrictEqual(names, ["Thermodynamik"], "formatEntryTagNames must resolve JSON tag IDs to tag names");
+    closeTagPickerModal();
+    DATA.tags = origTags;
+    console.log("  ✓ Test 8 Passed: Tag picker modal, JSON tag encoding, and tag display work cleanly.");
+  }
+
   console.log("\n=================================================");
-  console.log("ALL 7 EDGE CASE TESTS PASSED SUCCESSFULLY!");
+  console.log("ALL 8 EDGE CASE TESTS PASSED SUCCESSFULLY!");
   console.log("=================================================");
 }
 

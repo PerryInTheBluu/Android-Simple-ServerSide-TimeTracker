@@ -221,6 +221,23 @@ class ConflictLog(Base):
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
+class SiteUsageDaily(Base):
+    """Per-user, per-site, per-day, per-device active watch/usage time in seconds."""
+
+    __tablename__ = "site_usage_daily"
+    __table_args__ = (
+        Index("ix_site_usage_daily_user_date", "user_id", "usage_date"),
+        Index("ix_site_usage_daily_user_site_date", "user_id", "site", "usage_date"),
+    )
+
+    user_id = Column(String, ForeignKey("users.id"), primary_key=True, nullable=False)
+    site = Column(String, primary_key=True, nullable=False)
+    usage_date = Column(String, primary_key=True, nullable=False)
+    device_id = Column(String, primary_key=True, default="default", nullable=False)
+    watched_seconds = Column(Integer, default=0, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+
 def init_db() -> None:
     """Create tables. In production, Alembic migrations are used instead."""
     import app.models  # noqa: F401  ensure models are registered

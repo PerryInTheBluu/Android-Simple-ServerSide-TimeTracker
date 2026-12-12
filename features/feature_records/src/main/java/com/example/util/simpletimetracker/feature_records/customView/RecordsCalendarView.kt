@@ -155,7 +155,9 @@ class RecordsCalendarView @JvmOverloads constructor(
     private var slotClickListener: (RecordsCalendarViewData.Slot) -> Unit = {}
     private var slotLongClickListener: (RecordsCalendarViewData.Slot) -> Unit = {}
     private var emptyLongPressListener: () -> Unit = {}
-    private var slotBoxes: List<Pair<RectF, RecordsCalendarViewData.Slot>> = emptyList()
+    private val slotBoxes: MutableList<Pair<RectF, RecordsCalendarViewData.Slot>> = mutableListOf()
+    private val slotDecorations: MutableList<Pair<RecordsCalendarViewData.Slot, RectF>> = mutableListOf()
+    private val slotSymbolPath: Path = Path()
     private var longClickListener: (ViewHolderType) -> Unit = {}
 
     private val nameTextView: AppCompatTextView by lazy {
@@ -258,7 +260,7 @@ class RecordsCalendarView @JvmOverloads constructor(
         calculateDimensions(w, h)
         drawTopLegend(canvas)
         drawSideLegend(canvas)
-        slotBoxes = emptyList()
+        slotBoxes.clear()
         data.forEachIndexed { index, column ->
             drawSlots(
                 canvas = canvas,
@@ -469,7 +471,7 @@ class RecordsCalendarView @JvmOverloads constructor(
         // First pass: band fills and hit boxes. Texts and symbols are drawn
         // in a second pass so overlapping bands never cover each other's
         // decorations with their translucent fill.
-        val decorations = mutableListOf<Pair<RecordsCalendarViewData.Slot, RectF>>()
+        slotDecorations.clear()
         slots.forEach { slot ->
             if (slot.start >= axisLen) return@forEach
             val clampedEnd = slot.end.coerceAtMost(axisLen)
@@ -483,6 +485,8 @@ class RecordsCalendarView @JvmOverloads constructor(
                 chartTopBound + (chartHeight - boxShift) * scaleFactor
             }.let { it + panFactor }
             val boxTop = boxBottom - boxHeight * scaleFactor
+
+            if (boxBottom < chartTopBound || boxTop > height) return@forEach
 
             slotPaint.color = slot.color
             // setColor replaces the paint alpha; reapply the band translucency.
@@ -499,14 +503,15 @@ class RecordsCalendarView @JvmOverloads constructor(
                 recordCornerRadius,
                 slotPaint,
             )
-            slotBoxes = slotBoxes + (RectF(slotBounds) to slot)
-            decorations += slot to RectF(slotBounds)
+            val boxCopy = RectF(slotBounds)
+            slotBoxes.add(boxCopy to slot)
+            slotDecorations.add(slot to boxCopy)
         }
 
         // Second pass: titles and status symbols, protected against
         // overlaps between bands.
         slotTextRects.clear()
-        decorations.forEach { (slot, bounds) -> drawSlotText(canvas, slot, bounds) }
+        slotDecorations.forEach { (slot, bounds) -> drawSlotText(canvas, slot, bounds) }
     }
 
     /** Rects already used by slot titles of the current column draw. */
@@ -570,13 +575,12 @@ class RecordsCalendarView @JvmOverloads constructor(
                 slotSymbolPaint.color = slot.color
                 // Play triangle: the slot is currently running.
                 val half = size / 2.4f
-                val path = Path().apply {
-                    moveTo(centerX - half * 0.7f, centerY - half)
-                    lineTo(centerX - half * 0.7f, centerY + half)
-                    lineTo(centerX + half, centerY)
-                    close()
-                }
-                canvas.drawPath(path, slotSymbolPaint)
+                slotSymbolPath.reset()
+                slotSymbolPath.moveTo(centerX - half * 0.7f, centerY - half)
+                slotSymbolPath.lineTo(centerX - half * 0.7f, centerY + half)
+                slotSymbolPath.lineTo(centerX + half, centerY)
+                slotSymbolPath.close()
+                canvas.drawPath(slotSymbolPath, slotSymbolPaint)
             }
             else -> {
                 slotSymbolPaint.color = slot.color
@@ -600,7 +604,6 @@ class RecordsCalendarView @JvmOverloads constructor(
         if (text.isEmpty()) return
 
         val textHeight = textSize * 0.75f
-        val textRect = RectF()
         var textTop = bounds.top + padding / 2
         // Move the title below titles that are already drawn so
         // overlapping bands never produce overlapping texts.
@@ -624,19 +627,26 @@ class RecordsCalendarView @JvmOverloads constructor(
         canvas.clipRect(bounds)
         canvas.drawText(text, textX, textY, slotTextPaint)
         canvas.restore()
-        textRect.set(bounds.left, textTop, bounds.left + slotTextPaint.measureText(text), textTop + textHeight)
-        slotTextRects.add(RectF(textRect))
+        slotTextRects.add(
+            RectF(
+                bounds.left,
+                textTop,
+                bounds.left + slotTextPaint.measureText(text),
+                textTop + textHeight,
+            ),
+        )
     }
 
-    /** Cuts the text with an ellipsis until it fits the given width. */
+    /** Cuts the text with an ellipsis until it fits the given width in a single native breakText call. */
     private fun ellipsize(text: String, maxWidth: Float): String {
         if (slotTextPaint.measureText(text) <= maxWidth) return text
-        var length = text.length
-        while (length > 0 && slotTextPaint.measureText(text.substring(0, length) + "...") > maxWidth) {
-            length--
-        }
-        if (length == 0) return ""
-        return text.substring(0, length) + "..."
+        val ellipsis = "..."
+        val ellipsisWidth = slotTextPaint.measureText(ellipsis)
+        val available = maxWidth - ellipsisWidth
+        if (available <= 0f) return ""
+        val count = slotTextPaint.breakText(text, true, available, null)
+        if (count <= 0) return ""
+        return text.substring(0, count) + ellipsis
     }
 
     private fun drawData(
@@ -698,6 +708,9 @@ class RecordsCalendarView @JvmOverloads constructor(
             item.boxTop = boxTop
             item.boxRight = boxRight
             item.boxBottom = boxBottom
+
+            // Skip drawing off-screen items when zoomed/panned.
+            if (boxBottom < chartTopBound || boxTop > height) return@forEach
 
             if (item.point.isSelected) {
                 isSelectedViewWidth = multiSelectedRecordIndicatorWidth

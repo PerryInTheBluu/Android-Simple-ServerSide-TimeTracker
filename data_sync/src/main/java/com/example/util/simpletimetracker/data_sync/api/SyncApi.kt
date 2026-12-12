@@ -97,6 +97,10 @@ data class TokenResponse(
     val expires_in: Int = 0,
 )
 
+data class CurrentTimerResponse(
+    val running: Boolean = false,
+)
+
 interface SyncApi {
 
     @POST("api/auth/login")
@@ -110,4 +114,7 @@ interface SyncApi {
 
     @GET("api/sync/conflicts")
     suspend fun conflicts(): List<SyncConflict>
+
+    @GET("api/timer/current")
+    suspend fun currentTimer(): CurrentTimerResponse
 }

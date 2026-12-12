@@ -41,6 +41,18 @@
         <input type="password" id="tokenInput" placeholder="API-Token…">
         <button id="saveTokenBtn" class="btn">Speichern</button>
       </div>
+
+      <div class="dividerText">YouTube-Tracking (Gerätename für Sync)</div>
+      <div class="rowToken">
+        <input type="text" id="deviceIdInput" placeholder="z. B. laptop-firefox">
+        <button id="saveDeviceBtn" class="btn">Speichern</button>
+      </div>
+
+      <div class="dividerText">Erlaubte externe Add-on-IDs (kommagetrennt, * = alle)</div>
+      <div class="rowToken">
+        <input type="text" id="allowedAddonsInput" placeholder="z. B. yt-counter@example.com">
+        <button id="saveAllowedAddonsBtn" class="btn">Speichern</button>
+      </div>
     </section>
 
     <!-- Aktuell laufender Timer -->
@@ -63,6 +75,33 @@
         <span class="muted">Kachel anklicken zum Starten</span>
       </div>
     </section>
+
+    <!-- YouTube Tageszeit (geräteübergreifend inkl. Shorts) -->
+    <section id="ytUsageCard" class="card ytUsageCard hidden">
+      <div class="ytUsageRow">
+        <span class="ytLabel">YouTube heute</span>
+        <span id="ytUsageText" class="ytValue">0m</span>
+      </div>
+      <div id="ytSnoozeRow" class="ytSnoozeRow hidden">
+        <span id="ytSnoozeText" class="muted"></span>
+        <button id="clearSnoozeBtn" class="btn btnMini">Aufheben</button>
+      </div>
+    </section>
+
+    <!-- Tag-Auswahl Overlay (z. B. beim Klick auf Lernen) -->
+    <div id="tagPickerPanel" class="tagPickerBackdrop hidden">
+      <section class="card tagPickerPanel">
+        <div class="tagPickerHeader">
+          <span id="tagPickerTitle" class="sectionTitle">Tag wählen</span>
+          <button id="tagPickerCancelBtn" class="btn btnMini" title="Abbrechen">✕</button>
+        </div>
+        <div id="tagPickerChips" class="tagPickerChips"></div>
+        <div class="tagPickerActions">
+          <button id="tagPickerSkipBtn" class="btn">Ohne Tag</button>
+          <button id="tagPickerStartBtn" class="btn btnAccent">▶ Starten</button>
+        </div>
+      </section>
+    </div>
 
     <!-- Schnellstart & Kacheln -->
     <section id="tilesSection" class="tilesSection">

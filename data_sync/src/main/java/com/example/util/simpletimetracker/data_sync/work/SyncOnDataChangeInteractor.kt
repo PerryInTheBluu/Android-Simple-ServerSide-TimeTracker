@@ -41,6 +41,6 @@ class SyncOnDataChangeInteractor @Inject constructor(
     }
 
     companion object {
-        private const val SYNC_DEBOUNCE_MS = 1_000L
+        private const val SYNC_DEBOUNCE_MS = 2_500L
     }
 }

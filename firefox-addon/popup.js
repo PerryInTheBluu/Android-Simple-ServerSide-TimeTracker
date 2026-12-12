@@ -11,8 +11,11 @@ let state = {
   serverUrl: DEFAULT_SERVER_URL,
   apiToken: "",
   activities: [],
+  tags: [],
   current: null,
   offsetMinutes: 0,
+  pendingTagActId: null,
+  selectedTagIds: new Set(),
 };
 
 let clockInterval = null;
@@ -100,8 +103,10 @@ function renderCurrent() {
     hour: "2-digit",
     minute: "2-digit",
   });
+  const tagNames = formatEntryTagNames(entry);
+  const tagPart = tagNames.length ? ` · ${tagNames.join(", ")}` : "";
   const commentPart = entry.comment ? ` · ${entry.comment}` : "";
-  el("runningMeta").textContent = `Seit ${startedStr}${commentPart}`;
+  el("runningMeta").textContent = `Seit ${startedStr}${tagPart}${commentPart}`;
 
   updateClockTick();
   clockInterval = setInterval(updateClockTick, 1000);
@@ -168,19 +173,131 @@ async function fetchCurrentTimerWithFallback() {
   }
 }
 
+function parseEntryTagIds(rawTags) {
+  if (!rawTags || typeof rawTags !== "string") return [];
+  const trimmed = rawTags.trim();
+  if (!trimmed.startsWith("[")) return [];
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map((x) => (x && typeof x.id === "string" ? x.id : null)).filter(Boolean);
+  } catch (e) {
+    return [];
+  }
+}
+
+function encodeTagIdsForSync(tagIds) {
+  const clean = (tagIds || []).map((id) => String(id || "").trim()).filter(Boolean);
+  if (!clean.length) return "";
+  return JSON.stringify(clean.map((id) => ({ id, value: null })));
+}
+
+function formatEntryTagNames(entry) {
+  if (!entry || !entry.tags || typeof entry.tags !== "string") return [];
+  const trimmed = entry.tags.trim();
+  if (!trimmed) return [];
+  const ids = parseEntryTagIds(trimmed);
+  if (ids.length) {
+    const byId = {};
+    for (const t of state.tags || []) byId[t.id] = t;
+    return ids.map((id) => (byId[id] ? byId[id].name : null)).filter(Boolean);
+  }
+  return trimmed.split(",").map((s) => s.trim()).filter(Boolean);
+}
+
+function getPromptTagsForActivity(act) {
+  if (!act || !Array.isArray(state.tags) || !state.tags.length) return [];
+  const activeTags = state.tags
+    .filter((t) => !t.archived)
+    .sort((a, b) => ((a.sort_order ?? 0) - (b.sort_order ?? 0)) || String(a.name || "").localeCompare(String(b.name || "")));
+  if (!activeTags.length) return [];
+
+  const specific = activeTags.filter((t) => {
+    const explicit = Array.isArray(t.activity_ids) && t.activity_ids.includes(act.id);
+    const used = Array.isArray(t.used_activity_ids) && t.used_activity_ids.includes(act.id);
+    return explicit || used;
+  });
+  if (specific.length > 0) return specific;
+
+  const nameLower = String(act.name || "").trim().toLowerCase();
+  if (nameLower === "lernen" || nameLower.includes("lern") || nameLower === "studium") {
+    return activeTags;
+  }
+  return [];
+}
+
+function closeTagPicker() {
+  state.pendingTagActId = null;
+  state.selectedTagIds = new Set();
+  el("tagPickerPanel").classList.add("hidden");
+}
+
+function renderTagPickerChips(tags) {
+  const box = el("tagPickerChips");
+  box.textContent = "";
+  for (const tag of tags) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `tagChip${state.selectedTagIds.has(tag.id) ? " selected" : ""}`;
+
+    const dot = document.createElement("span");
+    dot.className = "tagChipDot";
+    dot.style.background = activityColor(tag);
+
+    const label = document.createElement("span");
+    label.textContent = tag.name;
+
+    btn.append(dot, label);
+    btn.addEventListener("click", () => {
+      if (state.selectedTagIds.has(tag.id)) state.selectedTagIds.delete(tag.id);
+      else state.selectedTagIds.add(tag.id);
+      renderTagPickerChips(tags);
+    });
+    btn.addEventListener("dblclick", () => {
+      const actId = state.pendingTagActId;
+      closeTagPicker();
+      if (actId) startActivityWithTags(actId, [tag.id]);
+    });
+    box.appendChild(btn);
+  }
+}
+
+function openTagPicker(act, tags) {
+  state.pendingTagActId = act.id;
+  state.selectedTagIds = new Set();
+  el("tagPickerTitle").textContent = `${act.name}: Welcher Tag?`;
+  renderTagPickerChips(tags);
+  el("tagPickerPanel").classList.remove("hidden");
+}
+
 async function handleTileClick(activityId, isRunning) {
   showError("");
+  if (isRunning) {
+    closeTagPicker();
+    await stopTimer();
+    return;
+  }
+  const act = state.activities.find((a) => a.id === activityId);
+  const promptTags = getPromptTagsForActivity(act);
+  if (promptTags.length > 0) {
+    openTagPicker(act, promptTags);
+    return;
+  }
+  await startActivityWithTags(activityId, []);
+}
+
+async function startActivityWithTags(activityId, tagIds = []) {
+  showError("");
   try {
-    if (isRunning) {
-      await stopTimer();
-      return;
-    }
     const comment = el("commentInput").value.trim();
     const startedAt = state.offsetMinutes > 0
       ? new Date(Date.now() - state.offsetMinutes * 60000).toISOString()
       : new Date().toISOString();
+    const tagsJson = encodeTagIdsForSync(tagIds);
     const payload = { activity_id: activityId };
     if (comment) payload.comment = comment;
+    if (tagsJson) payload.tags = tagsJson;
+    if (tagIds.length) payload.tag_ids = tagIds;
     if (state.offsetMinutes > 0) payload.started_at = startedAt;
     try {
       state.current = await apiFetch("/api/timer/start", {
@@ -202,7 +319,7 @@ async function handleTileClick(activityId, isRunning) {
           ended_at: null,
           duration_seconds: 0,
           comment,
-          tags: "",
+          tags: tagsJson,
         }),
       });
       state.current = { running: true, entry: created };
@@ -259,23 +376,98 @@ async function stopTimer(silent = false) {
   }
 }
 
+function formatShortMinutes(totalSeconds) {
+  const s = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  if (h > 0) return `${h}h ${m}m`;
+  return `${m}m`;
+}
+
+async function loadYoutubeUsage(forceRefresh = false) {
+  const card = el("ytUsageCard");
+  if (!state.apiToken) {
+    card.classList.add("hidden");
+    return;
+  }
+  try {
+    const info = await browser.runtime.sendMessage({
+      type: "yt.getPopupState",
+      forceRefresh,
+    });
+    if (!info || !info.ok) return;
+    if (info.deviceId && el("deviceIdInput")) {
+      el("deviceIdInput").value = info.deviceId;
+    }
+    if (typeof info.externalAllowedIds === "string" && el("allowedAddonsInput")) {
+      el("allowedAddonsInput").value = info.externalAllowedIds;
+    }
+    const usage = info.usage || {};
+    const totalSec = Number(usage.total_seconds) || 0;
+    const videoSec = Number(usage.breakdown && usage.breakdown.youtube_video) || 0;
+    const shortsSec = Number(usage.breakdown && usage.breakdown.youtube_shorts) || 0;
+    const text = shortsSec > 0
+      ? `${formatShortMinutes(totalSec)} (Videos ${formatShortMinutes(videoSec)} · Shorts ${formatShortMinutes(shortsSec)})`
+      : `${formatShortMinutes(totalSec)} (Shorts 0m)`;
+    el("ytUsageText").textContent = text;
+    card.classList.remove("hidden");
+
+    const snoozeRow = el("ytSnoozeRow");
+    const snoozeUntilMs = Number(info.snoozeUntilMs) || 0;
+    if (snoozeUntilMs > Date.now()) {
+      const untilStr = new Date(snoozeUntilMs).toLocaleTimeString("de-DE", {
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+      el("ytSnoozeText").textContent = `YouTube-Rückfrage pausiert bis ${untilStr}`;
+      snoozeRow.classList.remove("hidden");
+    } else {
+      snoozeRow.classList.add("hidden");
+    }
+  } catch (e) {
+    // Non-fatal in popup
+  }
+}
+
+async function saveDeviceId() {
+  const raw = (el("deviceIdInput").value || "").trim();
+  if (!raw) return;
+  await browser.storage.local.set({ deviceId: raw });
+  await loadYoutubeUsage(true);
+}
+
+async function saveAllowedAddons() {
+  const raw = (el("allowedAddonsInput").value || "").trim();
+  await browser.storage.local.set({ externalAllowedIds: raw });
+  await loadYoutubeUsage(false);
+}
+
+async function clearYoutubeSnooze() {
+  await browser.runtime.sendMessage({ type: "yt.clearSnooze" }).catch(() => {});
+  await loadYoutubeUsage(false);
+}
+
 async function loadData() {
   showError("");
   if (!state.apiToken) {
     renderCurrent();
     renderTiles();
+    el("ytUsageCard").classList.add("hidden");
     el("settingsPanel").classList.remove("hidden");
     return;
   }
   try {
-    const [activities, current] = await Promise.all([
+    const [activities, current, tags] = await Promise.all([
       apiFetch("/api/activities"),
       fetchCurrentTimerWithFallback(),
+      apiFetch("/api/tags").catch(() => []),
     ]);
     state.activities = Array.isArray(activities) ? activities : [];
+    state.tags = Array.isArray(tags) ? tags : [];
     state.current = current;
     renderCurrent();
     renderTiles();
+    loadYoutubeUsage(false);
     browser.runtime.sendMessage({ type: "refreshBadge" }).catch(() => {});
   } catch (e) {
     showError(`Verbindung fehlgeschlagen: ${e.message}`);
@@ -358,6 +550,24 @@ async function init() {
   el("stopBtn").addEventListener("click", stopTimer);
   el("loginBtn").addEventListener("click", loginWithPassword);
   el("saveTokenBtn").addEventListener("click", saveManualToken);
+  el("saveDeviceBtn").addEventListener("click", saveDeviceId);
+  el("saveAllowedAddonsBtn").addEventListener("click", saveAllowedAddons);
+  el("clearSnoozeBtn").addEventListener("click", clearYoutubeSnooze);
+  el("tagPickerCancelBtn").addEventListener("click", closeTagPicker);
+  el("tagPickerPanel").addEventListener("click", (ev) => {
+    if (ev.target === el("tagPickerPanel")) closeTagPicker();
+  });
+  el("tagPickerSkipBtn").addEventListener("click", () => {
+    const actId = state.pendingTagActId;
+    closeTagPicker();
+    if (actId) startActivityWithTags(actId, []);
+  });
+  el("tagPickerStartBtn").addEventListener("click", () => {
+    const actId = state.pendingTagActId;
+    const tagIds = Array.from(state.selectedTagIds);
+    closeTagPicker();
+    if (actId) startActivityWithTags(actId, tagIds);
+  });
 
   const chips = el("offsetChips").querySelectorAll(".chip");
   for (const chip of chips) {

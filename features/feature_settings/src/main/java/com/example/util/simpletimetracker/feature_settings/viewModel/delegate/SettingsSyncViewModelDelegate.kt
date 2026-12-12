@@ -13,6 +13,9 @@ import com.example.util.simpletimetracker.navigation.Router
 import com.example.util.simpletimetracker.navigation.params.notification.ToastParams
 import com.example.util.simpletimetracker.navigation.params.screen.SyncServerDialogParams
 import com.example.util.simpletimetracker.resources.R as resourcesR
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -27,9 +30,19 @@ class SettingsSyncViewModelDelegate @Inject constructor(
 ) : SettingsDelegate, ViewModelDelegate(), com.example.util.simpletimetracker.feature_settings.syncConflicts.model.SyncConflictsDialogListener {
 
     private var parent: SettingsParent? = null
+    private var statusObserverJob: Job? = null
 
     override fun init(parent: SettingsParent) {
         this.parent = parent
+        statusObserverJob?.cancel()
+        statusObserverJob = delegateScope.launch {
+            syncEngine.status
+                .drop(1)
+                .distinctUntilChanged()
+                .collect {
+                    this@SettingsSyncViewModelDelegate.parent?.updateContent()
+                }
+        }
     }
 
     override suspend fun getViewData(): SettingsDelegate.ViewData {

@@ -6,6 +6,7 @@ import android.view.ViewGroup
 import androidx.fragment.app.activityViewModels
 import androidx.fragment.app.viewModels
 import androidx.recyclerview.widget.RecyclerView
+import androidx.recyclerview.widget.SimpleItemAnimator
 import com.example.util.simpletimetracker.core.base.BaseFragment
 import com.example.util.simpletimetracker.core.di.BaseViewModelFactory
 import com.example.util.simpletimetracker.feature_dialogs.api.OnTagSelectedListener
@@ -136,6 +137,7 @@ class RunningRecordsFragment :
             }
             adapter = runningRecordsAdapter
             setHasFixedSize(false)
+            (itemAnimator as? SimpleItemAnimator)?.supportsChangeAnimations = false
         }
 
         view?.doOnApplyWindowInsetsListener {

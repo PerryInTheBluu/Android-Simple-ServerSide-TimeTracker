@@ -168,6 +168,9 @@ tr:last-child td { border-bottom: 0; }
 .dayCalSlotPlan { background: #2f3e46; border-left: 4px solid var(--blue); color: var(--text); cursor: default; }
 :root[data-theme="light"] .dayCalSlotPlan { background: #e8ecf1; color: #1a1a1a; }
 .dayCalSlotMissed { background: rgba(196, 90, 90, 0.22) !important; border: 2px dashed var(--red) !important; color: var(--red) !important; cursor: default; }
+.dayCalSlotUntracked { background: rgba(148, 163, 184, 0.08); border: 1px dashed rgba(148, 163, 184, 0.45); color: var(--muted); box-shadow: none; z-index: 2; cursor: pointer; }
+.dayCalSlotUntracked:hover { background: rgba(212, 168, 79, 0.14); border-color: var(--accent); color: var(--text); }
+:root[data-theme="light"] .dayCalSlotUntracked { background: rgba(100, 116, 139, 0.07); border-color: rgba(100, 116, 139, 0.4); }
 .dayCalNowLine { position: absolute; left: 44px; right: 0; height: 2px; background: var(--red); z-index: 15; pointer-events: none; }
 .dayCalNowDot { position: absolute; left: -4px; top: -4px; width: 10px; height: 10px; border-radius: 50%; background: var(--red); }
 
@@ -199,6 +202,14 @@ tr:last-child td { border-bottom: 0; }
 .dayCalSlot.compact .slotFullText { display: none; }
 .dayCalSlot.compact:hover { min-height: 48px; height: auto !important; z-index: 100; overflow: visible; box-shadow: 0 6px 18px rgba(0,0,0,0.5); padding: 4px 8px; }
 .dayCalSlot.compact:hover .slotFullText { display: block; }
+
+/* Tag Picker Modal & Tag Badges */
+.tagPickerGrid { display: flex; flex-wrap: wrap; gap: 8px; max-height: 240px; overflow-y: auto; padding: 4px 0; }
+.tagPickerChip { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--card2, var(--bg)); color: var(--text); font-size: 13px; font-weight: 600; cursor: pointer; transition: transform 0.1s, border-color 0.14s, background 0.14s; user-select: none; }
+.tagPickerChip:hover { border-color: var(--accent); transform: translateY(-1px); }
+.tagPickerChip.selected { background: var(--accent); color: #111; border-color: var(--accent); box-shadow: 0 2px 10px rgba(212, 168, 79, 0.35); }
+.tagPickerChip .dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
+.tagBadge { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 999px; background: rgba(212, 168, 79, 0.18); border: 1px solid rgba(212, 168, 79, 0.45); color: var(--accent); vertical-align: middle; margin-left: 5px; }
 
 /* Donut Chart & Inspector */
 .donutContainer { display: flex; align-items: center; justify-content: center; gap: 28px; flex-wrap: wrap; margin-top: 8px; }
@@ -260,6 +271,7 @@ tr:last-child td { border-bottom: 0; }
       <button id="undoBtn" class="themeBtn hide" style="background:rgba(229,169,59,0.15);color:var(--accent);font-weight:700;border:1px solid var(--accent);padding:7px 12px;font-size:13px" onclick="performUndo()" title="Letzte Aktion rückgängig machen">↩ Rückgängig</button>
       <button id="load" class="syncBtn" title="Daten synchronisieren">↻</button>
       <button id="settingsBtn" class="themeBtn" style="padding:8px 10px;font-size:16px;line-height:1" onclick="openSettingsModal()" title="Einstellungen">⚙️</button>
+      <button id="closeDashboardBtn" class="themeBtn" style="padding:8px 11px;font-size:15px;line-height:1;font-weight:700" onclick="closeDashboardTab()" title="Dashboard-Tab schließen">✕</button>
     </div>
   </div>
 
@@ -694,6 +706,29 @@ tr:last-child td { border-bottom: 0; }
           <button class="themeBtn" onclick="closeEditEntryModal()">Abbrechen</button>
           <button id="saveEditEntryBtn" onclick="saveEditEntry()" style="background:var(--accent);color:#111;font-weight:600">💾 Speichern</button>
         </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Tag-Auswahl Modal beim Starten (z. B. Lernen -> Fach/Tag) -->
+<div id="tagPickerModal" class="modalBackdrop hide" onclick="if(event.target===this) closeTagPickerModal()">
+  <div class="modalCard" style="max-width:460px">
+    <div class="modalHeader">
+      <h2 id="tagPickerTitle" style="margin:0;font-size:18px">Tag wählen</h2>
+      <button class="modalClose" onclick="closeTagPickerModal()" title="Schließen">✕</button>
+    </div>
+    <div id="tagPickerHint" class="small muted" style="margin-bottom:10px">Wähle einen oder mehrere Tags (Doppelklick startet sofort):</div>
+    <div id="tagPickerChips" class="tagPickerGrid"></div>
+    <div style="margin-top:12px">
+      <label class="small muted" for="tagPickerCommentInput">Optionale Notiz:</label>
+      <input type="text" id="tagPickerCommentInput" placeholder="z. B. Übungsblatt 4…" style="width:100%;margin-top:4px" onkeydown="if(event.key==='Enter'){event.preventDefault();confirmTagPickerStart(false);}">
+    </div>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:16px;flex-wrap:wrap">
+      <button class="themeBtn" onclick="confirmTagPickerStart(true)">Ohne Tag starten</button>
+      <div style="display:flex;gap:8px">
+        <button class="themeBtn" onclick="closeTagPickerModal()">Abbrechen</button>
+        <button id="tagPickerStartBtn" onclick="confirmTagPickerStart(false)" style="background:var(--accent);color:#111;font-weight:700">▶ Starten</button>
       </div>
     </div>
   </div>
@@ -1222,9 +1257,183 @@ function renderActivityTiles(activities) {
   container.innerHTML = html;
 }
 
+let TAG_PICKER_ACT_ID = null;
+let TAG_PICKER_SELECTED = new Set();
+
+function parseEntryTagIds(rawTags) {
+  if (!rawTags || typeof rawTags !== "string") return [];
+  const trimmed = rawTags.trim();
+  if (!trimmed.startsWith("[")) return [];
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map((x) => (x && typeof x.id === "string" ? x.id : null)).filter(Boolean);
+  } catch (e) {
+    return [];
+  }
+}
+
+function encodeTagIdsForSync(tagIds) {
+  const clean = (tagIds || []).map((id) => String(id || "").trim()).filter(Boolean);
+  if (!clean.length) return "";
+  return JSON.stringify(clean.map((id) => ({ id, value: null })));
+}
+
+function formatEntryTagNames(entry) {
+  if (!entry || !entry.tags || typeof entry.tags !== "string") return [];
+  const trimmed = entry.tags.trim();
+  if (!trimmed) return [];
+  const ids = parseEntryTagIds(trimmed);
+  if (ids.length) {
+    const allTags = DATA ? active(DATA.tags) : [];
+    const byId = {};
+    for (const t of allTags) byId[t.id] = t;
+    return ids.map((id) => (byId[id] ? byId[id].name : null)).filter(Boolean);
+  }
+  return trimmed.split(",").map((s) => s.trim()).filter(Boolean);
+}
+
+function getPromptTagsForActivity(actId) {
+  if (!DATA || !actId) return [];
+  const allTags = sortByManualOrder(active(DATA.tags).filter((t) => !t.archived));
+  if (!allTags.length) return [];
+
+  const historicalTagIds = new Set();
+  for (const e of active(DATA.time_entries)) {
+    if (e.activity_id !== actId || !e.tags) continue;
+    for (const tid of parseEntryTagIds(e.tags)) historicalTagIds.add(tid);
+  }
+
+  const specific = allTags.filter((t) => {
+    const explicit = Array.isArray(t.activity_ids) && t.activity_ids.includes(actId);
+    const used = Array.isArray(t.used_activity_ids) && t.used_activity_ids.includes(actId);
+    return explicit || used || historicalTagIds.has(t.id);
+  });
+  if (specific.length > 0) return specific;
+
+  // Fallback for "Lernen" / study activities if explicit links haven't synced from Android yet.
+  const act = findActivity(actId);
+  const nameLower = String((act && act.name) || "").trim().toLowerCase();
+  if (nameLower === "lernen" || nameLower.includes("lern") || nameLower === "studium") {
+    return allTags;
+  }
+  return [];
+}
+
+function closeDashboardTab() {
+  try {
+    if (typeof window !== "undefined" && window.postMessage && window.location) {
+      window.postMessage({ type: "stt-close-tab" }, window.location.origin);
+    }
+  } catch (e) {}
+  try {
+    if (typeof window !== "undefined" && typeof window.close === "function") {
+      window.close();
+    }
+  } catch (e) {}
+  setTimeout(() => {
+    if (typeof document !== "undefined" && !document.hidden) {
+      showUndoToast("Tab konnte nicht direkt geschlossen werden (Strg+W nutzen oder Time-Tracker-Add-on aktivieren).", false);
+    }
+  }, 300);
+}
+
+function openTagPickerModal(actId) {
+  const modal = $("tagPickerModal");
+  const chipsEl = $("tagPickerChips");
+  if (!modal || !chipsEl) {
+    startTimer(actId);
+    return;
+  }
+  const act = findActivity(actId);
+  const tags = getPromptTagsForActivity(actId);
+  if (!tags.length) {
+    startTimer(actId);
+    return;
+  }
+  TAG_PICKER_ACT_ID = actId;
+  TAG_PICKER_SELECTED = new Set();
+
+  const titleEl = $("tagPickerTitle");
+  if (titleEl) {
+    const icon = act ? getActivityIcon(act) : "🏷️";
+    titleEl.innerHTML = `<span style="margin-right:6px">${icon}</span>${escapeHtml(act ? act.name : "Aktivität")}: Was genau?`;
+  }
+  const hintEl = $("tagPickerHint");
+  if (hintEl) {
+    const offsetNote = startOffsetMinutes > 0 ? ` (Start vor ${startOffsetMinutes} Min)` : "";
+    hintEl.textContent = "Tag auswählen (Doppelklick startet direkt)" + offsetNote + ":";
+  }
+  const commentEl = $("tagPickerCommentInput");
+  if (commentEl) {
+    commentEl.value = ($("tileCommentInput") && $("tileCommentInput").value.trim()) ||
+      ($("timerCommentInput") && $("timerCommentInput").value.trim()) || "";
+  }
+  renderTagPickerChips(tags);
+  modal.classList.remove("hide");
+}
+
+function safeCssColor(raw) {
+  if (typeof raw === "string" && /^#[0-9a-fA-F]{3,8}$/.test(raw.trim())) {
+    return raw.trim();
+  }
+  return FALLBACK_COLOR;
+}
+
+function renderTagPickerChips(tags) {
+  const chipsEl = $("tagPickerChips");
+  if (!chipsEl) return;
+  const list = tags || (TAG_PICKER_ACT_ID ? getPromptTagsForActivity(TAG_PICKER_ACT_ID) : []);
+  chipsEl.innerHTML = list.map((t) => {
+    const sel = TAG_PICKER_SELECTED.has(t.id) ? " selected" : "";
+    const color = (typeof t.color_id === "number" && PALETTE[t.color_id]) || safeCssColor(t.color);
+    return `<button type="button" class="tagPickerChip${sel}" data-tag-id="${escapeHtml(t.id)}">`
+      + `<span class="dot" style="background:${color}"></span>`
+      + `<span>${escapeHtml(t.name)}</span>`
+      + `</button>`;
+  }).join("");
+  chipsEl.onclick = (event) => {
+    const btn = event.target && event.target.closest ? event.target.closest(".tagPickerChip") : null;
+    if (btn && btn.dataset && btn.dataset.tagId) toggleTagPickerSelection(btn.dataset.tagId);
+  };
+  chipsEl.ondblclick = (event) => {
+    const btn = event.target && event.target.closest ? event.target.closest(".tagPickerChip") : null;
+    if (btn && btn.dataset && btn.dataset.tagId) quickStartWithTag(btn.dataset.tagId);
+  };
+}
+
+function toggleTagPickerSelection(tagId) {
+  if (TAG_PICKER_SELECTED.has(tagId)) TAG_PICKER_SELECTED.delete(tagId);
+  else TAG_PICKER_SELECTED.add(tagId);
+  renderTagPickerChips();
+}
+
+async function quickStartWithTag(tagId) {
+  TAG_PICKER_SELECTED = new Set([tagId]);
+  await confirmTagPickerStart(false);
+}
+
+function closeTagPickerModal() {
+  TAG_PICKER_ACT_ID = null;
+  TAG_PICKER_SELECTED = new Set();
+  const modal = $("tagPickerModal");
+  if (modal) modal.classList.add("hide");
+}
+
+async function confirmTagPickerStart(withoutTags) {
+  const actId = TAG_PICKER_ACT_ID;
+  if (!actId) return;
+  const tagIds = withoutTags ? [] : Array.from(TAG_PICKER_SELECTED);
+  const comment = $("tagPickerCommentInput") ? $("tagPickerCommentInput").value.trim() : "";
+  closeTagPickerModal();
+  await startTimer(actId, { tagIds, comment });
+}
+
 async function handleTileClick(actId) {
   if (CURRENT_TIMER && CURRENT_TIMER.running && CURRENT_TIMER.entry && CURRENT_TIMER.entry.activity_id === actId) {
     await stopTimer();
+  } else if (getPromptTagsForActivity(actId).length > 0) {
+    openTagPickerModal(actId);
   } else {
     await startTimer(actId);
   }
@@ -1257,7 +1466,7 @@ function populateTimerActivities(activities) {
   let html = '<option value="">Aktivität wählen…</option>';
   const sorted = sortActivitiesForTiles(activities);
   for (const act of sorted) {
-    html += `<option value="${act.id}">${act.name}</option>`;
+    html += `<option value="${escapeHtml(act.id)}">${escapeHtml(act.name)}</option>`;
   }
   select.innerHTML = html;
   if (currentVal) select.value = currentVal;
@@ -1294,7 +1503,9 @@ function renderTimerState(state) {
     if (card && card.style) card.style.borderLeftColor = color;
     if (statusLabel) statusLabel.textContent = "Aktiv läuft";
     if (display) {
-      display.innerHTML = `<span style="font-size:18px;line-height:1">${icon}</span> <span style="font-weight:700">${escapeHtml(actName)}</span>` +
+      const tagNames = formatEntryTagNames(state.entry);
+      const tagHtml = tagNames.map((n) => `<span class="tagBadge">${escapeHtml(n)}</span>`).join("");
+      display.innerHTML = `<span style="font-size:18px;line-height:1">${icon}</span> <span style="font-weight:700">${escapeHtml(actName)}</span>${tagHtml}` +
         (state.entry.comment ? ` <span class="muted" style="font-size:14px;font-weight:400">(${escapeHtml(state.entry.comment)})</span>` : "");
     }
     if (runningBar && runningBar.classList) runningBar.classList.remove("hide");
@@ -1361,7 +1572,7 @@ async function fallbackFetchCurrentTimer(token) {
   } catch (err) {}
 }
 
-async function startTimer(actId) {
+async function startTimer(actId, opts = {}) {
   clearError();
   const token = $("token") ? $("token").value.trim() : "";
   if (!token) { showError("Bitte API-Token eintragen."); return; }
@@ -1372,11 +1583,17 @@ async function startTimer(actId) {
   if (startOffsetMinutes > 0) {
     startedAt = new Date(Date.now() - startOffsetMinutes * 60 * 1000).toISOString();
   }
-  const comment = ($("tileCommentInput") && $("tileCommentInput").value.trim()) ||
-    ($("timerCommentInput") && $("timerCommentInput").value.trim()) || "";
+  const comment = (opts && typeof opts.comment === "string")
+    ? opts.comment
+    : (($("tileCommentInput") && $("tileCommentInput").value.trim()) ||
+      ($("timerCommentInput") && $("timerCommentInput").value.trim()) || "");
+  const tagIds = (opts && Array.isArray(opts.tagIds)) ? opts.tagIds : [];
+  const tagsJson = encodeTagIdsForSync(tagIds);
 
   try {
     const body = {activity_id: selectedActId, comment: comment};
+    if (tagsJson) body.tags = tagsJson;
+    if (tagIds.length) body.tag_ids = tagIds;
     if (startedAt) body.started_at = startedAt;
 
     const res = await fetch("/api/timer/start", {
@@ -1388,7 +1605,7 @@ async function startTimer(actId) {
       body: JSON.stringify(body),
     });
     if (res.status === 404) {
-      await fallbackStartTimer(token, selectedActId, comment, startedAt);
+      await fallbackStartTimer(token, selectedActId, comment, startedAt, tagsJson);
       return;
     }
     if (!res.ok) {
@@ -1406,7 +1623,7 @@ async function startTimer(actId) {
   }
 }
 
-async function fallbackStartTimer(token, selectedActId, comment, startedAt) {
+async function fallbackStartTimer(token, selectedActId, comment, startedAt, tagsJson = "") {
   if (CURRENT_TIMER && CURRENT_TIMER.running && CURRENT_TIMER.entry) {
     await fallbackStopTimer(token);
   }
@@ -1420,7 +1637,7 @@ async function fallbackStartTimer(token, selectedActId, comment, startedAt) {
     ended_at: null,
     duration_seconds: 0,
     comment: comment || "",
-    tags: "",
+    tags: tagsJson || "",
     created_at: now.toISOString(),
     updated_at: now.toISOString()
   };
@@ -1973,26 +2190,37 @@ function updateShiftDisplay() {
   if (disp) disp.textContent = String(s).padStart(2, "0") + ":00 – " + String(e).padStart(2, "0") + ":00";
 }
 
-/** Resolves visual overlap collisions by assigning sub-columns so ~2min activities don't overlap */
+/**
+ * Resolves true temporal overlap collisions into sub-columns while keeping
+ * non-overlapping sequential short entries cleanly stacked in a single column.
+ */
 function layoutVisualSlots(slots) {
   if (!slots.length) return slots;
-  slots.sort((a, b) => a.topPx - b.topPx || b.heightPx - a.heightPx);
+  const EPS = 0.01;
+  const startOf = (s) => (typeof s.sMinutes === "number" ? s.sMinutes : s.topPx);
+  const endOf = (s) => {
+    if (typeof s.eMinutes === "number") return Math.max(s.sMinutes, s.eMinutes);
+    return s.topPx + Math.max(0, s.heightPx || 0);
+  };
+
+  slots.sort((a, b) => startOf(a) - startOf(b) || (endOf(b) - startOf(b)) - (endOf(a) - startOf(a)));
   const clusters = [];
   let currentCluster = [];
-  let clusterEnd = -1;
+  let clusterEnd = -Infinity;
 
   for (const slot of slots) {
-    const slotEnd = slot.topPx + slot.boxHeightPx;
+    const s = startOf(slot);
+    const e = endOf(slot);
     if (currentCluster.length === 0) {
       currentCluster.push(slot);
-      clusterEnd = slotEnd;
-    } else if (slot.topPx < clusterEnd) {
+      clusterEnd = e;
+    } else if (s < clusterEnd - EPS) {
       currentCluster.push(slot);
-      clusterEnd = Math.max(clusterEnd, slotEnd);
+      clusterEnd = Math.max(clusterEnd, e);
     } else {
       clusters.push(currentCluster);
       currentCluster = [slot];
-      clusterEnd = slotEnd;
+      clusterEnd = e;
     }
   }
   if (currentCluster.length > 0) clusters.push(currentCluster);
@@ -2000,18 +2228,20 @@ function layoutVisualSlots(slots) {
   for (const cluster of clusters) {
     const colEnds = [];
     for (const slot of cluster) {
+      const s = startOf(slot);
+      const e = endOf(slot);
       let placed = false;
       for (let c = 0; c < colEnds.length; c++) {
-        if (slot.topPx >= colEnds[c]) {
+        if (s >= colEnds[c] - EPS) {
           slot.col = c;
-          colEnds[c] = slot.topPx + slot.boxHeightPx;
+          colEnds[c] = e;
           placed = true;
           break;
         }
       }
       if (!placed) {
         slot.col = colEnds.length;
-        colEnds.push(slot.topPx + slot.boxHeightPx);
+        colEnds.push(e);
       }
     }
     const totalCols = colEnds.length;
@@ -2021,7 +2251,51 @@ function layoutVisualSlots(slots) {
       slot.widthPct = (1 / totalCols) * 100;
     }
   }
+
+  // Keep consecutive non-overlapping short slots readable in their single column
+  // without visually bleeding across the next slot's top edge.
+  for (let i = 0; i < slots.length; i++) {
+    slots[i].zIndex = 3 + i;
+    if (slots[i].totalCols === 1 && i + 1 < slots.length && slots[i + 1].totalCols === 1) {
+      const gapPx = slots[i + 1].topPx - slots[i].topPx;
+      if (gapPx > 0 && slots[i].boxHeightPx > gapPx - 1) {
+        slots[i].boxHeightPx = Math.max(8, gapPx - 1);
+      }
+    }
+  }
   return slots;
+}
+
+/** Computes untracked time gaps (>= minGapMinutes) within [rangeStartMin, rangeEndMin]. */
+function computeUntrackedGaps(entries, rangeStartMin, rangeEndMin, minGapMinutes = 2) {
+  if (rangeEndMin <= rangeStartMin) return [];
+  const intervals = [];
+  for (const item of entries) {
+    const s = Math.max(rangeStartMin, item.sMinutes);
+    const e = Math.min(rangeEndMin, item.eMinutes);
+    if (e > s) intervals.push([s, e]);
+  }
+  intervals.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const merged = [];
+  for (const iv of intervals) {
+    if (!merged.length || iv[0] > merged[merged.length - 1][1]) {
+      merged.push([iv[0], iv[1]]);
+    } else {
+      merged[merged.length - 1][1] = Math.max(merged[merged.length - 1][1], iv[1]);
+    }
+  }
+  const gaps = [];
+  let cursor = rangeStartMin;
+  for (const [s, e] of merged) {
+    if (s - cursor >= minGapMinutes) {
+      gaps.push({ sMinutes: cursor, eMinutes: s });
+    }
+    cursor = Math.max(cursor, e);
+  }
+  if (rangeEndMin - cursor >= minGapMinutes) {
+    gaps.push({ sMinutes: cursor, eMinutes: rangeEndMin });
+  }
+  return gaps;
 }
 
 function renderDayCalendar(entries, actById) {
@@ -2137,6 +2411,30 @@ function renderDayCalendar(entries, actById) {
 
     const trackSlots = layoutVisualSlots(rawTrackSlots);
     let trackHtml = "<div class='dayCalTrackLane'>";
+
+    // Untracked time gaps (clickable to assign retroactively)
+    const gapUpperBound = calDateStr < todayStr
+      ? endMin
+      : (calDateStr === todayStr ? Math.min(endMin, nowMinutes) : startMin);
+    const untrackedGaps = computeUntrackedGaps(entries, startMin, gapUpperBound, 2);
+    for (const gap of untrackedGaps) {
+      const gTop = (gap.sMinutes - startMin) * ppm;
+      const gExactH = (gap.eMinutes - gap.sMinutes) * ppm;
+      const gBoxH = Math.max(14, gExactH);
+      const gCompact = gExactH < 24 ? " compact" : "";
+      const gStartStr = fmtMin(gap.sMinutes);
+      const gEndStr = fmtMin(gap.eMinutes);
+      const gDurText = formatDuration((gap.eMinutes - gap.sMinutes) * 60);
+      const gTitle = "Nicht verfolgt (" + gStartStr + "–" + gEndStr + ", " + gDurText + ") — Klick zum Zuordnen";
+      trackHtml += "<div class='dayCalSlot dayCalSlotUntracked" + gCompact + "' style='top:" + gTop.toFixed(1) + "px;height:" + gBoxH.toFixed(1) + "px;left:3px;right:3px;' onclick=\"openManualAttendanceModal('','" + calDateStr + "','" + gStartStr + "','" + gEndStr + "','')\" title=\"" + escapeHtml(gTitle) + "\">" +
+        "<div style='font-weight:600;display:flex;align-items:center;justify-content:space-between;gap:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap'>" +
+        "<span>Nicht verfolgt (" + gDurText + ")</span>" +
+        "<span style='font-size:10px;opacity:0.85'>+ Zuordnen</span>" +
+        "</div>" +
+        "<div class='dayCalSub'>" + gStartStr + "–" + gEndStr + "</div>" +
+        "</div>";
+    }
+
     for (const slot of trackSlots) {
       const item = slot.item;
       const e = slot.entry;
@@ -2154,14 +2452,18 @@ function renderDayCalendar(entries, actById) {
       const durText = formatDuration(item.segSecs);
       const totalDurNote = (item.isCrossStart || item.isCrossEnd) ? " (heute " + durText + ")" : " (" + durText + ")";
       const glow = isRunning ? ";box-shadow:0 0 10px " + color + ";border:2px solid #fff" : "";
-      const hoverTitle = escapeHtml(act ? act.name : "Aktivität") + " (" + sTime + "–" + eTime + ")" + totalDurNote + (e.comment ? " · " + e.comment : "") + " — Klick zum Bearbeiten";
+      const tagNames = formatEntryTagNames(e);
+      const tagSuffix = tagNames.length ? " [" + tagNames.join(", ") + "]" : "";
+      const hoverTitle = (act ? act.name : "Aktivität") + tagSuffix + " (" + sTime + "–" + eTime + ")" + totalDurNote + (e.comment ? " · " + e.comment : "") + " — Klick zum Bearbeiten";
 
       const leftStyle = slot.totalCols > 1 ? "left:calc(" + slot.leftPct.toFixed(1) + "% + 2px);width:calc(" + slot.widthPct.toFixed(1) + "% - 4px);" : "left:3px;right:3px;";
+      const zStyle = slot.zIndex ? "z-index:" + slot.zIndex + ";" : "";
 
-      trackHtml += "<div class='dayCalSlot" + compactClass + "' style='top:" + topPx.toFixed(1) + "px;height:" + boxHeight.toFixed(1) + "px;" + leftStyle + "background:" + color + glow + ";color:" + contrast.text + ";' onclick=\"openEditEntryModal('" + e.id + "')\" title=\"" + escapeHtml(hoverTitle) + "\">" +
+      trackHtml += "<div class='dayCalSlot" + compactClass + "' style='top:" + topPx.toFixed(1) + "px;height:" + boxHeight.toFixed(1) + "px;" + leftStyle + zStyle + "background:" + color + glow + ";color:" + contrast.text + ";' onclick=\"openEditEntryModal('" + e.id + "')\" title=\"" + escapeHtml(hoverTitle) + "\">" +
         "<div style='font-weight:700;display:flex;align-items:center;gap:4px;color:" + contrast.text + ";overflow:hidden;text-overflow:ellipsis;white-space:nowrap'>" +
         "<span style='fill:" + contrast.text + ";display:inline-flex'>" + icon + "</span>" +
         "<span>" + escapeHtml(act ? act.name : "Aktivität") + "</span>" +
+        (tagNames.length ? "<span style='font-size:10px;opacity:0.9;font-weight:600'>· " + escapeHtml(tagNames.join(", ")) + "</span>" : "") +
         (isRunning ? "<span style='font-size:9px;background:" + contrast.badgeBg + ";color:" + contrast.badgeText + ";padding:1px 4px;border-radius:4px;font-weight:700;margin-left:2px'>läuft</span>" : "") +
         "</div>" +
         "<div class='dayCalSub' style='color:" + contrast.sub + "'>" +
@@ -2569,7 +2871,7 @@ function openEditEntryModal(entryId) {
 
   const select = $("editEntryActivitySelect");
   if (select && DATA && DATA.activities) {
-    const acts = active(DATA.activities).filter((a) => !a.archived).sort((a, b) => a.name.localeCompare(b.name));
+    const acts = sortActivitiesForTiles(active(DATA.activities));
     select.innerHTML = acts.map((a) => "<option value=\"" + a.id + "\"" + (a.id === entry.activity_id ? " selected" : "") + ">" + escapeHtml(a.name) + "</option>").join("");
   }
   const errEl = $("editEntryError");
@@ -3133,13 +3435,18 @@ function render() {
   renderHistoryAccordion();
 }
 
+function sortByManualOrder(items) {
+  return [...(items || [])].sort(
+    (a, b) => ((a.sort_order ?? 0) - (b.sort_order ?? 0)) || String(a.name || "").localeCompare(String(b.name || ""))
+  );
+}
+
 /** Renders the category and activity filter chips. */
 function renderFilterChips(activities, categories, categoriesOf) {
   $("filterCard").classList.remove("hide");
   const usedCatIds = new Set();
   for (const a of activities) for (const c of categoriesOf[a.id] || []) usedCatIds.add(c);
-  const catChips = categories
-    .filter((c) => usedCatIds.has(c.id))
+  const catChips = sortByManualOrder(categories.filter((c) => usedCatIds.has(c.id)))
     .map((c) => {
       const state = FILTER.cats[c.id] || "";
       const color = PALETTE[c.color_id] || FALLBACK_COLOR;
@@ -3148,7 +3455,7 @@ function renderFilterChips(activities, categories, categoriesOf) {
         escapeHtml(c.name) + "</button>";
     }).join("");
   $("filterCats").innerHTML = catChips || "";
-  const actChips = activities
+  const actChips = sortActivitiesForTiles(activities)
     .map((a) => {
       const state = FILTER.acts[a.id] || "";
       return "<button class='chip " + (state === "inc" ? "inc" : state === "exc" ? "exc" : "") +
@@ -3663,7 +3970,7 @@ function openManualAttendanceModal(actId, date, startTime, endTime, comment) {
   modal.classList.remove("hide");
   const actSelect = $("manualAttActivitySelect");
   if (actSelect && DATA) {
-    const acts = active(DATA.activities).filter((a) => !a.archived).sort((a, b) => a.name.localeCompare(b.name));
+    const acts = sortActivitiesForTiles(active(DATA.activities));
     actSelect.innerHTML = acts.map((a) => `<option value="${a.id}">${escapeHtml(a.name)}</option>`).join("");
     if (actId) actSelect.value = actId;
   }
@@ -3674,7 +3981,7 @@ function openManualAttendanceModal(actId, date, startTime, endTime, comment) {
   const endInput = $("manualAttEndTime");
   if (endInput) endInput.value = endTime || "09:45";
   const commentInput = $("manualAttCommentInput");
-  if (commentInput) commentInput.value = comment || "Nachgearbeitet";
+  if (commentInput) commentInput.value = comment !== undefined ? comment : "Nachgearbeitet";
   const errEl = $("manualAttError");
   if (errEl) errEl.classList.add("hide");
 }

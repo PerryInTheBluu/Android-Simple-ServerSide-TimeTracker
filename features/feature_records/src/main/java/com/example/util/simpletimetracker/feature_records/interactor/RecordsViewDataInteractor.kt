@@ -110,6 +110,9 @@ class RecordsViewDataInteractor @Inject constructor(
         }
         val daysCountInShift = daysInCalendarMapper.mapDaysCount(daysInCalendar)
         val multiSelectedIds = recordsContainerMultiselectInteractor.selectedRecordIds
+        val freeDayDates = timetableRepo.getDays().filter { it.freeDay }.map { it.date }.toSet()
+        val overridesByDate = timetableRepo.getAllOverrides().groupBy { it.date }
+        val eventsByDayOfWeek = timetableRepo.getAllEvents().groupBy { it.dayOfWeek }
 
         return@withContext (daysCountInShift - 1 downTo 0).map { dayInShift ->
             val actualShift = calendarToListShiftMapper.mapCalendarToListShift(
@@ -147,10 +150,14 @@ class RecordsViewDataInteractor @Inject constructor(
 
             val slots = getTimetableSlots(
                 range = range,
+                startOfDayShift = startOfDayShift,
                 records = records,
                 runningRecords = runningRecords,
                 recordTypes = recordTypes,
                 isDarkTheme = isDarkTheme,
+                freeDayDates = freeDayDates,
+                overridesByDate = overridesByDate,
+                eventsByDayOfWeek = eventsByDayOfWeek,
             )
 
             ViewDataIntermediate(
@@ -522,24 +529,27 @@ class RecordsViewDataInteractor @Inject constructor(
      */
     private suspend fun getTimetableSlots(
         range: Range,
+        startOfDayShift: Long,
         records: List<Record>,
         runningRecords: List<RunningRecord>,
         recordTypes: Map<Long, RecordType>,
         isDarkTheme: Boolean,
+        freeDayDates: Set<String>,
+        overridesByDate: Map<String, List<com.example.util.simpletimetracker.domain.timetable.model.TimetableEventOverride>>,
+        eventsByDayOfWeek: Map<Int, List<TimetableEvent>>,
     ): List<RecordsCalendarViewData.Slot> {
-        val dayTimestamp = range.timeStarted + startOfDayShiftSafe()
+        val dayTimestamp = range.timeStarted + startOfDayShift
         val date = timetableViewDataMapper.dateString(dayTimestamp)
         // Vacation mode and planned vacation periods pause the
         // timetable for this day.
         if (prefsInteractor.isVacationDay(LocalDate.parse(date))) return emptyList()
-        if (timetableRepo.getDays().any { it.date == date && it.freeDay }) return emptyList()
+        if (date in freeDayDates) return emptyList()
 
         val isoDay = timetableViewDataMapper.isoDayOfWeek(dayTimestamp)
-        val overrides = timetableRepo.getOverrides(date).associateBy { it.eventId }
+        val overrides = overridesByDate[date].orEmpty().associateBy { it.eventId }
         val midnight = timetableViewDataMapper.midnightOf(dayTimestamp)
-        val startOfDayShift = prefsInteractor.getStartOfDayShift()
 
-        return timetableRepo.getEvents(isoDay).mapNotNull { event ->
+        return eventsByDayOfWeek[isoDay].orEmpty().mapNotNull { event ->
             val override = overrides[event.id]
             if (override?.cancelled == true) return@mapNotNull null
             val startTime = override?.startTime?.takeIf { it != 0 } ?: event.startTime
