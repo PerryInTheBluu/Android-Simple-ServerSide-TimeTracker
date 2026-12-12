@@ -12,6 +12,8 @@ let state = {
   apiToken: "",
   activities: [],
   tags: [],
+  todayEntries: [],
+  todayEntriesDayKey: null,
   current: null,
   offsetMinutes: 0,
   pendingTagActId: null,
@@ -19,6 +21,7 @@ let state = {
 };
 
 let clockInterval = null;
+let liveMetaState = null;
 
 function el(id) {
   return document.getElementById(id);
@@ -74,11 +77,58 @@ async function apiFetch(path, options = {}) {
   return res.json();
 }
 
+function getLocalDayBounds(nowMs = Date.now()) {
+  const d = new Date(nowMs);
+  const y = d.getFullYear();
+  const m = d.getMonth();
+  const day = d.getDate();
+  const dayStartMs = new Date(y, m, day, 0, 0, 0, 0).getTime();
+  const dayEndMs = new Date(y, m, day + 1, 0, 0, 0, 0).getTime();
+  const dayKey = `${y}-${String(m + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+  return { dayStartMs, dayEndMs, dayKey };
+}
+
+async function fetchTodayEntries() {
+  const { dayStartMs, dayEndMs, dayKey } = getLocalDayBounds();
+  // Look back 24h so entries starting yesterday and crossing midnight are included.
+  const fromIso = new Date(dayStartMs - 24 * 3600 * 1000).toISOString();
+  const toIso = new Date(dayEndMs).toISOString();
+  const entries = await apiFetch(
+    `/api/time-entries?from=${encodeURIComponent(fromIso)}&to=${encodeURIComponent(toIso)}`
+  );
+  state.todayEntries = Array.isArray(entries) ? entries : [];
+  state.todayEntriesDayKey = dayKey;
+  return state.todayEntries;
+}
+
 function updateClockTick() {
   if (!state.current || !state.current.running || !state.current.entry) return;
-  const startedAt = new Date(state.current.entry.started_at).getTime();
-  const elapsed = Math.floor((Date.now() - startedAt) / 1000);
+  const nowMs = Date.now();
+  const startedAtMs = new Date(state.current.entry.started_at).getTime();
+  const elapsed = Math.floor((nowMs - startedAtMs) / 1000);
   el("runningClock").textContent = formatDuration(elapsed);
+
+  if (liveMetaState) {
+    if (nowMs >= liveMetaState.dayEndMs) {
+      if (!liveMetaState.rolloverPending) {
+        liveMetaState.rolloverPending = true;
+        fetchTodayEntries().then(() => renderCurrent()).catch(() => {
+          renderCurrent();
+        });
+      }
+      return;
+    }
+    const runningTodayMs = Math.max(
+      0,
+      Math.min(nowMs, liveMetaState.dayEndMs) - Math.max(liveMetaState.startedAtMs, liveMetaState.dayStartMs)
+    );
+    liveMetaState.activityValueEl.textContent = formatShortMinutes(
+      (liveMetaState.baseActivityMs + runningTodayMs) / 1000
+    );
+    for (const item of liveMetaState.tagItems) {
+      item.valueEl.textContent = formatShortMinutes((item.baseMs + runningTodayMs) / 1000);
+    }
+  }
 }
 
 function renderCurrent() {
@@ -91,6 +141,10 @@ function renderCurrent() {
     clearInterval(clockInterval);
     clockInterval = null;
   }
+  liveMetaState = null;
+
+  const metaEl = el("runningMeta");
+  metaEl.textContent = "";
 
   if (!running) return;
 
@@ -99,14 +153,60 @@ function renderCurrent() {
   const name = (act && act.name) || state.current.activity || "Aktivität";
   el("runningName").textContent = name;
 
-  const startedStr = new Date(entry.started_at).toLocaleTimeString("de-DE", {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-  const tagNames = formatEntryTagNames(entry);
-  const tagPart = tagNames.length ? ` · ${tagNames.join(", ")}` : "";
-  const commentPart = entry.comment ? ` · ${entry.comment}` : "";
-  el("runningMeta").textContent = `Seit ${startedStr}${tagPart}${commentPart}`;
+  const nowMs = Date.now();
+  const { dayStartMs, dayEndMs } = getLocalDayBounds(nowMs);
+  const stats = computeTodayBaseStats(entry, dayStartMs, dayEndMs, nowMs);
+
+  const actSpan = document.createElement("span");
+  actSpan.className = "metaStat";
+  const actLabel = document.createElement("span");
+  actLabel.textContent = stats.activeTags.length > 0 ? "Aktivität heute:" : "Heute:";
+  const actValueEl = document.createElement("span");
+  actValueEl.className = "metaStatValue";
+  actSpan.append(actLabel, actValueEl);
+  metaEl.appendChild(actSpan);
+
+  const tagItems = [];
+  for (const tag of stats.activeTags) {
+    const badge = document.createElement("span");
+    badge.className = "metaTagBadge";
+
+    const dot = document.createElement("span");
+    dot.className = "metaTagDot";
+    dot.style.background = tag.color;
+
+    const label = document.createElement("span");
+    label.textContent = `${tag.name} heute:`;
+
+    const valueEl = document.createElement("span");
+    valueEl.className = "metaStatValue";
+
+    badge.append(dot, label, valueEl);
+    metaEl.appendChild(badge);
+    tagItems.push({
+      key: tag.key,
+      baseMs: stats.baseTagMs[tag.key] || 0,
+      valueEl,
+    });
+  }
+
+  if (entry.comment) {
+    const commentEl = document.createElement("span");
+    commentEl.className = "metaComment";
+    commentEl.textContent = `· ${entry.comment}`;
+    metaEl.appendChild(commentEl);
+  }
+
+  const startedAtMs = new Date(entry.started_at).getTime();
+  liveMetaState = {
+    dayStartMs,
+    dayEndMs,
+    startedAtMs: Number.isFinite(startedAtMs) ? startedAtMs : nowMs,
+    baseActivityMs: stats.baseActivityMs,
+    activityValueEl: actValueEl,
+    tagItems,
+    rolloverPending: false,
+  };
 
   updateClockTick();
   clockInterval = setInterval(updateClockTick, 1000);
@@ -192,17 +292,99 @@ function encodeTagIdsForSync(tagIds) {
   return JSON.stringify(clean.map((id) => ({ id, value: null })));
 }
 
-function formatEntryTagNames(entry) {
+function extractEntryTags(entry) {
   if (!entry || !entry.tags || typeof entry.tags !== "string") return [];
   const trimmed = entry.tags.trim();
   if (!trimmed) return [];
+
+  const byId = {};
+  const byNameLower = {};
+  for (const t of state.tags || []) {
+    if (!t || !t.id) continue;
+    byId[t.id] = t;
+    if (t.name) {
+      byNameLower[String(t.name).trim().toLowerCase()] = t;
+    }
+  }
+
+  const out = [];
+  const seen = new Set();
   const ids = parseEntryTagIds(trimmed);
   if (ids.length) {
-    const byId = {};
-    for (const t of state.tags || []) byId[t.id] = t;
-    return ids.map((id) => (byId[id] ? byId[id].name : null)).filter(Boolean);
+    for (const id of ids) {
+      const tag = byId[id];
+      if (!tag) continue;
+      const key = `id:${tag.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ key, name: tag.name, color: activityColor(tag) });
+    }
+    return out;
   }
-  return trimmed.split(",").map((s) => s.trim()).filter(Boolean);
+
+  const tokens = trimmed.split(",").map((s) => s.trim()).filter(Boolean);
+  for (const token of tokens) {
+    const matched = byNameLower[token.toLowerCase()];
+    if (matched) {
+      const key = `id:${matched.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ key, name: matched.name, color: activityColor(matched) });
+    } else {
+      const key = `name:${token.toLowerCase()}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ key, name: token, color: "#78909C" });
+    }
+  }
+  return out;
+}
+
+function computeTodayBaseStats(currentEntry, dayStartMs, dayEndMs, nowMs) {
+  const activeTags = extractEntryTags(currentEntry);
+  const activeTagKeySet = new Set(activeTags.map((t) => t.key));
+  const baseTagMs = {};
+  for (const key of activeTagKeySet) {
+    baseTagMs[key] = 0;
+  }
+
+  let baseActivityMs = 0;
+  for (const e of state.todayEntries || []) {
+    if (!e || e.deleted_at) continue;
+    if (currentEntry && e.id && currentEntry.id && e.id === currentEntry.id) continue;
+
+    const startMs = Date.parse(e.started_at);
+    if (!Number.isFinite(startMs)) continue;
+
+    let endMs;
+    if (e.ended_at) {
+      endMs = Date.parse(e.ended_at);
+    } else if (Number.isFinite(Number(e.duration_seconds)) && Number(e.duration_seconds) > 0) {
+      endMs = startMs + Number(e.duration_seconds) * 1000;
+    } else {
+      endMs = nowMs;
+    }
+    if (!Number.isFinite(endMs) || endMs <= startMs) continue;
+
+    const cStart = Math.max(startMs, dayStartMs);
+    const cEnd = Math.min(endMs, dayEndMs);
+    if (cEnd <= cStart) continue;
+
+    const sliceMs = cEnd - cStart;
+    if (currentEntry && e.activity_id === currentEntry.activity_id) {
+      baseActivityMs += sliceMs;
+    }
+    if (activeTagKeySet.size > 0) {
+      const entryTags = extractEntryTags(e);
+      for (const t of entryTags) {
+        if (activeTagKeySet.has(t.key)) {
+          baseTagMs[t.key] = (baseTagMs[t.key] || 0) + sliceMs;
+        }
+      }
+    }
+  }
+
+  return { baseActivityMs, activeTags, baseTagMs };
 }
 
 function getPromptTagsForActivity(act) {
@@ -329,6 +511,9 @@ async function startActivityWithTags(activityId, tagIds = []) {
     renderCurrent();
     renderTiles();
     browser.runtime.sendMessage({ type: "refreshBadge" }).catch(() => {});
+    fetchTodayEntries().then(() => {
+      if (state.current && state.current.running) renderCurrent();
+    }).catch(() => {});
   } catch (e) {
     showError(`Start fehlgeschlagen: ${e.message}`);
   }
@@ -371,6 +556,7 @@ async function stopTimer(silent = false) {
     renderCurrent();
     renderTiles();
     browser.runtime.sendMessage({ type: "refreshBadge" }).catch(() => {});
+    fetchTodayEntries().catch(() => {});
   } catch (e) {
     if (!silent) showError(`Stopp fehlgeschlagen: ${e.message}`);
   }
@@ -461,6 +647,7 @@ async function loadData() {
       apiFetch("/api/activities"),
       fetchCurrentTimerWithFallback(),
       apiFetch("/api/tags").catch(() => []),
+      fetchTodayEntries().catch(() => {}),
     ]);
     state.activities = Array.isArray(activities) ? activities : [];
     state.tags = Array.isArray(tags) ? tags : [];

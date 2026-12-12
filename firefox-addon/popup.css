@@ -43,8 +43,8 @@ html, body {
 }
 
 .app {
-  width: min(396px, 100vw);
-  max-height: 550px;
+  width: min(520px, 100vw);
+  max-height: 580px;
   display: flex;
   flex-direction: column;
   padding: 12px;
@@ -227,9 +227,9 @@ input:focus {
 
 .runningView {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
 }
 
 .runningInfo {
@@ -266,12 +266,52 @@ input:focus {
 }
 
 .runningMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 8px;
+  margin-top: 4px;
   font-size: 11px;
   color: var(--muted);
-  margin-top: 2px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+.metaStat {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+}
+
+.metaStatValue {
+  color: var(--text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.metaTagBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: var(--card2);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 1px 7px;
+  color: var(--text);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.metaTagDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.metaComment {
+  color: var(--muted);
+  word-break: break-word;
 }
 
 .runningRight {
@@ -344,7 +384,7 @@ input:focus {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
   gap: 8px;
-  max-height: 310px;
+  max-height: 340px;
   overflow-y: auto;
   padding-right: 2px;
 }
@@ -450,7 +490,7 @@ input:focus {
 
 .tagPickerPanel {
   width: 100%;
-  max-width: 340px;
+  max-width: 440px;
   display: flex;
   flex-direction: column;
   gap: 8px;
