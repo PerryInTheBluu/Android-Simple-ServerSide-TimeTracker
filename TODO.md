@@ -12,3 +12,15 @@
 
 4. **Live-Status-Update in den App-Einstellungen (`SettingsSyncViewModelDelegate.kt`)**
    - `syncEngine.status` live beobachten, damit „Änderungen warten“ nach Abschluss des Syncs sofort auf „Synchronisiert“ wechselt.
+
+5. **Todo-Tombstone-Handling nach Backup-Restore robuster machen (`SyncEngine.kt` / `ct-time` DB)**
+   - Verhindern, dass lokal wiederhergestellte Todos, die auf dem Server bereits gelöscht (`deleted_at != null`) wurden, dauerhaft `tombstone_kept`-Konflikte erzeugen.
+
+6. **`website/test_edge_cases.js` datumsunabhängig fixen**
+   - Test schlägt aktuell in Zeile 169 fehl (`120 !== 15`), weil sich die erwartete Anzahl an Stundenplan-Terminen mit dem aktuellen Datum verschiebt.
+
+7. **Firefox Add-on dauerhaft signieren (`firefox-addon/simple-time-tracker-1.0.0.zip`)**
+   - ZIP im Mozilla Add-on Developer Hub zur Selbst-Distribution einreichen, damit die `.xpi` dauerhaft (ohne `about:debugging`) auf PC, Laptop und Android läuft.
+
+8. **Lokales Repo aufräumen**
+   - Offene Arbeitsverzeichnis-Änderungen prüfen (`website/favicon.svg`, gelöschte `item_timetable_todo_header_layout.xml` / `bg_todo_badge.xml`, unversionierter Ordner `web-app/` sowie `*.zip` in `.gitignore`).
