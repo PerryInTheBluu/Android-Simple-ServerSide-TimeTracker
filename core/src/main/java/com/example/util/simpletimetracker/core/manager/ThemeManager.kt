@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import com.example.util.simpletimetracker.core.R
+import com.example.util.simpletimetracker.core.extension.allowDiskRead
 import com.example.util.simpletimetracker.domain.prefs.interactor.PrefsInteractor
 import kotlinx.coroutines.runBlocking
 import javax.inject.Inject
@@ -14,7 +15,10 @@ class ThemeManager @Inject constructor(
 ) {
 
     fun setTheme(activity: ComponentActivity) {
-        val nightMode = runBlocking { prefsInteractor.getDarkMode() }
+        // Must run before setContentView(), so it cannot be async.
+        // SharedPreferences reads are disk I/O on first access; allowDiskRead
+        // keeps StrictMode happy in debug builds.
+        val nightMode = allowDiskRead { runBlocking { prefsInteractor.getDarkMode() } }
 
         if (nightMode) {
             activity.setTheme(R.style.AppThemeDark)

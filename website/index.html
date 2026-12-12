@@ -1489,7 +1489,7 @@ function renderTimerState(state) {
 
   if (state && state.running && state.entry) {
     let act = state.entry.activity || findActivity(state.entry.activity_id);
-    const color = act ? (PALETTE[act.color_id] || act.color || "var(--green)") : "var(--green)";
+    const color = act ? (PALETTE[act.color_id] || safeCssColor(act.color)) : "var(--green)";
     const icon = act ? getActivityIcon(act) : "⏱️";
     const actName = act ? act.name : (state.entry.activity_id ? "Wird geladen…" : "–");
 

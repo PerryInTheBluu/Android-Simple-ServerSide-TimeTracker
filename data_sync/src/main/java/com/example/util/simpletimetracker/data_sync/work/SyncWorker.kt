@@ -8,6 +8,7 @@ import com.example.util.simpletimetracker.data_sync.engine.SyncEngine
 import com.example.util.simpletimetracker.domain.timetable.interactor.CalendarSubscriptionSyncInteractor
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
+import kotlinx.coroutines.CancellationException
 
 /**
  * Periodic background sync. Runs even when the app is closed, but never
@@ -29,6 +30,10 @@ class SyncWorker @AssistedInject constructor(
                 calendarSubscriptionSyncInteractor.syncAll()
             }
             Result.success()
+        } catch (e: CancellationException) {
+            // Worker was cancelled (app closed, constraints changed) – do not
+            // retry, just propagate so WorkManager handles it correctly.
+            throw e
         } catch (e: Exception) {
             if (runAttemptCount < MAX_RETRIES) Result.retry() else Result.failure()
         }

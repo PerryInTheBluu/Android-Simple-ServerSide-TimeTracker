@@ -36,7 +36,10 @@ def get_secret_key() -> str:
             return f.read().strip()
     key = secrets.token_hex(32)
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w") as f:
+    # Write with 0600 permissions atomically so the secret is never
+    # world-readable, even for the brief moment between create and chmod.
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
         f.write(key)
     return key
 
@@ -155,6 +158,12 @@ class RequestContextMiddleware:
 
     def _allowed(self, store: dict, key: str, limit: int, window: int) -> bool:
         now = time.monotonic()
+        # Evict expired entries to prevent unbounded dict growth from
+        # many distinct client IPs (memory leak).
+        if len(store) > 10000:
+            expired = [k for k, v in store.items() if now - v[0] > window]
+            for k in expired:
+                del store[k]
         entry = store.get(key)
         if entry is None or now - entry[0] > window:
             store[key] = (now, 1)

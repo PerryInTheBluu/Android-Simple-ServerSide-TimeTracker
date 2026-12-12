@@ -191,16 +191,13 @@ class SyncEngine @Inject constructor(
     suspend fun getConflictsCount(): Int = syncConflictDao.count()
 
     private suspend fun pushLocalChanges() {
-        // Load all records once and prune any finished records shorter than 1 minute (60s).
+        // Load all records once. Records shorter than 1 minute are excluded
+        // from the push but must NOT be deleted here: if the sync below
+        // fails, the local data would be lost. Pruning belongs to the record
+        // creation/stop flow, not to the sync path.
         val allRecords = recordRepo.getAll()
-        val validRecords = mutableListOf<Record>()
-        for (record in allRecords) {
-            if (record.timeEnded > 0 && (record.timeEnded - record.timeStarted) < MIN_RECORD_DURATION_MILLIS) {
-                Timber.i("Pruning short record %d (< 60s) from local DB", record.id)
-                recordRepo.remove(record.id)
-            } else {
-                validRecords.add(record)
-            }
+        val validRecords = allRecords.filter { record ->
+            record.timeEnded <= 0 || (record.timeEnded - record.timeStarted) >= MIN_RECORD_DURATION_MILLIS
         }
 
         val mappings = loadMappings()

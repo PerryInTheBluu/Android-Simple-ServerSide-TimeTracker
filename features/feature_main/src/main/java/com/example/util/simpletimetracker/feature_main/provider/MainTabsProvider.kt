@@ -4,6 +4,7 @@ import androidx.annotation.DrawableRes
 import com.example.util.simpletimetracker.core.model.NavigationTab
 import com.example.util.simpletimetracker.core.model.NavigationTabProvider
 import com.example.util.simpletimetracker.core.repo.ResourceRepo
+import com.example.util.simpletimetracker.core.extension.allowDiskRead
 import com.example.util.simpletimetracker.core.utils.SHORTCUT_NAVIGATION_RECORDS
 import com.example.util.simpletimetracker.core.utils.SHORTCUT_NAVIGATION_SETTINGS
 import com.example.util.simpletimetracker.core.utils.SHORTCUT_NAVIGATION_STATISTICS
@@ -103,8 +104,11 @@ class MainTabsProvider @Inject constructor(
     }
 
     private fun loadTabsList(): List<NavigationTab> {
-        val showGoals = runBlocking { prefsInteractor.getShowGoalsSeparately() }
-        val showUniTab = runBlocking { prefsInteractor.getShowUniTab() }
+        // tabsList is lazy and first accessed on the main thread (MainFragment.initUi),
+        // so this must stay synchronous. SharedPreferences reads are disk I/O on first
+        // access; allowDiskRead keeps StrictMode happy in debug builds.
+        val showGoals = allowDiskRead { runBlocking { prefsInteractor.getShowGoalsSeparately() } }
+        val showUniTab = allowDiskRead { runBlocking { prefsInteractor.getShowUniTab() } }
 
         return listOfNotNull(
             NavigationTab.RunningRecords,

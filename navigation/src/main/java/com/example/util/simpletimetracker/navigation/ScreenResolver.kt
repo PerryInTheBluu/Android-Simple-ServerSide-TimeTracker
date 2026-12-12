@@ -12,6 +12,7 @@ interface ScreenResolver {
     )
 
     companion object {
+        @Volatile
         var disableAnimationsForTest: Boolean = false
     }
 }

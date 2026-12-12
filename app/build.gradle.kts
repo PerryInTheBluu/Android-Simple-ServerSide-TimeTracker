@@ -37,6 +37,7 @@ android {
                 "proguard-debug-rules.pro",
             )
             testProguardFile("proguard-test-rules.pro")
+            buildConfigField("String", "VERSION_NAME", "\"${defaultConfig.versionName}\"")
         }
         release {
             isMinifyEnabled = true
@@ -45,14 +46,6 @@ android {
                 getDefaultProguardFile("proguard-android.txt"),
                 "proguard-rules.pro",
             )
-        }
-    }
-
-    buildTypes {
-        debug {
-            buildConfigField("String", "VERSION_NAME", "\"${defaultConfig.versionName}\"")
-        }
-        release {
             buildConfigField("String", "VERSION_NAME", "\"${defaultConfig.versionName}\"")
         }
     }

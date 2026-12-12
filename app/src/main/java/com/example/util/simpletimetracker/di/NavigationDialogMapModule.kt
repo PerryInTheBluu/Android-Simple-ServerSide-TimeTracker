@@ -160,7 +160,7 @@ class NavigationDialogMapModule {
     @ScreenKey(ChartFilterDialogParams::class)
     fun chartFilterDialog(): NavigationData {
         return NavigationData(
-            R.id.chartFilerDialogFragment,
+            R.id.chartFilterDialogFragment,
             bundleCreatorDelegate(ChartFilterDialogFragment::createBundle),
         )
     }
