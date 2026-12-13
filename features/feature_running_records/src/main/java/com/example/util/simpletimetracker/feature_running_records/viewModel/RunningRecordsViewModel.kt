@@ -16,6 +16,8 @@ import com.example.util.simpletimetracker.core.interactor.RecordRepeatInteractor
 import com.example.util.simpletimetracker.core.model.NavigationTab
 import com.example.util.simpletimetracker.core.repo.ResourceRepo
 import com.example.util.simpletimetracker.domain.activityFilter.interactor.ChangeSelectedActivityFilterMediator
+import com.example.util.simpletimetracker.domain.audio.interactor.StudyAudioAttenuationInteractor
+import com.example.util.simpletimetracker.domain.audio.interactor.StudyAudioAttenuationInteractor.ToggleResult
 import com.example.util.simpletimetracker.domain.activityFilter.model.ActivityFilterType
 import com.example.util.simpletimetracker.domain.base.UNTRACKED_ITEM_ID
 import com.example.util.simpletimetracker.domain.darkMode.interactor.ThemeChangedInteractor
@@ -59,6 +61,7 @@ import com.example.util.simpletimetracker.navigation.params.screen.ChangeShortcu
 import com.example.util.simpletimetracker.navigation.params.screen.DefaultTypesSelectionDialogParams
 import com.example.util.simpletimetracker.navigation.params.screen.PomodoroParams
 import com.example.util.simpletimetracker.navigation.params.screen.RecordTagSelectionParams
+import com.example.util.simpletimetracker.navigation.params.notification.SnackBarParams
 import com.example.util.simpletimetracker.navigation.params.screen.StandardDialogParams
 import com.example.util.simpletimetracker.domain.base.DurationFormat
 import com.example.util.simpletimetracker.domain.recordTag.model.RecordTag
@@ -67,6 +70,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -95,6 +99,7 @@ class RunningRecordsViewModel @Inject constructor(
     private val recordTagInteractor: RecordTagInteractor,
     private val filterGoalsByDayOfWeekInteractor: FilterGoalsByDayOfWeekInteractor,
     private val getRunningRecordViewDataMediator: GetRunningRecordViewDataMediator,
+    private val studyAudioAttenuationInteractor: StudyAudioAttenuationInteractor,
 ) : BaseViewModel() {
 
     override var delayDataLoad: Boolean = false
@@ -112,6 +117,7 @@ class RunningRecordsViewModel @Inject constructor(
     private var timerJob: Job? = null
     private var updateJob: Job? = null
     private var dataChangeJob: Job? = null
+    private var studyAudioStateJob: Job? = null
     private var searchJob: Job? = null
     private var completeTypeJob: Job? = null
     private var completeTypeIds: Set<Long> = emptySet()
@@ -231,6 +237,29 @@ class RunningRecordsViewModel @Inject constructor(
             is RunningRecordTypeSpecialViewData.Type.Pomodoro -> {
                 delayDataLoad = true
                 router.navigate(PomodoroParams)
+            }
+            is RunningRecordTypeSpecialViewData.Type.StudyAudio -> viewModelScope.launch {
+                when (studyAudioAttenuationInteractor.toggle()) {
+                    ToggleResult.ENABLED,
+                    ToggleResult.DISABLED,
+                    -> updateRunningRecords()
+                    ToggleResult.BLOCKED_NO_BLUETOOTH -> {
+                        router.show(
+                            SnackBarParams(
+                                message = resourceRepo.getString(R.string.study_audio_no_bluetooth),
+                                duration = SnackBarParams.Duration.Short,
+                            ),
+                        )
+                    }
+                    ToggleResult.UNSUPPORTED_ANDROID_VERSION -> {
+                        router.show(
+                            SnackBarParams(
+                                message = resourceRepo.getString(R.string.study_audio_unsupported),
+                                duration = SnackBarParams.Duration.Short,
+                            ),
+                        )
+                    }
+                }
             }
         }
     }
@@ -492,12 +521,22 @@ class RunningRecordsViewModel @Inject constructor(
         isViewVisible = true
         updateRunningRecords()
         startTimerTick()
-        if (!uniMode) checkForRetroActiveMultitaskHint()
+        if (uniMode) {
+            studyAudioStateJob?.cancel()
+            studyAudioStateJob = viewModelScope.launch {
+                studyAudioAttenuationInteractor.isActive
+                    .drop(1)
+                    .collect { updateRunningRecords() }
+            }
+        } else {
+            checkForRetroActiveMultitaskHint()
+        }
     }
 
     fun onHidden() {
         isViewVisible = false
         dataChangeJob?.cancel()
+        studyAudioStateJob?.cancel()
         stopTimerTick()
     }
 

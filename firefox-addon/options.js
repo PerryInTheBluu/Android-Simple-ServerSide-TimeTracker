@@ -1,0 +1,235 @@
+const DEFAULT_SERVER_URL = "https://time.ts.piusdischinger.com";
+
+const state = {
+  serverUrl: DEFAULT_SERVER_URL,
+  apiToken: "",
+};
+
+function el(id) {
+  return document.getElementById(id);
+}
+
+function normalizeBaseUrl(raw) {
+  return (raw || DEFAULT_SERVER_URL)
+    .trim()
+    .replace(/\/+$/, "")
+    .replace(/\/api$/, "");
+}
+
+function showError(msg) {
+  const banner = el("errorBanner");
+  if (!msg) {
+    banner.textContent = "";
+    banner.classList.add("hidden");
+    return;
+  }
+  banner.textContent = msg;
+  banner.classList.remove("hidden");
+}
+
+function showStatus(msg) {
+  const banner = el("statusBanner");
+  if (!msg) {
+    banner.textContent = "";
+    banner.classList.add("hidden");
+    return;
+  }
+  banner.textContent = msg;
+  banner.classList.remove("hidden");
+}
+
+function formatShortMinutes(totalSeconds) {
+  const s = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  if (h > 0) return `${h}h ${m}m`;
+  return `${m}m`;
+}
+
+async function apiFetch(path, options = {}) {
+  const headers = Object.assign({}, options.headers || {});
+  if (state.apiToken) {
+    headers.Authorization = `Bearer ${state.apiToken}`;
+  }
+  const url = `${state.serverUrl}${path}`;
+  const res = await fetch(url, Object.assign({}, options, { headers }));
+  if (!res.ok) {
+    let detail = "";
+    try {
+      detail = await res.text();
+    } catch {}
+    throw new Error(`${res.status} (${url})${detail ? " " + detail.slice(0, 120) : ""}`);
+  }
+  if (res.status === 204) return null;
+  return res.json();
+}
+
+async function loadYoutubeState(forceRefresh = false) {
+  const card = el("ytUsageCard");
+  if (!state.apiToken) {
+    card.classList.add("hidden");
+  }
+  try {
+    const info = await browser.runtime.sendMessage({
+      type: "yt.getPopupState",
+      forceRefresh,
+    });
+    if (!info || !info.ok) return;
+    if (info.deviceId) {
+      el("deviceIdInput").value = info.deviceId;
+    }
+    if (typeof info.externalAllowedIds === "string") {
+      el("allowedAddonsInput").value = info.externalAllowedIds;
+    }
+    if (!state.apiToken) {
+      card.classList.add("hidden");
+      return;
+    }
+    const usage = info.usage || {};
+    const totalSec = Number(usage.total_seconds) || 0;
+    const videoSec = Number(usage.breakdown && usage.breakdown.youtube_video) || 0;
+    const shortsSec = Number(usage.breakdown && usage.breakdown.youtube_shorts) || 0;
+    el("ytUsageText").textContent = shortsSec > 0
+      ? `${formatShortMinutes(totalSec)} (Videos ${formatShortMinutes(videoSec)} · Shorts ${formatShortMinutes(shortsSec)})`
+      : `${formatShortMinutes(totalSec)} (Shorts 0m)`;
+    card.classList.remove("hidden");
+
+    const snoozeRow = el("ytSnoozeRow");
+    const snoozeUntilMs = Number(info.snoozeUntilMs) || 0;
+    if (snoozeUntilMs > Date.now()) {
+      const untilStr = new Date(snoozeUntilMs).toLocaleTimeString("de-DE", {
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+      el("ytSnoozeText").textContent = `YouTube-Rückfrage pausiert bis ${untilStr}`;
+      snoozeRow.classList.remove("hidden");
+    } else {
+      snoozeRow.classList.add("hidden");
+    }
+  } catch (e) {
+    showError(`YouTube-Status konnte nicht geladen werden: ${e.message}`);
+  }
+}
+
+async function loginWithPassword() {
+  showError("");
+  showStatus("");
+  const serverUrl = normalizeBaseUrl(el("serverUrlInput").value);
+  const username = el("usernameInput").value.trim();
+  const password = el("passwordInput").value;
+  if (!username || !password) {
+    showError("Bitte Benutzername und Passwort eingeben.");
+    return;
+  }
+  state.serverUrl = serverUrl;
+  el("serverUrlInput").value = serverUrl;
+  try {
+    const data = await apiFetch("/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username, password }),
+    });
+    state.apiToken = (data.access_token || "").trim();
+    el("tokenInput").value = state.apiToken;
+    el("passwordInput").value = "";
+    await browser.storage.local.set({
+      serverUrl: state.serverUrl,
+      apiToken: state.apiToken,
+    });
+    showStatus("Angemeldet und Token gespeichert.");
+    await loadYoutubeState(true);
+  } catch (e) {
+    showError(`Anmeldung fehlgeschlagen: ${e.message}`);
+  }
+}
+
+async function saveManualToken() {
+  showError("");
+  showStatus("");
+  const serverUrl = normalizeBaseUrl(el("serverUrlInput").value);
+  const apiToken = el("tokenInput").value.trim();
+  state.serverUrl = serverUrl;
+  state.apiToken = apiToken;
+  el("serverUrlInput").value = serverUrl;
+  await browser.storage.local.set({ serverUrl, apiToken });
+  if (apiToken) {
+    showStatus("Verbindung und Token gespeichert.");
+  } else {
+    showStatus("Server-URL gespeichert (kein Token gesetzt).");
+  }
+  await loadYoutubeState(Boolean(apiToken));
+}
+
+async function saveDeviceId() {
+  showError("");
+  showStatus("");
+  const raw = (el("deviceIdInput").value || "").trim();
+  if (!raw) {
+    showError("Bitte einen Gerätenamen eingeben.");
+    return;
+  }
+  await browser.storage.local.set({ deviceId: raw });
+  showStatus("Gerätename gespeichert.");
+  await loadYoutubeState(true);
+}
+
+async function saveAllowedAddons() {
+  showError("");
+  showStatus("");
+  const raw = (el("allowedAddonsInput").value || "").trim();
+  await browser.storage.local.set({ externalAllowedIds: raw });
+  showStatus("Externe Add-on-IDs gespeichert.");
+  await loadYoutubeState(false);
+}
+
+async function clearYoutubeSnooze() {
+  showError("");
+  showStatus("");
+  await browser.runtime.sendMessage({ type: "yt.clearSnooze" }).catch(() => {});
+  showStatus("YouTube-Rückfrage-Pause aufgehoben.");
+  await loadYoutubeState(false);
+}
+
+async function init() {
+  try {
+    if (browser.runtime && typeof browser.runtime.getPlatformInfo === "function") {
+      const info = await browser.runtime.getPlatformInfo();
+      if (info && info.os === "android") {
+        el("platformHint").textContent =
+          "Android-Modus aktiv: Das Add-on ist in Firefox für Android nicht aufklappbar und läuft im Hintergrund für YouTube-Tracking (inkl. Shorts & 5-Minuten-Rückfrage).";
+      }
+    }
+  } catch {}
+
+  const stored = await browser.storage.local.get([
+    "serverUrl",
+    "apiToken",
+    "deviceId",
+    "externalAllowedIds",
+  ]);
+  state.serverUrl = normalizeBaseUrl(stored.serverUrl);
+  state.apiToken = (stored.apiToken || "").trim();
+
+  el("serverUrlInput").value = state.serverUrl;
+  el("tokenInput").value = state.apiToken;
+  if (stored.deviceId) {
+    el("deviceIdInput").value = stored.deviceId;
+  }
+  if (typeof stored.externalAllowedIds === "string") {
+    el("allowedAddonsInput").value = stored.externalAllowedIds;
+  }
+
+  el("loginBtn").addEventListener("click", loginWithPassword);
+  el("saveTokenBtn").addEventListener("click", saveManualToken);
+  el("saveDeviceBtn").addEventListener("click", saveDeviceId);
+  el("saveAllowedAddonsBtn").addEventListener("click", saveAllowedAddons);
+  el("clearSnoozeBtn").addEventListener("click", clearYoutubeSnooze);
+
+  el("passwordInput").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") loginWithPassword();
+  });
+
+  await loadYoutubeState(false);
+}
+
+document.addEventListener("DOMContentLoaded", init);

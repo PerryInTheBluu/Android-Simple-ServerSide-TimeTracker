@@ -21,6 +21,10 @@ class NotificationInactivityInteractorImpl @Inject constructor(
 ) : NotificationInactivityInteractor {
 
     override suspend fun checkAndSchedule() {
+        if (prefsInteractor.isVacationToday()) {
+            cancel()
+            return
+        }
         prefsInteractor.getInactivityReminderDuration()
             .takeIf { runningRecordInteractor.getAll().isEmpty() }
             ?.let {
@@ -41,6 +45,7 @@ class NotificationInactivityInteractorImpl @Inject constructor(
     }
 
     override suspend fun show() {
+        if (prefsInteractor.isVacationToday()) return
         NotificationInactivityParams(
             title = resourceRepo.getString(R.string.notification_inactivity_title),
             subtitle = resourceRepo.getString(R.string.notification_inactivity_text),

@@ -50,7 +50,7 @@ Alle Einstellungen, Tokens und Datenbanken auf Server und Clients bleiben beim U
    EOF
    chmod 600 ~/.config/homelab-release/amo.env
    ```
-3. Ab dann reicht `./scripts/publish-addon.sh` (benötigt `web-ext` oder Node `npx`). Solange die feste `gecko.id` und die `update_url` im `manifest.json` stehen, aktualisiert Firefox signierte Add-ons ab einer hochgezählten `version` selbstständig ohne Datenverlust in `browser.storage.local`.
+3. Ab dann reicht `./scripts/publish-addon.sh` (benötigt `web-ext` oder Node `npx`). `./scripts/publish-addon.sh` übergibt `WEB_EXT_API_KEY` und `WEB_EXT_API_SECRET` ausschließlich über Umgebungsvariablen (niemals als CLI-Argumente) und maskiert sie zusätzlich in der Terminal-Ausgabe (`[REDACTED_API_KEY]` / `[REDACTED_API_SECRET]`), sodass kopierte Logs keine Keys preisgeben. Solange die feste `gecko.id` und die `update_url` im `manifest.json` stehen, aktualisiert Firefox signierte Add-ons ab einer hochgezählten `version` selbstständig ohne Datenverlust in `browser.storage.local`.
 
 ### C. Gemeinsames Android-Signing (PC & Laptop kompatibel)
 
@@ -96,21 +96,36 @@ Alle Skripte nutzen [scripts/release.conf](../scripts/release.conf). Lokale SSH-
   ```bash
   ./scripts/deploy-server.sh
   ```
-- **Nur Firefox-Add-on signieren & veröffentlichen** (vorher `version` in `firefox-addon/manifest.json` erhöhen):
+- **Nur Firefox-Add-on signieren & veröffentlichen** (zählt `version` in `firefox-addon/manifest.json` standardmäßig automatisch als **Patch** `+1` hoch; bei Fehlern wird automatisch zurückgerollt; Optionen: `--major`, `--minor`, `--no-bump`):
   ```bash
   ./scripts/publish-addon.sh
   ```
-- **Nur Android-APK bauen & veröffentlichen** (vorher `versionCode` und `versionName` in `buildSrc/.../Base.kt` erhöhen):
+- **Nur Android-APK bauen & veröffentlichen** (zählt `versionName` standardmäßig automatisch als **Patch** `+1` und `versionCode` um `+2` in [version.properties](../version.properties) hoch — außerhalb von `buildSrc`, damit der Gradle-Build-Cache aller Module erhalten bleibt; bei fehlgeschlagenem Build/Upload wird automatisch zurückgerollt; Optionen: `--major`, `--minor`, `--no-bump`):
   ```bash
   ./scripts/publish-apk.sh
   ```
-- **Alles auf einmal aktualisieren:**
+- **Alles auf einmal aktualisieren** (mit automatischem Patch-Bump für Add-on & APK; `--major` / `--minor` / `--no-bump` optional möglich, größere Releases möglichst max. 1× pro Tag als `--major`):
   ```bash
   ./scripts/release-all.sh --all
   ```
+- **Nur geänderte Komponenten automatisch bauen & veröffentlichen** (vergleicht gegen den letzten `chore(release):`-Commit + lokalen Working Tree):
+  ```bash
+  ./scripts/release-all.sh --changed
+  ```
+- **Gezielt einzelne Ziele veröffentlichen** (empfohlen, um z. B. das Add-on nicht ohne Änderung neu zu signieren; `--clean` erzwingt bei Bedarf einen sauberen Gradle-Build):
+  ```bash
+  ./scripts/release-all.sh --apk --adb        # nur Android-APK + direkt auf Tablet/Handy installieren
+  ./scripts/release-all.sh --apk --clean      # sauberer APK-Build nach Cache-/KSP-Fehlern
+  ./scripts/release-all.sh --website --apk    # Web-Dashboard + Android-APK
+  ```
+- **Sicherheitsmechanismen in `release-all.sh`:**
+  - **Parallelschutz (`flock`):** Verhindert gleichzeitige Releases (`/tmp/<slug>-release.lock`), damit sich Gradle/KSP-Daemons und Versionsdateien nicht gegenseitig zerschießen.
+  - **Server-Schutz:** `--server` bricht ab, falls `server/` lokal uncommitted oder unpushed ist (weil `deploy-server.sh` auf `time` per `git pull` zieht; `--allow-dirty` überschreibt dies bei Bedarf).
+  - **Automatisches Version-Commit & Push:** Nach erfolgreichem Bump von Add-on/APK committet `release-all.sh` per `git commit --only` **ausschließlich** die geänderten Versionsdateien mit App-Name + Versionsnummern (z. B. `chore(release): Simple Time Tracker — apk 1.62.4 (159)`) und pusht auf den konfigurierten Branch (`--no-commit` oder `--no-push` zum Deaktivieren).
 - **Vorab testen ohne etwas hochzuladen:**
   ```bash
   ./scripts/release-all.sh --all --dry-run
+  ./scripts/release-all.sh --changed --dry-run
   ```
 
 ---

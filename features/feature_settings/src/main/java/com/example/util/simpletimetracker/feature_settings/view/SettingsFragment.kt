@@ -3,6 +3,7 @@ package com.example.util.simpletimetracker.feature_settings.view
 import android.view.LayoutInflater
 import android.view.ViewGroup
 import android.view.WindowManager
+import androidx.core.widget.doAfterTextChanged
 import androidx.fragment.app.activityViewModels
 import androidx.fragment.app.viewModels
 import androidx.lifecycle.LiveData
@@ -22,6 +23,7 @@ import com.example.util.simpletimetracker.domain.record.model.RecordBase
 import com.example.util.simpletimetracker.feature_base_adapter.BaseRecyclerAdapter
 import com.example.util.simpletimetracker.feature_base_adapter.ViewHolderType
 import com.example.util.simpletimetracker.feature_base_adapter.dayOfWeek.DayOfWeekViewData
+import com.example.util.simpletimetracker.feature_base_adapter.empty.createEmptyAdapterDelegate
 import com.example.util.simpletimetracker.feature_settings.api.SettingsBlock
 import com.example.util.simpletimetracker.feature_settings.model.SettingsOptionsBlockClickListener
 import com.example.util.simpletimetracker.feature_settings.syncServer.model.SyncServerDialogListener
@@ -63,6 +65,7 @@ class SettingsFragment :
 
     private val contentAdapter: BaseRecyclerAdapter by lazy {
         BaseRecyclerAdapter(
+            createEmptyAdapterDelegate(),
             *getSettingsAdapterDelegates(
                 onBlockClicked = viewModel::onBlockClicked,
                 onBlockClickedThrottled = throttle(viewModel::onBlockClicked),
@@ -77,10 +80,19 @@ class SettingsFragment :
         rvSettingsContent.itemAnimator = null
     }
 
+    override fun initUx(): Unit = with(binding) {
+        etSettingsSearchField.doAfterTextChanged {
+            viewModel.onSearchChange(it?.toString().orEmpty())
+        }
+    }
+
     override fun initViewModel(): Unit = with(binding) {
         viewModel.content.observe(contentAdapter::replaceAsNew)
         viewModel.resetScreen.observe {
             rvSettingsContent.smoothScrollToPosition(0)
+            if (!etSettingsSearchField.text.isNullOrEmpty()) {
+                etSettingsSearchField.setText("")
+            }
             viewModel.onResetScreen()
             mainTabsViewModel.onHandled()
         }

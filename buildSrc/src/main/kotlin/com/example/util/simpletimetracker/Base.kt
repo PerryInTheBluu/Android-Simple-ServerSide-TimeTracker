@@ -4,14 +4,10 @@ object Base {
     const val applicationId = "de.piusdischinger.timetracker"
     const val namespace = "com.example.util.simpletimetracker"
 
-    // Raise by 2 to account for wear version code.
-    const val versionCode = 151
-    const val versionName = "1.62"
+    // App/wear versionCode and versionName live in root version.properties to keep buildSrc cache-stable.
     const val minSDK = 21
     const val currentSDK = 36
 
-    const val versionCodeWear = versionCode + 1
-    const val versionNameWear = versionName + "w"
     const val minSDKWear = 26
     const val currentSDKWear = currentSDK
     const val targetSDKWear = 35

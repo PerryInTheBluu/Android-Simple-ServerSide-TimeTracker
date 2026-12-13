@@ -1,11 +1,14 @@
 package com.example.util.simpletimetracker.feature_notification.timetable.controller
 
+import com.example.util.simpletimetracker.domain.notifications.interactor.UpdateExternalViewsInteractor
 import com.example.util.simpletimetracker.domain.timetable.model.TimetableTodo
 import com.example.util.simpletimetracker.domain.timetable.notification.TimetableNotificationInteractor
 import javax.inject.Inject
+import javax.inject.Provider
 
 class TimetableController @Inject constructor(
     private val timetableNotificationInteractor: TimetableNotificationInteractor,
+    private val updateExternalViewsInteractorProvider: Provider<UpdateExternalViewsInteractor>,
 ) {
 
     suspend fun onPreparationDue(
@@ -31,7 +34,7 @@ class TimetableController @Inject constructor(
     }
 
     suspend fun onVacationResume() {
-        rescheduleAll()
+        updateExternalViewsInteractorProvider.get().onVacationStateChanged()
     }
 
     suspend fun onBootCompleted() {

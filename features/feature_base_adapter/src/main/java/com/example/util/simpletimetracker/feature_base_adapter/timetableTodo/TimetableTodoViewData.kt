@@ -13,6 +13,8 @@ data class TimetableTodoViewData(
     // PREPARATION, FOLLOW_UP or GENERAL.
     val typeLabel: String,
     val done: Boolean,
+    val selectionMode: Boolean = false,
+    val isSelected: Boolean = false,
 ) : ViewHolderType {
 
     override fun getUniqueId(): Long = id

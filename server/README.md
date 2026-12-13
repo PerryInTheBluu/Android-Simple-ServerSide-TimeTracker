@@ -1,14 +1,14 @@
 # Simple Time Tracker Server
 
 Selbst gehosteter Single-User-Server für die Android-App und das Web-Dashboard.
-Läuft im Proxmox-CT **`ct-time` (`192.168.0.15`)** hinter **`ct-caddy`** (Cloudflare DNS-01 TLS) und ist über das Tailnet unter `https://time.ts.piusdischinger.com` erreichbar.
+Läuft im Proxmox-CT **`time` (`192.168.0.15`)** hinter **`caddy`** (Cloudflare DNS-01 TLS) und ist über das Tailnet unter `https://time.ts.piusdischinger.com` erreichbar.
 
 **Kein** Internet-Exit Node, **keine** Cloud, **keine** Telemetrie.
 Der Dienst öffnet selbst keine öffentlichen Ports.
 
-## Deployment (`ct-time` / Docker Compose)
+## Deployment (`time` / Docker Compose)
 
-Projektpfad auf `ct-time`: `/home/piusd/Android-Simple-ServerSide-TimeTracker/server`
+Projektpfad auf `time`: `/home/piusd/Android-Simple-ServerSide-TimeTracker/server`
 
 ```bash
 cd /home/piusd/Android-Simple-ServerSide-TimeTracker/server
@@ -19,9 +19,9 @@ EOF
 docker compose up -d --build
 ```
 
-Der API-Container hört gezielt auf `192.168.0.15:8080` (damit `ct-caddy` ihn erreicht – `127.0.0.1:8080` ist bei gesetzter `API_BIND_IP` bewusst nicht gebunden). TLS-Terminierung übernimmt `ct-caddy`, siehe [caddy/README.md](caddy/README.md).
+Der API-Container hört gezielt auf `192.168.0.15:8080` (damit `caddy` ihn erreicht – `127.0.0.1:8080` ist bei gesetzter `API_BIND_IP` bewusst nicht gebunden). TLS-Terminierung übernimmt `caddy`, siehe [caddy/README.md](caddy/README.md).
 
-### Troubleshooting auf `ct-time`
+### Troubleshooting auf `time`
 
 - **Container-Status & Logs prüfen:**
   ```bash
@@ -81,7 +81,7 @@ Konfliktstrategie:
 
 ## Migrationen
 
-Versionierte SQL-Dateien in `migrations/` (`001`–`005`), angewendet beim Containerstart (`run_migrations.py`, Tabelle `schema_migrations`).
+Versionierte SQL-Dateien in `migrations/` (`001`–`007`), angewendet beim Containerstart (`run_migrations.py`, Tabelle `schema_migrations`). Migration `007_sync_app_config.sql` speichert vollständige App-Einstellungen (`app_settings`) und Konfigurations-Tabellen (`app_config_extras`) pro Benutzer.
 
 ## Backups
 

@@ -53,10 +53,12 @@ class SettingsDisplayViewModelDelegate @Inject constructor(
         this.parent = parent
     }
 
-    override suspend fun getViewData(): SettingsDelegate.ViewData {
+    override suspend fun getViewData(forceExpand: Boolean): SettingsDelegate.ViewData {
         return SettingsDelegate.ViewData(
             key = Companion,
-            data = settingsDisplayViewDataInteractor.execute(isCollapsed = isCollapsed),
+            data = settingsDisplayViewDataInteractor.execute(
+                isCollapsed = if (forceExpand) false else isCollapsed,
+            ),
         )
     }
 

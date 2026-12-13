@@ -1,6 +1,7 @@
 package com.example.util.simpletimetracker.domain.complexRule.interactor
 
 import com.example.util.simpletimetracker.domain.complexRule.model.ComplexRule
+import com.example.util.simpletimetracker.domain.notifications.interactor.LocalDataChangedBus
 import com.example.util.simpletimetracker.domain.complexRule.repo.ComplexRuleRepo
 import javax.inject.Inject
 
@@ -21,19 +22,22 @@ class ComplexRuleInteractor @Inject constructor(
     }
 
     suspend fun add(rule: ComplexRule): Long {
-        return repo.add(rule)
+        return repo.add(rule).also { LocalDataChangedBus.publish() }
     }
 
     suspend fun disable(id: Long) {
         repo.disable(id)
+        LocalDataChangedBus.publish()
     }
 
     suspend fun enable(id: Long) {
         repo.enable(id)
+        LocalDataChangedBus.publish()
     }
 
     suspend fun remove(id: Long) {
         repo.remove(id)
+        LocalDataChangedBus.publish()
     }
 
     suspend fun removeTypeId(id: Long) {

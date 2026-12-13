@@ -3,6 +3,13 @@ import com.example.util.simpletimetracker.applyAndroidLibrary
 import com.malinskiy.marathon.config.vendor.android.ScreenRecordConfiguration
 import com.malinskiy.marathon.config.vendor.android.ScreenshotConfiguration
 import com.malinskiy.marathon.config.vendor.android.VideoConfiguration
+import java.util.Properties
+
+val versionProps = Properties().apply {
+    rootProject.file("version.properties").inputStream().use { load(it) }
+}
+val appVersionCode = versionProps.getProperty("versionCode").trim().toInt()
+val appVersionName = versionProps.getProperty("versionName").trim()
 
 plugins {
     alias(libs.plugins.gradleApplication)
@@ -40,8 +47,8 @@ android {
 
     defaultConfig {
         applicationId = Base.applicationId
-        versionCode = Base.versionCode
-        versionName = Base.versionName
+        versionCode = appVersionCode
+        versionName = appVersionName
 
         testInstrumentationRunner = "com.example.util.simpletimetracker.utils.CustomTestRunner"
 
@@ -186,6 +193,8 @@ dependencies {
     implementation(libs.androidx.hiltWork)
     ksp(libs.androidx.hiltWorkCompiler)
     kspAndroidTest(libs.kapt.dagger)
+
+    testImplementation(libs.test.junit)
 
     androidTestImplementation(libs.uitest.junit)
     androidTestImplementation(libs.uitest.espresso)

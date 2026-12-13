@@ -31,6 +31,7 @@ from app.db import (
     SessionLocal,
     SiteUsageDaily,
     SyncCategory,
+    SyncAppConfig,
     SyncLog,
     SyncTag,
     SyncTimetable,
@@ -1736,6 +1737,11 @@ TIMETABLE_TYPES = (
     "subject_goal",
 )
 
+CONFIG_TYPES = (
+    "app_settings",
+    "app_config_extras",
+)
+
 
 def is_resurrection(existing, incoming_deleted) -> bool:
     """A non tombstone push can not bring a deleted entity back.
@@ -1762,12 +1768,23 @@ def sync_push(body: SyncPushRequest, db: Session = Depends(get_db), user_id: str
     category_ids = [item.data["id"] for item in body.items if item.entity_type == "category" and "id" in item.data]
     tag_ids = [item.data["id"] for item in body.items if item.entity_type == "record_tag" and "id" in item.data]
     timetable_ids = [item.data["id"] for item in body.items if item.entity_type in TIMETABLE_TYPES and "id" in item.data]
+    config_ids = [item.data.get("id", "default") for item in body.items if item.entity_type in CONFIG_TYPES]
 
     activities_map = {a.id: a for a in db.query(Activity).filter(Activity.id.in_(activity_ids)).all()} if activity_ids else {}
     entries_map = {e.id: e for e in db.query(TimeEntry).filter(TimeEntry.id.in_(entry_ids)).all()} if entry_ids else {}
     categories_map = {c.id: c for c in db.query(SyncCategory).filter(SyncCategory.id.in_(category_ids)).all()} if category_ids else {}
     tags_map = {t.id: t for t in db.query(SyncTag).filter(SyncTag.id.in_(tag_ids)).all()} if tag_ids else {}
     timetable_map = {(t.id, t.entity_type): t for t in db.query(SyncTimetable).filter(SyncTimetable.id.in_(timetable_ids)).all()} if timetable_ids else {}
+    config_map = {
+        (c.entity_type, c.id): c
+        for c in db.query(SyncAppConfig)
+        .filter(
+            SyncAppConfig.user_id == user_id,
+            SyncAppConfig.entity_type.in_(CONFIG_TYPES),
+            SyncAppConfig.id.in_(config_ids),
+        )
+        .all()
+    } if config_ids else {}
 
     for item in body.items:
         data = item.data
@@ -2011,6 +2028,38 @@ def sync_push(body: SyncPushRequest, db: Session = Depends(get_db), user_id: str
                 applied += 1
             else:
                 conflicts.append({"entity_type": entity_type, "id": data["id"], "resolution": "server_kept_newer"})
+        elif entity_type in CONFIG_TYPES:
+            config_id = str(data.get("id") or "default")
+            existing = config_map.get((entity_type, config_id))
+            if existing is None:
+                if incoming_deleted is not None:
+                    applied += 1
+                    continue
+                new_cfg = SyncAppConfig(
+                    id=config_id,
+                    user_id=user_id,
+                    entity_type=entity_type,
+                    data=json.dumps(data, sort_keys=True),
+                    created_at=incoming_updated,
+                    updated_at=incoming_updated,
+                )
+                db.add(new_cfg)
+                config_map[(entity_type, config_id)] = new_cfg
+                applied += 1
+            elif incoming_deleted is not None:
+                if incoming_updated >= _aware(existing.updated_at):
+                    existing.deleted_at = incoming_deleted
+                    existing.updated_at = incoming_updated
+                    applied += 1
+                else:
+                    conflicts.append({"entity_type": entity_type, "id": config_id, "resolution": "server_kept_newer"})
+            elif incoming_updated >= _aware(existing.updated_at):
+                existing.data = json.dumps(data, sort_keys=True)
+                existing.deleted_at = None
+                existing.updated_at = incoming_updated
+                applied += 1
+            else:
+                conflicts.append({"entity_type": entity_type, "id": config_id, "resolution": "server_kept_newer"})
         else:
             conflicts.append({"entity_type": entity_type, "id": data.get("id", ""), "resolution": "unknown_type"})
     for conflict in conflicts:
@@ -2067,8 +2116,22 @@ def sync_pull(
         if kind in timetable_out:
             timetable_out[kind].append(generic_out(row))
 
+    config_rows = (
+        db.query(SyncAppConfig)
+        .filter(SyncAppConfig.user_id == user_id, SyncAppConfig.updated_at > since_dt)
+        .all()
+    )
+    config_out: dict[str, list[dict]] = {kind: [] for kind in CONFIG_TYPES}
+    for row in config_rows:
+        if row.entity_type in config_out:
+            config_out[row.entity_type].append({
+                "id": row.id,
+                **generic_out(row),
+            })
+
     return {
         **{kind: items for kind, items in timetable_out.items()},
+        **config_out,
         "activities": [activity_out(a) for a in activities],
         "time_entries": [entry_out(e) for e in entries],
         "goals": [goal_out(g) for g in goals],

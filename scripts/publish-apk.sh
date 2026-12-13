@@ -14,25 +14,32 @@ LOCAL_GLOBAL_ENV="${HOMELAB_RELEASE_ENV:-$HOME/.config/homelab-release/local.env
 
 BUILD_TYPE="release"
 SKIP_BUILD=0
+DO_CLEAN=0
 INSTALL_ADB=0
 CUSTOM_APK=""
 VERSION_NAME_OVERRIDE=""
 VERSION_CODE_OVERRIDE=""
 OUTPUT_DIR=""
 DRY_RUN=0
+BUMP_MODE="auto"
 
 usage() {
   cat <<'EOF'
 Usage: scripts/publish-apk.sh [options]
   --release              Build/publish release APK (default)
   --debug                Build/publish debug APK
+  --clean                Run './gradlew clean' before building APK
   --skip-build           Skip Gradle build and use existing APK
   --adb                  Also run 'adb install -r' on connected device
   --apk <path>           Publish an explicit APK file
-  --version-name <ver>   Override versionName (default parsed from ANDROID_BASE_KT)
-  --version-code <num>   Override versionCode (default parsed from ANDROID_BASE_KT)
+  --bump <mode>          Auto-bump version file: patch|minor|major|none (default: auto -> patch for --release builds)
+  --major                Shorthand for --bump major
+  --minor                Shorthand for --bump minor
+  --no-bump              Shorthand for --bump none
+  --version-name <ver>   Override versionName (default parsed from ANDROID_VERSION_FILE / version.properties)
+  --version-code <num>   Override versionCode (default parsed from ANDROID_VERSION_FILE / version.properties)
   --output-dir <dir>     Write generated metadata/HTML (and APK copy) locally
-  --dry-run              Do not run Gradle upload, or ssh/scp
+  --dry-run              Do not bump version file permanently, run Gradle, or ssh/scp
   -h, --help             Show this help
 EOF
 }
@@ -41,9 +48,14 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --release) BUILD_TYPE="release" ;;
     --debug) BUILD_TYPE="debug" ;;
+    --clean) DO_CLEAN=1 ;;
     --skip-build) SKIP_BUILD=1 ;;
     --adb) INSTALL_ADB=1 ;;
     --apk) CUSTOM_APK="${2:?Missing path for --apk}"; shift ;;
+    --bump) BUMP_MODE="${2:?Missing mode for --bump}"; shift ;;
+    --major) BUMP_MODE="major" ;;
+    --minor) BUMP_MODE="minor" ;;
+    --no-bump) BUMP_MODE="none" ;;
     --version-name) VERSION_NAME_OVERRIDE="${2:?Missing value for --version-name}"; shift ;;
     --version-code) VERSION_CODE_OVERRIDE="${2:?Missing value for --version-code}"; shift ;;
     --output-dir) OUTPUT_DIR="${2:?Missing dir for --output-dir}"; shift ;;
@@ -53,6 +65,32 @@ while [[ $# -gt 0 ]]; do
   esac
   shift
 done
+
+case "$BUMP_MODE" in
+  auto|patch|minor|major|none) ;;
+  *) echo "Error: invalid --bump mode '$BUMP_MODE' (expected auto|patch|minor|major|none)" >&2; exit 1 ;;
+esac
+
+if [[ "$BUMP_MODE" == "auto" ]]; then
+  if [[ "$BUILD_TYPE" == "release" && "$SKIP_BUILD" -eq 0 && -z "$CUSTOM_APK" && -z "$VERSION_NAME_OVERRIDE" && -z "$VERSION_CODE_OVERRIDE" ]]; then
+    BUMP_MODE="patch"
+  else
+    BUMP_MODE="none"
+  fi
+fi
+
+WORK_DIR="$(mktemp -d)"
+BUMPED_FILE=""
+BUMP_ORIG=""
+PUBLISH_OK=0
+cleanup() {
+  if (( ! PUBLISH_OK )) && [[ -n "$BUMPED_FILE" && -f "$BUMP_ORIG" ]]; then
+    cp "$BUMP_ORIG" "$BUMPED_FILE"
+    echo "Rolled back version bump in $BUMPED_FILE" >&2
+  fi
+  rm -rf "$WORK_DIR"
+}
+trap cleanup EXIT
 
 if [[ "$BUILD_TYPE" == "debug" ]]; then
   GRADLE_TASK="$ANDROID_GRADLE_TASK_DEBUG"
@@ -64,33 +102,126 @@ fi
 
 APK_PATH="${CUSTOM_APK:-$DEFAULT_APK}"
 
+VERSION_FILE="${ANDROID_VERSION_FILE:-${ANDROID_BASE_KT:-}}"
 VERSION_NAME="$VERSION_NAME_OVERRIDE"
 VERSION_CODE="$VERSION_CODE_OVERRIDE"
-if [[ ( -z "$VERSION_NAME" || -z "$VERSION_CODE" ) && -n "${ANDROID_BASE_KT:-}" && -f "$ANDROID_BASE_KT" ]]; then
-  PARSED=()
-  while IFS= read -r line; do
-    PARSED+=("$line")
-  done < <(python3 -c '
+
+run_version_helper() {
+  local action="$1"
+  local mode="${2:-none}"
+  python3 - "$VERSION_FILE" "$action" "$mode" <<'PY'
 import re, sys
-text = open(sys.argv[1], "r", encoding="utf-8").read()
-m_code = re.search(r"const val versionCode\s*=\s*(\d+)", text)
-m_name = re.search(r"const val versionName\s*=\s*\"([^\"]+)\"", text)
-print(m_name.group(1) if m_name else "")
-print(m_code.group(1) if m_code else "")
-' "$ANDROID_BASE_KT")
-  [[ -z "$VERSION_NAME" ]] && VERSION_NAME="${PARSED[0]}"
-  [[ -z "$VERSION_CODE" ]] && VERSION_CODE="${PARSED[1]}"
+
+path, action, mode = sys.argv[1:4]
+text = open(path, "r", encoding="utf-8").read()
+is_props = path.endswith(".properties")
+
+if is_props:
+    code_pat = r"(?m)^(versionCode\s*=\s*)(\d+)\s*$"
+    name_pat = r"(?m)^(versionName\s*=\s*)([^\s#]+)\s*$"
+else:
+    code_pat = r"(const val versionCode\s*=\s*)(\d+)"
+    name_pat = r'(const val versionName\s*=\s*")([^"]+)(")'
+
+m_code = re.search(code_pat, text)
+m_name = re.search(name_pat, text)
+if not m_code or not m_name:
+    raise SystemExit(f"Could not parse versionCode/versionName from {path}")
+
+old_code = int(m_code.group(2))
+old_name = m_name.group(2).strip()
+
+if action == "read":
+    print(old_name)
+    print(old_code)
+    print(old_name)
+    print(old_code)
+    raise SystemExit(0)
+
+parts = [int(p) for p in old_name.split(".")]
+while len(parts) < 3:
+    parts.append(0)
+maj, min_, pat = parts[0], parts[1], parts[2]
+if mode == "patch":
+    new_name = f"{maj}.{min_}.{pat + 1}"
+elif mode == "minor":
+    new_name = f"{maj}.{min_ + 1}.0"
+elif mode == "major":
+    new_name = f"{maj + 1}.0.0"
+else:
+    raise SystemExit(f"Unsupported bump mode: {mode}")
+new_code = old_code + 2
+
+if action == "apply":
+    updated = re.sub(code_pat, rf"\g<1>{new_code}", text, count=1)
+    if is_props:
+        updated = re.sub(name_pat, rf"\g<1>{new_name}", updated, count=1)
+    else:
+        updated = re.sub(name_pat, rf"\g<1>{new_name}\g<3>", updated, count=1)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(updated)
+
+print(old_name)
+print(old_code)
+print(new_name)
+print(new_code)
+PY
+}
+
+if [[ -n "$VERSION_FILE" && -f "$VERSION_FILE" ]]; then
+  if [[ "$BUMP_MODE" != "none" && -z "$VERSION_NAME" && -z "$VERSION_CODE" ]]; then
+    BUMP_LINES=()
+    if (( DRY_RUN )); then
+      while IFS= read -r line; do
+        BUMP_LINES+=("$line")
+      done < <(run_version_helper "dry" "$BUMP_MODE")
+      VERSION_NAME="${BUMP_LINES[2]}"
+      VERSION_CODE="${BUMP_LINES[3]}"
+      echo "[dry-run] Would bump Android version ($BUMP_MODE): ${BUMP_LINES[0]} (${BUMP_LINES[1]}) -> $VERSION_NAME ($VERSION_CODE)"
+    else
+      BUMP_ORIG="$WORK_DIR/$(basename "$VERSION_FILE").orig"
+      cp "$VERSION_FILE" "$BUMP_ORIG"
+      BUMPED_FILE="$VERSION_FILE"
+      while IFS= read -r line; do
+        BUMP_LINES+=("$line")
+      done < <(run_version_helper "apply" "$BUMP_MODE")
+      VERSION_NAME="${BUMP_LINES[2]}"
+      VERSION_CODE="${BUMP_LINES[3]}"
+      echo "==> Bumped Android version ($BUMP_MODE): ${BUMP_LINES[0]} (${BUMP_LINES[1]}) -> $VERSION_NAME ($VERSION_CODE)"
+    fi
+  elif [[ -z "$VERSION_NAME" || -z "$VERSION_CODE" ]]; then
+    PARSED=()
+    while IFS= read -r line; do
+      PARSED+=("$line")
+    done < <(run_version_helper "read")
+    [[ -z "$VERSION_NAME" ]] && VERSION_NAME="${PARSED[0]}"
+    [[ -z "$VERSION_CODE" ]] && VERSION_CODE="${PARSED[1]}"
+  fi
 fi
 
 VERSION_NAME="${VERSION_NAME:-0.0.0}"
 VERSION_CODE="${VERSION_CODE:-0}"
 
 if [[ -z "$CUSTOM_APK" && "$SKIP_BUILD" -eq 0 ]]; then
+  if [[ -z "${JAVA_HOME:-}" || ! -x "${JAVA_HOME}/bin/java" ]]; then
+    if command -v java >/dev/null 2>&1; then
+      RESOLVED_JAVA="$(readlink -f "$(command -v java)" 2>/dev/null || true)"
+      if [[ -n "$RESOLVED_JAVA" && "$RESOLVED_JAVA" == */bin/java ]]; then
+        export JAVA_HOME="${RESOLVED_JAVA%/bin/java}"
+      fi
+    fi
+    if [[ -z "${JAVA_HOME:-}" || ! -x "${JAVA_HOME}/bin/java" ]] && [[ -x "/home/piusd/Projekte/projekt-resourcen/jdks/jdk21/bin/java" ]]; then
+      export JAVA_HOME="/home/piusd/Projekte/projekt-resourcen/jdks/jdk21"
+    fi
+  fi
+
+  GRADLE_ARGS=("$GRADLE_TASK")
+  (( DO_CLEAN )) && GRADLE_ARGS=(clean "$GRADLE_TASK")
   if (( DRY_RUN )); then
-    echo "[dry-run] Would run: ./gradlew $GRADLE_TASK"
+    echo "[dry-run] Would run: ./gradlew ${GRADLE_ARGS[*]}"
   else
-    echo "==> Building Android APK ($BUILD_TYPE): ./gradlew $GRADLE_TASK"
-    ./gradlew "$GRADLE_TASK"
+    echo "==> Building Android APK ($BUILD_TYPE): ./gradlew ${GRADLE_ARGS[*]}"
+    ./gradlew "${GRADLE_ARGS[@]}"
   fi
 fi
 
@@ -98,12 +229,6 @@ if (( ! DRY_RUN )) && [[ ! -f "$APK_PATH" ]]; then
   echo "Error: APK not found at $APK_PATH" >&2
   exit 1
 fi
-
-WORK_DIR="$(mktemp -d)"
-cleanup() {
-  rm -rf "$WORK_DIR"
-}
-trap cleanup EXIT
 
 STAGE_DIR="${OUTPUT_DIR:-$WORK_DIR/out}"
 mkdir -p "$STAGE_DIR"
@@ -209,4 +334,5 @@ scp "$STAGE_DIR/$APK_FILENAME" "$UPDATES_SSH_HOST:$REMOTE_DIR/${APK_FILENAME}.tm
 scp "$STAGE_DIR/latest.json" "$UPDATES_SSH_HOST:$REMOTE_DIR/latest.json.tmp"
 scp "$STAGE_DIR/index.html" "$UPDATES_SSH_HOST:$REMOTE_DIR/index.html.tmp"
 ssh "$UPDATES_SSH_HOST" "mv $(printf '%q' "$REMOTE_DIR/${APK_FILENAME}.tmp") $(printf '%q' "$REMOTE_DIR/${APK_FILENAME}") && cp $(printf '%q' "$REMOTE_DIR/${APK_FILENAME}") $(printf '%q' "$REMOTE_DIR/${LATEST_FILENAME}.tmp") && mv $(printf '%q' "$REMOTE_DIR/${LATEST_FILENAME}.tmp") $(printf '%q' "$REMOTE_DIR/${LATEST_FILENAME}") && mv $(printf '%q' "$REMOTE_DIR/latest.json.tmp") $(printf '%q' "$REMOTE_DIR/latest.json") && mv $(printf '%q' "$REMOTE_DIR/index.html.tmp") $(printf '%q' "$REMOTE_DIR/index.html") && chmod 0644 $(printf '%q' "$REMOTE_DIR/${APK_FILENAME}") $(printf '%q' "$REMOTE_DIR/${LATEST_FILENAME}") $(printf '%q' "$REMOTE_DIR/latest.json") $(printf '%q' "$REMOTE_DIR/index.html") && (id caddy >/dev/null 2>&1 && chown -R caddy:caddy $(printf '%q' "$REMOTE_DIR") || true)"
+PUBLISH_OK=1
 echo "    Android update published: ${UPDATES_BASE_URL%/}/android/${PROJECT_SLUG}/"

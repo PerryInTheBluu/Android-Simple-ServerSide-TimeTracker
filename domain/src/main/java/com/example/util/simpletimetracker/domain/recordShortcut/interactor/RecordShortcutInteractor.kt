@@ -1,6 +1,7 @@
 package com.example.util.simpletimetracker.domain.recordShortcut.interactor
 
 import com.example.util.simpletimetracker.domain.extension.orZero
+import com.example.util.simpletimetracker.domain.notifications.interactor.LocalDataChangedBus
 import com.example.util.simpletimetracker.domain.record.model.RecordBase
 import com.example.util.simpletimetracker.domain.recordShortcut.model.RecordShortcut
 import com.example.util.simpletimetracker.domain.recordShortcut.repo.RecordShortcutRepo
@@ -32,6 +33,7 @@ class RecordShortcutInteractor @Inject constructor(
             is RecordShortcut.Target.Record -> updateTags(addedId, target.tags)
             is RecordShortcut.Target.Setting -> Unit
         }
+        LocalDataChangedBus.publish()
     }
 
     suspend fun update(recordShortcut: RecordShortcut) {
@@ -40,11 +42,13 @@ class RecordShortcutInteractor @Inject constructor(
             is RecordShortcut.Target.Record -> updateTags(recordShortcut.id, target.tags)
             is RecordShortcut.Target.Setting -> recordShortcutToRecordTagRepo.removeAllByShortcutId(recordShortcut.id)
         }
+        LocalDataChangedBus.publish()
     }
 
     suspend fun remove(id: Long) {
         recordShortcutToRecordTagRepo.removeAllByShortcutId(id)
         repo.remove(id)
+        LocalDataChangedBus.publish()
     }
 
     fun getSettingsOrder(): List<RecordShortcut.SettingAction> {

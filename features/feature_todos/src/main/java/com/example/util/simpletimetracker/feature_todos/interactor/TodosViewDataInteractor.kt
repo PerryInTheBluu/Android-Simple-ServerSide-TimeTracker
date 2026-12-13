@@ -23,7 +23,10 @@ class TodosViewDataInteractor @Inject constructor(
     private val resourceRepo: ResourceRepo,
 ) {
 
-    suspend fun getViewData(): List<ViewHolderType> {
+    suspend fun getViewData(
+        selectionMode: Boolean = false,
+        selectedIds: Set<Long> = emptySet(),
+    ): List<ViewHolderType> {
         val todos = timetableRepo.getAllTodos()
         if (todos.isEmpty()) return listOf(mapToEmpty())
 
@@ -44,13 +47,24 @@ class TodosViewDataInteractor @Inject constructor(
                     .thenBy { it.id },
             )
             .mapNotNull { todo ->
-                val event = events[todo.eventId] ?: return@mapNotNull null
+                val name: String
+                val typeLabel: String
+                if (todo.eventId == TimetableTodo.NO_EVENT_ID) {
+                    name = todo.text.ifEmpty { resourceRepo.getString(R.string.timetable_todo_general) }
+                    typeLabel = resourceRepo.getString(R.string.todos_general_label)
+                } else {
+                    val event = events[todo.eventId] ?: return@mapNotNull null
+                    name = event.name
+                    typeLabel = typeLabel(todo)
+                }
                 TimetableTodoViewData(
                     id = todo.id,
-                    name = event.name,
+                    name = name,
                     dateText = todo.date?.let(::formatDate).orEmpty(),
-                    typeLabel = typeLabel(todo),
+                    typeLabel = typeLabel,
                     done = todo.done,
+                    selectionMode = selectionMode,
+                    isSelected = todo.id in selectedIds,
                 )
             }
 
@@ -62,11 +76,42 @@ class TodosViewDataInteractor @Inject constructor(
         LocalDataChangedBus.publish()
     }
 
+    suspend fun removeTodo(todoId: Long): TimetableTodo? {
+        val existing = timetableRepo.getAllTodos().firstOrNull { it.id == todoId } ?: return null
+        timetableRepo.removeTodo(todoId)
+        LocalDataChangedBus.publish()
+        return existing
+    }
+
+    suspend fun removeTodos(todoIds: Collection<Long>): List<TimetableTodo> {
+        val idSet = todoIds.toSet()
+        if (idSet.isEmpty()) return emptyList()
+        val removed = timetableRepo.getAllTodos().filter { it.id in idSet }
+        if (removed.isEmpty()) return emptyList()
+        removed.forEach { timetableRepo.removeTodo(it.id) }
+        LocalDataChangedBus.publish()
+        return removed
+    }
+
+    suspend fun restoreTodo(todo: TimetableTodo) {
+        timetableRepo.addTodo(todo.copy(id = 0))
+        LocalDataChangedBus.publish()
+    }
+
+    suspend fun restoreTodos(todos: List<TimetableTodo>) {
+        if (todos.isEmpty()) return
+        todos.forEach { timetableRepo.addTodo(it.copy(id = 0)) }
+        LocalDataChangedBus.publish()
+    }
+
     /**
      * Creates a manually added general todo; the text is shown on the
      * todo card. Blank text is ignored.
      */
-    suspend fun addGeneralTodo(eventId: Long, text: String) {
+    suspend fun addGeneralTodo(
+        eventId: Long = TimetableTodo.NO_EVENT_ID,
+        text: String,
+    ) {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return
         timetableRepo.addTodo(

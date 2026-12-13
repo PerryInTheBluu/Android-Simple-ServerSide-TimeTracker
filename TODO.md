@@ -27,5 +27,5 @@
 - [x] **9. Geister-Timer & Überschneidungen bei Multi-Device-Sync beheben (`SyncEngine.kt`, `server/app/api.py`)**
   - `SyncEngine.applyServerRunningEntry()` nutzt jetzt `addAfterChange()` statt `startTimer()` (löst kein `processMultitasking` / `removeWithRecordAdd` mehr aus), `importEntry()` beendet bei deaktiviertem Multitasking veraltete lokale Running-Timer aller Aktivitäten sauber über `remove()`, und `POST /api/sync/push` ignoriert veraltete Running-Timer (`stale_running_ignored`) bzw. schließt ältere offene Server-Timer; `POST /api/timer/start` berücksichtigt zudem überlappende beendete Einträge.
 
-- [ ] **10. Login in der Release-App (Obtainium) prüfen**
-  - Anmeldung in der per Obtainium installierten Release-App schlug vor Ausrollen von v1.61 weiterhin mit „Login fehlgeschlagen“ fehl. Nach Veröffentlichung von v1.61 (`versionCode 149`, inkl. R8-/Moshi-Fix in `app/proguard-rules.pro`) via `./scripts/publish-apk.sh` erneut testen; falls es weiterhin fehlschlägt, GrapheneOS-Netzwerkberechtigung, Tailscale-Split-Tunneling für `de.piusdischinger.timetracker` sowie `adb logcat` (`SyncLoginInteractor`) prüfen.
+- [x] **10. Login in der Release-App (Obtainium) prüfen**
+  - Anmeldung in der per Obtainium installierten Release-App funktioniert jetzt (nach dem R8-/Moshi-Fix in `app/proguard-rules.pro`).

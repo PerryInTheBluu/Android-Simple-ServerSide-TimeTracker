@@ -20,4 +20,8 @@ data class TimetableTodo(
         FOLLOW_UP,
         GENERAL,
     }
+
+    companion object {
+        const val NO_EVENT_ID: Long = 0L
+    }
 }

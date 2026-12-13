@@ -8,6 +8,7 @@ import com.example.util.simpletimetracker.core.base.BaseActivity
 import com.example.util.simpletimetracker.core.manager.ThemeManager
 import com.example.util.simpletimetracker.core.provider.ContextProvider
 import com.example.util.simpletimetracker.navigation.Router
+import com.example.util.simpletimetracker.navigation.RouterProvider
 import com.example.util.simpletimetracker.navigation.params.screen.ARGS_PARAMS
 import com.example.util.simpletimetracker.navigation.params.screen.RecordTagSelectionParams
 import dagger.hilt.android.AndroidEntryPoint
@@ -15,12 +16,12 @@ import javax.inject.Inject
 import com.example.util.simpletimetracker.feature_widget.databinding.WidgetSingleTagSelectionActivityBinding as Binding
 
 @AndroidEntryPoint
-class WidgetSingleTagSelectionActivity : BaseActivity<Binding>() {
+class WidgetSingleTagSelectionActivity : BaseActivity<Binding>(), RouterProvider {
 
     override val inflater: (LayoutInflater) -> Binding = Binding::inflate
 
     @Inject
-    lateinit var router: Router
+    override lateinit var router: Router
 
     @Inject
     override lateinit var themeManager: ThemeManager
@@ -30,6 +31,11 @@ class WidgetSingleTagSelectionActivity : BaseActivity<Binding>() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        router.bind(this)
+    }
+
+    override fun onResume() {
+        super.onResume()
         router.bind(this)
     }
 

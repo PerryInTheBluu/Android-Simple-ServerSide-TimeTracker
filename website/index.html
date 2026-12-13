@@ -3515,8 +3515,9 @@ function render() {
 
   // ---- todos -------------------------------------------------------------------
   function getTodoEventLabel(todo) {
+    if (!todo.event_sync_id) return "Allgemein";
     const ev = events.find((e) => e.id === todo.event_sync_id);
-    if (!ev) return "";
+    if (!ev) return "Allgemein";
     const typeLabel = TYPE_LABEL[ev.type] ? " (" + TYPE_LABEL[ev.type] + ")" : "";
     return ev.name + typeLabel;
   }

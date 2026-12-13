@@ -2,8 +2,10 @@ package com.example.util.simpletimetracker.feature_todos.view
 
 import android.view.LayoutInflater
 import android.view.ViewGroup
+import androidx.core.view.isVisible
 import androidx.fragment.app.viewModels
 import androidx.recyclerview.widget.LinearLayoutManager
+import com.example.util.simpletimetracker.core.R as CoreR
 import com.example.util.simpletimetracker.core.base.BaseFragment
 import com.example.util.simpletimetracker.core.utils.InsetConfiguration
 import com.example.util.simpletimetracker.feature_base_adapter.BaseRecyclerAdapter
@@ -34,7 +36,10 @@ class TodosFragment : BaseFragment<Binding>(), OptionsListDialogListener, TextIn
         BaseRecyclerAdapter(
             createLoaderAdapterDelegate(),
             createHintBigAdapterDelegate(),
-            createTimetableTodoAdapterDelegate(viewModel::onTodoClick),
+            createTimetableTodoAdapterDelegate(
+                onCheckClick = viewModel::onTodoClick,
+                onLongClick = viewModel::onTodoLongClick,
+            ),
         )
     }
 
@@ -44,6 +49,9 @@ class TodosFragment : BaseFragment<Binding>(), OptionsListDialogListener, TextIn
             adapter = todosAdapter
         }
         btnTodosAdd.setOnClick(viewModel::onAddTodoClick)
+        btnTodosSelectAll.setOnClick(viewModel::onSelectAllToggleClick)
+        btnTodosDeleteSelected.setOnClick(viewModel::onDeleteSelectedClick)
+        btnTodosCancelSelection.setOnClick(viewModel::onCancelSelectionClick)
     }
 
     override fun onResume() {
@@ -59,7 +67,21 @@ class TodosFragment : BaseFragment<Binding>(), OptionsListDialogListener, TextIn
     override fun initViewModel() {
         with(viewModel) {
             todos.observe(todosAdapter::replace)
+            selectionState.observe(::updateSelectionState)
         }
+    }
+
+    private fun updateSelectionState(state: TodosViewModel.SelectionState) = with(binding) {
+        btnTodosAdd.isVisible = !state.isSelectionMode
+        containerTodosSelectionActions.isVisible = state.isSelectionMode
+        btnTodosSelectAll.text = getString(
+            if (state.allSelected) CoreR.string.todos_select_none else CoreR.string.todos_select_all,
+        )
+        btnTodosDeleteSelected.text = getString(
+            CoreR.string.todos_delete_selected,
+            state.selectedCount,
+        )
+        btnTodosDeleteSelected.isEnabled = state.selectedCount > 0
     }
 
     override fun onOptionsItemClick(id: OptionsListParams.Item.Id) {

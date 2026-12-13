@@ -25,5 +25,6 @@ data class RunningRecordTypeSpecialViewData(
         object Default : Type
         object Repeat : Type
         object Pomodoro : Type
+        object StudyAudio : Type
     }
 }

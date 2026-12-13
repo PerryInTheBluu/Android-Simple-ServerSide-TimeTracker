@@ -160,6 +160,34 @@ class RecordTypeViewDataMapper @Inject constructor(
         )
     }
 
+    fun mapToStudyAudioItem(
+        numberOfCards: Int,
+        isDarkTheme: Boolean,
+        isActive: Boolean,
+        gainDb: Int,
+    ): RunningRecordTypeSpecialViewData {
+        return RunningRecordTypeSpecialViewData(
+            type = RunningRecordTypeSpecialViewData.Type.StudyAudio,
+            name = resourceRepo.getString(R.string.running_records_study_audio, gainDb),
+            iconId = RecordTypeIcon.Image(
+                if (isActive) R.drawable.ic_volume_down_24px else R.drawable.ic_volume_up_24px,
+            ),
+            color = if (isActive) {
+                colorMapper.toActiveColor(isDarkTheme)
+            } else {
+                colorMapper.toInactiveColor(isDarkTheme)
+            },
+            width = numberOfCards.let(recordTypeCardSizeMapper::toCardWidth),
+            height = numberOfCards.let(recordTypeCardSizeMapper::toCardHeight),
+            asRow = numberOfCards.let(recordTypeCardSizeMapper::toCardAsRow).orFalse(),
+            checkStates = if (isActive) {
+                listOf(GoalCheckmarkView.CheckState.GOAL_REACHED)
+            } else {
+                emptyList()
+            },
+        )
+    }
+
     fun mapToArchivedItem(
         isEnabled: Boolean,
         numberOfCards: Int,

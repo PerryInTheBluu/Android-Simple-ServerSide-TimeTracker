@@ -4,6 +4,11 @@ Kompaktes Firefox-Add-on für:
 - **Live-Status** in der Toolbar-Badge (`12m`) und im Popup (was läuft gerade + Live-Uhr + 1-Klick-Stopp)
 - **Schnellstart** per 1-Klick-Kacheln (inkl. optionaler Notiz und Start-Offset `Sofort`, `-5m`, `-15m`, `-30m`), sortiert nach der Server-Reihenfolge (`sort_order`)
 - **Dashboard-Button** (`Dashboard ↗`): öffnet `https://time.ts.piusdischinger.com` mit einem Klick in einem **neuen Tab**
+- **Android-Modus (Firefox für Android):**
+  - Erkennt Firefox für Android automatisch (`runtime.getPlatformInfo()` -> `os === "android"`).
+  - Das Add-on ist auf Android **nicht aufklappbar** (kein Popup, keine Aktivitätskacheln, kein Timer-Polling für eine Badge), um Dopplungen mit der Android-App zu vermeiden.
+  - Vollständig aktiv bleiben **YouTube- & Shorts-Tracking** (inkl. 5-Minuten-Rückfrage-Overlay auf YouTube) sowie die **Schnittstelle für externe Add-ons**.
+  - Einrichtung auf Android erfolgt über die Standard-Add-on-Einstellungen (**Erweiterungen verwalten → Simple Time Tracker → Einstellungen**, `options.html`): Server-URL, Login/Token, Gerätename (`deviceId`), YouTube-Tagesstatus inkl. Pause aufheben sowie erlaubte externe Add-on-IDs.
 - **YouTube- & Shorts-Tracking:**
   - Erfasst parallel zur regulären Zeiterfassung die gesamte aktive YouTube-Wiedergabezeit (inkl. Lernvideos), getrennt nach regulären Videos (`youtube_video`) und Shorts (`youtube_shorts`), synchronisiert über den Server über alle Geräte hinweg.
   - Läuft YouTube 5 Minuten am Stück, während im Time Tracker **nicht** `YouTube` aktiv ist, erscheint direkt auf YouTube ein unaufdringliches Rückfrage-Overlay:

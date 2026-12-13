@@ -1,6 +1,7 @@
 package com.example.util.simpletimetracker.domain.activityFilter.interactor
 
 import com.example.util.simpletimetracker.domain.activityFilter.repo.ActivityFilterRepo
+import com.example.util.simpletimetracker.domain.notifications.interactor.LocalDataChangedBus
 import com.example.util.simpletimetracker.domain.activityFilter.model.ActivityFilter
 import java.util.Locale
 import javax.inject.Inject
@@ -23,18 +24,22 @@ class ActivityFilterInteractor @Inject constructor(
 
     suspend fun add(record: ActivityFilter) {
         activityFilterRepo.add(record)
+        LocalDataChangedBus.publish()
     }
 
     suspend fun changeSelected(id: Long, selected: Boolean) {
         activityFilterRepo.changeSelected(id, selected)
+        LocalDataChangedBus.publish()
     }
 
     suspend fun disableAll() {
         activityFilterRepo.changeSelectedAll(selected = false)
+        LocalDataChangedBus.publish()
     }
 
     suspend fun remove(id: Long) {
         activityFilterRepo.remove(id)
+        LocalDataChangedBus.publish()
     }
 
     suspend fun removeTypeId(id: Long) {

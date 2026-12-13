@@ -82,6 +82,8 @@ data class SyncPullResponse(
     val timetable_days: List<Map<String, Any?>> = emptyList(),
     val timetable_todos: List<Map<String, Any?>> = emptyList(),
     val subject_goals: List<Map<String, Any?>> = emptyList(),
+    val app_settings: List<Map<String, Any?>> = emptyList(),
+    val app_config_extras: List<Map<String, Any?>> = emptyList(),
     val server_time: String? = null,
 )
 

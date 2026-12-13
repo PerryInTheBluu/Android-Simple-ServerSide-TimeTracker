@@ -8,6 +8,7 @@ import com.example.util.simpletimetracker.core.interactor.GetCurrentRecordsDurat
 import com.example.util.simpletimetracker.core.interactor.GetRunningRecordViewDataMediator
 import com.example.util.simpletimetracker.core.mapper.RecordTypeViewDataMapper
 import com.example.util.simpletimetracker.core.repo.ResourceRepo
+import com.example.util.simpletimetracker.domain.audio.interactor.StudyAudioAttenuationInteractor
 import com.example.util.simpletimetracker.domain.category.interactor.CategoryInteractor
 import com.example.util.simpletimetracker.domain.category.interactor.RecordTypeCategoryInteractor
 import com.example.util.simpletimetracker.domain.extension.addBetweenEach
@@ -48,6 +49,7 @@ class RunningRecordsViewDataInteractor @Inject constructor(
     private val filterGoalsByDayOfWeekInteractor: FilterGoalsByDayOfWeekInteractor,
     private val activitySuggestionViewDataInteractor: ActivitySuggestionViewDataInteractor,
     private val recordsShortcutsViewDataInteractor: RecordsShortcutsViewDataInteractorImpl,
+    private val studyAudioAttenuationInteractor: StudyAudioAttenuationInteractor,
 ) {
 
     suspend fun getViewData(
@@ -75,6 +77,9 @@ class RunningRecordsViewDataInteractor @Inject constructor(
         val showDefaultTypesButton = !prefsInteractor.getDefaultTypesHidden()
         val showPomodoroButton = prefsInteractor.getEnablePomodoroMode()
         val showRepeatButton = prefsInteractor.getEnableRepeatButton()
+        val showStudyAudioButton = uniMode && prefsInteractor.getStudyBtAudioAttenuationEnabled()
+        val studyAudioActive = studyAudioAttenuationInteractor.isActive.value
+        val studyAudioGainDb = prefsInteractor.getStudyAudioGainDb()
         val isPomodoroStarted = prefsInteractor.getPomodoroModeStartedTimestampMs() != 0L
         val retroactiveTrackingModeEnabled = !uniMode && prefsInteractor.getRetroactiveTrackingMode()
         val isFiltersCollapsed = prefsInteractor.getIsActivityFiltersCollapsed()
@@ -233,6 +238,14 @@ class RunningRecordsViewDataInteractor @Inject constructor(
                             numberOfCards = numberOfCards,
                             isDarkTheme = isDarkTheme,
                             isPomodoroStarted = isPomodoroStarted,
+                        ).let(::add)
+                    }
+                    if (showStudyAudioButton) {
+                        recordTypeViewDataMapper.mapToStudyAudioItem(
+                            numberOfCards = numberOfCards,
+                            isDarkTheme = isDarkTheme,
+                            isActive = studyAudioActive,
+                            gainDb = studyAudioGainDb,
                         ).let(::add)
                     }
                     recordTypeViewDataMapper.mapToAddItem(

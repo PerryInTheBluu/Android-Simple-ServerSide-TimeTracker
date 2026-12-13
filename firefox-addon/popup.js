@@ -790,6 +790,22 @@ async function openDashboardTab() {
 }
 
 async function init() {
+  try {
+    if (browser.runtime && typeof browser.runtime.getPlatformInfo === "function") {
+      const info = await browser.runtime.getPlatformInfo();
+      if (info && info.os === "android") {
+        try {
+          await browser.browserAction.setPopup({ popup: "" });
+          if (typeof browser.browserAction.disable === "function") {
+            await browser.browserAction.disable();
+          }
+        } catch {}
+        window.close();
+        return;
+      }
+    }
+  } catch {}
+
   const stored = await browser.storage.local.get(["serverUrl", "apiToken", "popupActiveTab"]);
   state.serverUrl = normalizeBaseUrl(stored.serverUrl);
   state.apiToken = (stored.apiToken || "").trim();

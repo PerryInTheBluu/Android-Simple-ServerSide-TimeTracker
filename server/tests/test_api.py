@@ -1330,4 +1330,123 @@ def test_categories_endpoint_and_uni_mode_migration_round_trip():
     assert entries_rev["ent-d"]["activity_id"] == "act-essen"
 
 
+def test_sync_app_config_push_pull_and_multiuser_isolation():
+    from datetime import datetime, timedelta, timezone
+
+    client = TestClient(app)
+    token_a = create_isolated_user("test_app_config_user_a")
+    token_b = create_isolated_user("test_app_config_user_b")
+
+    now = datetime.now(timezone.utc)
+    t_old = (now - timedelta(minutes=10)).isoformat()
+    t_mid = (now - timedelta(minutes=5)).isoformat()
+    t_new = now.isoformat()
+
+    # User A pushes singleton app_settings + app_config_extras
+    res_a = client.post(
+        "/api/sync/push",
+        json={
+            "items": [
+                {
+                    "entity_type": "app_settings",
+                    "data": {
+                        "id": "default",
+                        "prefs": {"vacation_mode": True, "dark_mode": 2},
+                        "updated_at": t_mid,
+                    },
+                },
+                {
+                    "entity_type": "app_config_extras",
+                    "data": {
+                        "id": "default",
+                        "favourite_colors": ["#ff0000"],
+                        "updated_at": t_mid,
+                    },
+                },
+            ]
+        },
+        headers=auth_headers(token_a),
+    )
+    assert res_a.status_code == 200, res_a.text
+    assert res_a.json()["applied"] == 2
+    assert res_a.json()["conflicts"] == []
+
+    # User B pushes the same singleton id="default" with different data — must not collide
+    res_b = client.post(
+        "/api/sync/push",
+        json={
+            "items": [
+                {
+                    "entity_type": "app_settings",
+                    "data": {
+                        "id": "default",
+                        "prefs": {"vacation_mode": False, "dark_mode": 1},
+                        "updated_at": t_new,
+                    },
+                },
+            ]
+        },
+        headers=auth_headers(token_b),
+    )
+    assert res_b.status_code == 200, res_b.text
+    assert res_b.json()["applied"] == 1
+
+    # Each user pulls only their own config
+    pull_a = client.get("/api/sync/pull", headers=auth_headers(token_a)).json()
+    assert len(pull_a["app_settings"]) == 1
+    assert pull_a["app_settings"][0]["prefs"]["vacation_mode"] is True
+    assert len(pull_a["app_config_extras"]) == 1
+    assert pull_a["app_config_extras"][0]["favourite_colors"] == ["#ff0000"]
+
+    pull_b = client.get("/api/sync/pull", headers=auth_headers(token_b)).json()
+    assert len(pull_b["app_settings"]) == 1
+    assert pull_b["app_settings"][0]["prefs"]["vacation_mode"] is False
+    assert pull_b["app_config_extras"] == []
+
+    # Older push on User A does not overwrite newer server state; newer push does
+    res_stale = client.post(
+        "/api/sync/push",
+        json={
+            "items": [
+                {
+                    "entity_type": "app_settings",
+                    "data": {
+                        "id": "default",
+                        "prefs": {"vacation_mode": False},
+                        "updated_at": t_old,
+                    },
+                }
+            ]
+        },
+        headers=auth_headers(token_a),
+    )
+    assert res_stale.status_code == 200
+    assert len(res_stale.json()["conflicts"]) == 1
+    assert res_stale.json()["conflicts"][0]["resolution"] == "server_kept_newer"
+
+    res_newer = client.post(
+        "/api/sync/push",
+        json={
+            "items": [
+                {
+                    "entity_type": "app_settings",
+                    "data": {
+                        "id": "default",
+                        "prefs": {"vacation_mode": False, "dark_mode": 0},
+                        "updated_at": t_new,
+                    },
+                }
+            ]
+        },
+        headers=auth_headers(token_a),
+    )
+    assert res_newer.status_code == 200
+    assert res_newer.json()["applied"] == 1
+
+    pull_a2 = client.get("/api/sync/pull", headers=auth_headers(token_a)).json()
+    assert pull_a2["app_settings"][0]["prefs"]["vacation_mode"] is False
+    assert pull_a2["app_settings"][0]["prefs"]["dark_mode"] == 0
+
+
+
 
