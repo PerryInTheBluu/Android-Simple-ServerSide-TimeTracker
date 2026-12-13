@@ -502,6 +502,634 @@ def list_tags(db: Session = Depends(get_db), user_id: str = Depends(require_user
     return result
 
 
+@api_router.get("/categories")
+def list_categories(db: Session = Depends(get_db), user_id: str = Depends(require_user)):
+    """Return all non-deleted synced categories sorted by sort_order and name."""
+    cat_rows = (
+        db.query(SyncCategory)
+        .filter(SyncCategory.user_id == user_id, SyncCategory.deleted_at.is_(None))
+        .all()
+    )
+    result = []
+    for row in cat_rows:
+        try:
+            payload = json.loads(row.data) if row.data else {}
+        except Exception:
+            payload = {}
+        if not isinstance(payload, dict):
+            payload = {}
+        payload["id"] = payload.get("id") or row.id
+        payload["sort_order"] = int(payload.get("sort_order") or 0)
+        payload["updated_at"] = iso(row.updated_at)
+        result.append(payload)
+
+    result.sort(key=lambda c: (int(c.get("sort_order") or 0), str(c.get("name") or "").lower()))
+    return result
+
+
+class UniModeMigrateIn(BaseModel):
+    direction: str = Field(..., pattern="^(to_uni|to_tags)$")
+    dry_run: bool = False
+    source_activities: list[str] = Field(default_factory=lambda: ["Lernen", "Vorlesung"])
+    uni_category_name: str = "Uni"
+    default_source_activity: str = "Lernen"
+
+
+def _parse_json_list(raw: Optional[str]) -> list:
+    if not raw or not isinstance(raw, str):
+        return []
+    trimmed = raw.strip()
+    if not trimmed.startswith("["):
+        return []
+    try:
+        parsed = json.loads(trimmed)
+        return parsed if isinstance(parsed, list) else []
+    except Exception:
+        return []
+
+
+def _parse_sync_payload(raw: Optional[str]) -> dict:
+    if not raw or not isinstance(raw, str):
+        return {}
+    try:
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, dict) else {}
+    except Exception:
+        return {}
+
+
+def _parse_entry_tags(raw: Optional[str]) -> list[dict]:
+    items = []
+    for item in _parse_json_list(raw):
+        if isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"].strip():
+            items.append({"id": item["id"].strip(), "value": item.get("value")})
+    return items
+
+
+def _encode_entry_tags(items: list[dict]) -> str:
+    if not items:
+        return ""
+    return json.dumps(items, separators=(",", ":"))
+
+
+def _category_payload(
+    cat_id: str,
+    name: str,
+    color: str = "",
+    color_id: int = 4,
+    note: str = "",
+    sort_order: int = 0,
+) -> dict:
+    return {
+        "id": cat_id,
+        "name": name,
+        "color": color,
+        "color_id": int(color_id),
+        "note": note,
+        "sort_order": int(sort_order),
+    }
+
+
+def _tag_payload(
+    existing_payload: Optional[dict],
+    tag_id: str,
+    name: str,
+    color: str = "",
+    color_id: int = 0,
+    icon: str = "",
+    sort_order: int = 0,
+    archived: bool = False,
+    activity_ids: Optional[list[str]] = None,
+) -> dict:
+    base = dict(existing_payload) if isinstance(existing_payload, dict) else {}
+    clean_act_ids = sorted({str(x).strip() for x in (activity_ids or []) if str(x).strip()})
+    base.update({
+        "id": tag_id,
+        "name": name,
+        "icon": icon,
+        "color": color,
+        "color_id": int(color_id),
+        "icon_color_source": int(base.get("icon_color_source") or 0),
+        "note": str(base.get("note") or ""),
+        "archived": bool(archived),
+        "value_type": str(base.get("value_type") or "NONE"),
+        "value_suffix": str(base.get("value_suffix") or ""),
+        "sort_order": int(sort_order),
+        "activity_ids": clean_act_ids,
+    })
+    return base
+
+
+@api_router.post("/migrate/uni-mode")
+def migrate_uni_mode(
+    body: UniModeMigrateIn,
+    db: Session = Depends(get_db),
+    user_id: str = Depends(require_user),
+):
+    """Reversibly translate between Lernen/Vorlesung+lecture-tags and Uni-category lecture activities."""
+    now = utcnow()
+    uni_cat_name = (body.uni_category_name or "Uni").strip() or "Uni"
+    uni_cat_lower = uni_cat_name.lower()
+
+    source_names = [s.strip() for s in body.source_activities if s and s.strip()]
+    if not source_names:
+        source_names = ["Lernen", "Vorlesung"]
+    source_names_lower = {s.lower() for s in source_names}
+
+    all_activities = (
+        db.query(Activity)
+        .filter(Activity.user_id == user_id, Activity.deleted_at.is_(None))
+        .all()
+    )
+    all_categories = (
+        db.query(SyncCategory)
+        .filter(SyncCategory.user_id == user_id, SyncCategory.deleted_at.is_(None))
+        .all()
+    )
+    all_tags = (
+        db.query(SyncTag)
+        .filter(SyncTag.user_id == user_id, SyncTag.deleted_at.is_(None))
+        .all()
+    )
+    all_entries = (
+        db.query(TimeEntry)
+        .filter(TimeEntry.user_id == user_id, TimeEntry.deleted_at.is_(None))
+        .all()
+    )
+
+    cat_records = []
+    for row in all_categories:
+        payload = _parse_sync_payload(row.data)
+        cid = str(payload.get("id") or row.id)
+        cat_records.append((row, payload, cid))
+
+    tag_records = []
+    for row in all_tags:
+        payload = _parse_sync_payload(row.data)
+        tid = str(payload.get("id") or row.id)
+        tag_records.append((row, payload, tid))
+
+    activities_created = 0
+    updated_act_ids: set[str] = set()
+    tags_created = 0
+    updated_tag_ids: set[str] = set()
+    entries_migrated = 0
+    entries_skipped_untagged = 0
+    lecture_names: list[str] = []
+
+    if body.direction == "to_uni":
+        source_activities = [a for a in all_activities if a.name.strip().lower() in source_names_lower]
+        if not source_activities:
+            return {
+                "direction": "to_uni",
+                "dry_run": body.dry_run,
+                "uni_category_id": None,
+                "activities_created": 0,
+                "activities_updated": 0,
+                "tags_created": 0,
+                "tags_updated": 0,
+                "entries_migrated": 0,
+                "entries_skipped_untagged": 0,
+                "lecture_names": [],
+                "message": "Keine Aktivitäten 'Lernen' oder 'Vorlesung' gefunden.",
+            }
+
+        source_act_ids = {a.id for a in source_activities}
+        used_on_source_entries: set[str] = set()
+        for entry in all_entries:
+            if entry.activity_id not in source_act_ids:
+                continue
+            for item in _parse_entry_tags(entry.tags):
+                used_on_source_entries.add(item["id"])
+
+        lecture_tags = []
+        for row, payload, tid in tag_records:
+            tname = str(payload.get("name") or "").strip()
+            if not tname or tname.lower() in source_names_lower:
+                continue
+            explicit_ids = [str(x).strip() for x in (payload.get("activity_ids") or []) if str(x).strip()]
+            linked_to_source = any(aid in source_act_ids for aid in explicit_ids)
+            used_on_source_without_other_link = (tid in used_on_source_entries) and (len(explicit_ids) == 0)
+            if linked_to_source or used_on_source_without_other_link:
+                lecture_tags.append((row, payload, tid, tname))
+
+        lecture_tags.sort(key=lambda item: (int(item[1].get("sort_order") or 0), item[3].lower()))
+
+        # Ensure "Uni" category exists
+        uni_cat_entry = next(
+            ((r, p, cid) for r, p, cid in cat_records if str(p.get("name") or "").strip().lower() == uni_cat_lower),
+            None,
+        )
+        if uni_cat_entry is not None:
+            uni_cat_id = uni_cat_entry[2]
+        else:
+            uni_cat_id = new_id()
+            cat_payload = _category_payload(
+                cat_id=uni_cat_id,
+                name=uni_cat_name,
+                color_id=4,
+                sort_order=len(cat_records),
+            )
+            db.add(
+                SyncCategory(
+                    id=uni_cat_id,
+                    user_id=user_id,
+                    data=json.dumps(cat_payload),
+                    updated_at=now,
+                )
+            )
+
+        act_by_lower_name: dict[str, Activity] = {}
+        for act in all_activities:
+            if act.id not in source_act_ids:
+                act_by_lower_name.setdefault(act.name.strip().lower(), act)
+
+        lecture_act_by_tag_id: dict[str, Activity] = {}
+        for row, payload, tid, tname in lecture_tags:
+            existing_act = act_by_lower_name.get(tname.lower())
+            if existing_act is not None:
+                cats = [str(x) for x in _parse_json_list(existing_act.category) if x]
+                changed = False
+                if uni_cat_id not in cats:
+                    cats = sorted(set(cats + [uni_cat_id]))
+                    existing_act.category = json.dumps(cats)
+                    changed = True
+                if existing_act.archived:
+                    existing_act.archived = False
+                    changed = True
+                if changed:
+                    existing_act.updated_at = now
+                    updated_act_ids.add(existing_act.id)
+                target_act = existing_act
+            else:
+                target_act = Activity(
+                    id=new_id(),
+                    user_id=user_id,
+                    name=tname,
+                    color=str(payload.get("color") or ""),
+                    color_id=int(payload.get("color_id") or 0),
+                    icon=str(payload.get("icon") or ""),
+                    sort_order=int(payload.get("sort_order") or 0),
+                    archived=False,
+                    category=json.dumps([uni_cat_id]),
+                    created_at=now,
+                    updated_at=now,
+                )
+                db.add(target_act)
+                act_by_lower_name[tname.lower()] = target_act
+                activities_created += 1
+            lecture_act_by_tag_id[tid] = target_act
+            if tname not in lecture_names:
+                lecture_names.append(tname)
+
+        all_uni_act_ids: set[str] = {act.id for act in lecture_act_by_tag_id.values()}
+        for act in all_activities:
+            if act.id in source_act_ids:
+                continue
+            if uni_cat_id in [str(x) for x in _parse_json_list(act.category)]:
+                all_uni_act_ids.add(act.id)
+
+        tag_by_lower_name = {
+            str(p.get("name") or "").strip().lower(): (r, p, tid)
+            for r, p, tid in tag_records
+            if str(p.get("name") or "").strip()
+        }
+
+        source_tag_by_act_id: dict[str, str] = {}
+        next_tag_sort = max((int(p.get("sort_order") or 0) for _, p, _ in tag_records), default=-1) + 1
+        for src_act in source_activities:
+            src_name = src_act.name.strip()
+            existing_tag = tag_by_lower_name.get(src_name.lower())
+            if existing_tag is not None:
+                trow, tpayload, tid = existing_tag
+                prev_ids = [
+                    str(x)
+                    for x in (tpayload.get("activity_ids") or [])
+                    if str(x).strip() and str(x) not in source_act_ids
+                ]
+                merged_ids = sorted(set(prev_ids) | all_uni_act_ids)
+                new_payload = _tag_payload(
+                    existing_payload=tpayload,
+                    tag_id=tid,
+                    name=src_name,
+                    color=str(tpayload.get("color") or src_act.color or ""),
+                    color_id=int(tpayload.get("color_id") if tpayload.get("color_id") is not None else src_act.color_id),
+                    icon=str(tpayload.get("icon") or src_act.icon or ""),
+                    sort_order=int(tpayload.get("sort_order") or 0),
+                    archived=False,
+                    activity_ids=merged_ids,
+                )
+                if new_payload != tpayload:
+                    trow.data = json.dumps(new_payload)
+                    trow.updated_at = now
+                    updated_tag_ids.add(tid)
+                source_tag_by_act_id[src_act.id] = tid
+            else:
+                new_tid = new_id()
+                new_payload = _tag_payload(
+                    existing_payload=None,
+                    tag_id=new_tid,
+                    name=src_name,
+                    color=src_act.color or "",
+                    color_id=int(src_act.color_id or 0),
+                    icon=src_act.icon or "",
+                    sort_order=next_tag_sort,
+                    archived=False,
+                    activity_ids=sorted(all_uni_act_ids),
+                )
+                next_tag_sort += 1
+                new_trow = SyncTag(
+                    id=new_tid,
+                    user_id=user_id,
+                    data=json.dumps(new_payload),
+                    updated_at=now,
+                )
+                db.add(new_trow)
+                tag_by_lower_name[src_name.lower()] = (new_trow, new_payload, new_tid)
+                tags_created += 1
+                source_tag_by_act_id[src_act.id] = new_tid
+
+        for entry in all_entries:
+            if entry.activity_id not in source_act_ids:
+                continue
+            parsed_tags = _parse_entry_tags(entry.tags)
+            match_idx = next((idx for idx, item in enumerate(parsed_tags) if item["id"] in lecture_act_by_tag_id), None)
+            if match_idx is None:
+                entries_skipped_untagged += 1
+                continue
+            matched_tag_id = parsed_tags[match_idx]["id"]
+            target_act = lecture_act_by_tag_id[matched_tag_id]
+            src_tag_id = source_tag_by_act_id[entry.activity_id]
+
+            new_tags: list[dict] = []
+            has_src_tag = any(
+                i != match_idx and item["id"] == src_tag_id for i, item in enumerate(parsed_tags)
+            )
+            for idx, item in enumerate(parsed_tags):
+                if idx == match_idx:
+                    if not has_src_tag:
+                        new_tags.append({"id": src_tag_id, "value": None})
+                        has_src_tag = True
+                else:
+                    new_tags.append(item)
+
+            entry.activity_id = target_act.id
+            entry.tags = _encode_entry_tags(new_tags)
+            entry.updated_at = now
+            entry.sync_status = "synced"
+            entries_migrated += 1
+
+        # Archive migrated lecture tags
+        for trow, tpayload, tid, tname in lecture_tags:
+            if not tpayload.get("archived", False):
+                archived_payload = _tag_payload(
+                    existing_payload=tpayload,
+                    tag_id=tid,
+                    name=tname,
+                    color=str(tpayload.get("color") or ""),
+                    color_id=int(tpayload.get("color_id") or 0),
+                    icon=str(tpayload.get("icon") or ""),
+                    sort_order=int(tpayload.get("sort_order") or 0),
+                    archived=True,
+                    activity_ids=list(tpayload.get("activity_ids") or []),
+                )
+                trow.data = json.dumps(archived_payload)
+                trow.updated_at = now
+                updated_tag_ids.add(tid)
+
+        # Archive source activities (Lernen / Vorlesung)
+        for src_act in source_activities:
+            if not src_act.archived:
+                src_act.archived = True
+                src_act.updated_at = now
+                updated_act_ids.add(src_act.id)
+
+        if body.dry_run:
+            db.rollback()
+        else:
+            db.commit()
+
+        return {
+            "direction": "to_uni",
+            "dry_run": body.dry_run,
+            "uni_category_id": uni_cat_id,
+            "activities_created": activities_created,
+            "activities_updated": len(updated_act_ids),
+            "tags_created": tags_created,
+            "tags_updated": len(updated_tag_ids),
+            "entries_migrated": entries_migrated,
+            "entries_skipped_untagged": entries_skipped_untagged,
+            "lecture_names": lecture_names,
+        }
+
+    # direction == "to_tags" (rollback)
+    uni_cat_ids = {
+        cid for _, payload, cid in cat_records if str(payload.get("name") or "").strip().lower() == uni_cat_lower
+    }
+    uni_activities = []
+    for act in all_activities:
+        if act.name.strip().lower() in source_names_lower:
+            continue
+        act_cats = [str(x) for x in _parse_json_list(act.category)]
+        if any(cid in uni_cat_ids for cid in act_cats):
+            uni_activities.append(act)
+
+    uni_activities.sort(key=lambda a: (int(a.sort_order or 0), a.name.strip().lower()))
+    if not uni_activities:
+        return {
+            "direction": "to_tags",
+            "dry_run": body.dry_run,
+            "uni_category_id": next(iter(uni_cat_ids), None),
+            "activities_created": 0,
+            "activities_updated": 0,
+            "tags_created": 0,
+            "tags_updated": 0,
+            "entries_migrated": 0,
+            "entries_skipped_untagged": 0,
+            "lecture_names": [],
+            "message": "Keine Uni-Aktivitäten zum Zurückübersetzen gefunden.",
+        }
+
+    uni_act_ids = {a.id for a in uni_activities}
+    tag_by_lower_name = {
+        str(p.get("name") or "").strip().lower(): (r, p, tid)
+        for r, p, tid in tag_records
+        if str(p.get("name") or "").strip()
+    }
+
+    default_src_name = (body.default_source_activity or "Lernen").strip() or "Lernen"
+    required_source_names = list(source_names)
+    if default_src_name.lower() not in source_names_lower:
+        required_source_names.append(default_src_name)
+
+    act_by_lower_name: dict[str, Activity] = {}
+    for act in all_activities:
+        act_by_lower_name.setdefault(act.name.strip().lower(), act)
+
+    source_act_by_lower_name: dict[str, Activity] = {}
+    next_act_sort = max((int(a.sort_order or 0) for a in all_activities), default=-1) + 1
+    for sname in required_source_names:
+        existing_act = act_by_lower_name.get(sname.lower())
+        if existing_act is not None:
+            if existing_act.archived:
+                existing_act.archived = False
+                existing_act.updated_at = now
+                updated_act_ids.add(existing_act.id)
+            source_act_by_lower_name[sname.lower()] = existing_act
+        else:
+            existing_tag = tag_by_lower_name.get(sname.lower())
+            tag_p = existing_tag[1] if existing_tag is not None else {}
+            default_cid = 10 if sname.lower() == "lernen" else 5
+            new_act = Activity(
+                id=new_id(),
+                user_id=user_id,
+                name=sname,
+                color=str(tag_p.get("color") or ""),
+                color_id=int(tag_p.get("color_id") if tag_p.get("color_id") is not None else default_cid),
+                icon=str(tag_p.get("icon") or ""),
+                sort_order=next_act_sort,
+                archived=False,
+                category="",
+                created_at=now,
+                updated_at=now,
+            )
+            next_act_sort += 1
+            db.add(new_act)
+            act_by_lower_name[sname.lower()] = new_act
+            source_act_by_lower_name[sname.lower()] = new_act
+            activities_created += 1
+
+    default_src_act = source_act_by_lower_name[default_src_name.lower()]
+    source_act_ids_list = sorted({a.id for a in source_act_by_lower_name.values()})
+
+    source_tag_id_to_act: dict[str, Activity] = {}
+    source_tag_rows_to_archive: list[tuple[SyncTag, dict, str]] = []
+    for trow, tpayload, tid in tag_records:
+        tname_lower = str(tpayload.get("name") or "").strip().lower()
+        if tname_lower in source_act_by_lower_name:
+            source_tag_id_to_act[tid] = source_act_by_lower_name[tname_lower]
+            source_tag_rows_to_archive.append((trow, tpayload, tid))
+
+    lecture_tag_by_uni_act_id: dict[str, str] = {}
+    for uni_act in uni_activities:
+        uname = uni_act.name.strip()
+        existing_tag = tag_by_lower_name.get(uname.lower())
+        if existing_tag is not None:
+            trow, tpayload, tid = existing_tag
+            prev_ids = [
+                str(x)
+                for x in (tpayload.get("activity_ids") or [])
+                if str(x).strip() and str(x) not in uni_act_ids
+            ]
+            merged_ids = sorted(set(prev_ids) | set(source_act_ids_list))
+            new_payload = _tag_payload(
+                existing_payload=tpayload,
+                tag_id=tid,
+                name=uname,
+                color=str(tpayload.get("color") or uni_act.color or ""),
+                color_id=int(tpayload.get("color_id") if tpayload.get("color_id") is not None else uni_act.color_id),
+                icon=str(tpayload.get("icon") or uni_act.icon or ""),
+                sort_order=int(tpayload.get("sort_order") if tpayload.get("sort_order") is not None else uni_act.sort_order),
+                archived=bool(uni_act.archived),
+                activity_ids=merged_ids,
+            )
+            if new_payload != tpayload:
+                trow.data = json.dumps(new_payload)
+                trow.updated_at = now
+                updated_tag_ids.add(tid)
+            lecture_tag_by_uni_act_id[uni_act.id] = tid
+        else:
+            new_tid = new_id()
+            new_payload = _tag_payload(
+                existing_payload=None,
+                tag_id=new_tid,
+                name=uname,
+                color=uni_act.color or "",
+                color_id=int(uni_act.color_id or 0),
+                icon=uni_act.icon or "",
+                sort_order=int(uni_act.sort_order or 0),
+                archived=bool(uni_act.archived),
+                activity_ids=source_act_ids_list,
+            )
+            new_trow = SyncTag(
+                id=new_tid,
+                user_id=user_id,
+                data=json.dumps(new_payload),
+                updated_at=now,
+            )
+            db.add(new_trow)
+            tag_by_lower_name[uname.lower()] = (new_trow, new_payload, new_tid)
+            tags_created += 1
+            lecture_tag_by_uni_act_id[uni_act.id] = new_tid
+
+        if not uni_act.archived and uname not in lecture_names:
+            lecture_names.append(uname)
+
+    for entry in all_entries:
+        if entry.activity_id not in lecture_tag_by_uni_act_id:
+            continue
+        lecture_tag_id = lecture_tag_by_uni_act_id[entry.activity_id]
+        parsed_tags = _parse_entry_tags(entry.tags)
+        matched_src_act = next(
+            (source_tag_id_to_act[item["id"]] for item in parsed_tags if item["id"] in source_tag_id_to_act),
+            None,
+        )
+        target_src_act = matched_src_act or default_src_act
+
+        new_tags = [item for item in parsed_tags if item["id"] not in source_tag_id_to_act]
+        if not any(item["id"] == lecture_tag_id for item in new_tags):
+            new_tags.append({"id": lecture_tag_id, "value": None})
+
+        entry.activity_id = target_src_act.id
+        entry.tags = _encode_entry_tags(new_tags)
+        entry.updated_at = now
+        entry.sync_status = "synced"
+        entries_migrated += 1
+
+    # Archive migrated Uni activities
+    for uni_act in uni_activities:
+        if not uni_act.archived:
+            uni_act.archived = True
+            uni_act.updated_at = now
+            updated_act_ids.add(uni_act.id)
+
+    # Archive Lernen / Vorlesung source tags
+    for trow, tpayload, tid in source_tag_rows_to_archive:
+        if not tpayload.get("archived", False):
+            archived_payload = _tag_payload(
+                existing_payload=tpayload,
+                tag_id=tid,
+                name=str(tpayload.get("name") or ""),
+                color=str(tpayload.get("color") or ""),
+                color_id=int(tpayload.get("color_id") or 0),
+                icon=str(tpayload.get("icon") or ""),
+                sort_order=int(tpayload.get("sort_order") or 0),
+                archived=True,
+                activity_ids=list(tpayload.get("activity_ids") or []),
+            )
+            trow.data = json.dumps(archived_payload)
+            trow.updated_at = now
+            updated_tag_ids.add(tid)
+
+    if body.dry_run:
+        db.rollback()
+    else:
+        db.commit()
+
+    return {
+        "direction": "to_tags",
+        "dry_run": body.dry_run,
+        "uni_category_id": next(iter(uni_cat_ids), None),
+        "activities_created": activities_created,
+        "activities_updated": len(updated_act_ids),
+        "tags_created": tags_created,
+        "tags_updated": len(updated_tag_ids),
+        "entries_migrated": entries_migrated,
+        "entries_skipped_untagged": 0,
+        "lecture_names": lecture_names,
+    }
+
+
 class TimerStartIn(BaseModel):
     activity_id: Optional[str] = None
     activity_name: Optional[str] = None

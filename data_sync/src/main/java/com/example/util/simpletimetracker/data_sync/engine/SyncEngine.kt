@@ -23,6 +23,7 @@ import com.example.util.simpletimetracker.domain.timetable.repo.TimetableRepo
 import com.example.util.simpletimetracker.domain.category.repo.CategoryRepo
 import com.example.util.simpletimetracker.domain.category.repo.RecordTypeCategoryRepo
 import com.example.util.simpletimetracker.domain.color.model.AppColor
+import com.example.util.simpletimetracker.domain.notifications.interactor.LocalDataChangedBus
 import com.example.util.simpletimetracker.domain.prefs.interactor.PrefsInteractor
 import com.example.util.simpletimetracker.domain.record.interactor.AddRunningRecordMediator
 import com.example.util.simpletimetracker.domain.record.interactor.RemoveRunningRecordMediator
@@ -166,8 +167,15 @@ class SyncEngine @Inject constructor(
                 hasPendingSyncRequest = false
                 _status.value = SyncStatus.PENDING
                 try {
-                    pushLocalChanges()
-                    pullServerChanges()
+                    if (credentialStore.lastSyncMarker.isEmpty()) {
+                        // First sync on a fresh install: pull server state first so
+                        // existing activities and tile orders are adopted before pushing.
+                        pullServerChanges()
+                        pushLocalChanges()
+                    } else {
+                        pushLocalChanges()
+                        pullServerChanges()
+                    }
                     _status.value = SyncStatus.SYNCED
                 } catch (e: Exception) {
                     val offline = e is java.io.IOException
@@ -645,6 +653,10 @@ class SyncEngine @Inject constructor(
                 merged.putAll(updatedActivityOrders)
                 prefsInteractor.setCardOrderManual(merged)
                 prefsInteractor.setCardOrder(CardOrder.MANUAL)
+            }
+            if (updatedCategoryOrders.isNotEmpty() || updatedTagOrders.isNotEmpty() || updatedActivityOrders.isNotEmpty()) {
+                // Published while isPulling == true so UI updates immediately without triggering a push loop.
+                LocalDataChangedBus.publish()
             }
         } finally {
             isPulling = false
@@ -1338,20 +1350,36 @@ class SyncEngine @Inject constructor(
         mappings: IdMappings,
         updatedActivityOrders: MutableMap<Long, Long>,
     ) {
-        Timber.i("Importing activity %s from sync", activity.id)
-        val localId = recordTypeRepo.add(
-            RecordType(
-                name = activity.name,
-                icon = activity.icon,
-                // Predefined app colors live in colorId; without it every
-                // imported activity would fall back to the same fallback
-                // color on the receiving device.
-                color = AppColor(colorId = activity.color_id, colorInt = activity.color),
-                defaultDuration = 0,
-                note = "",
-                hidden = activity.archived,
-            ),
-        )
+        val existingUnmapped = recordTypeRepo.getAll().firstOrNull {
+            mappings.existingSyncId(ENTITY_ACTIVITY, it.id) == null &&
+                it.name.trim().equals(activity.name.trim(), ignoreCase = true)
+        }
+        val localId = if (existingUnmapped != null) {
+            Timber.i("Adopting existing unmapped activity %d for sync %s", existingUnmapped.id, activity.id)
+            recordTypeRepo.add(
+                existingUnmapped.copy(
+                    name = activity.name,
+                    icon = activity.icon,
+                    color = AppColor(colorId = activity.color_id, colorInt = activity.color),
+                    hidden = activity.archived,
+                ),
+            )
+        } else {
+            Timber.i("Importing activity %s from sync", activity.id)
+            recordTypeRepo.add(
+                RecordType(
+                    name = activity.name,
+                    icon = activity.icon,
+                    // Predefined app colors live in colorId; without it every
+                    // imported activity would fall back to the same fallback
+                    // color on the receiving device.
+                    color = AppColor(colorId = activity.color_id, colorInt = activity.color),
+                    defaultDuration = 0,
+                    note = "",
+                    hidden = activity.archived,
+                ),
+            )
+        }
         mappings.remember(ENTITY_ACTIVITY, localId, activity.id)
         updatedActivityOrders[localId] = activity.sort_order.toLong()
         val categoryIds = decodeStringList(activity.category)

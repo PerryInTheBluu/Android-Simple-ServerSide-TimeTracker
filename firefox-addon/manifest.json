@@ -1,8 +1,8 @@
 {
   "manifest_version": 2,
   "name": "Simple Time Tracker",
-  "version": "1.1.0",
-  "description": "Schneller Überblick über den laufenden Timer, 1-Klick-Start/Stop, YouTube-/Shorts-Tracking mit 5-Minuten-Rückfrage und Schnittstelle für externe Add-ons.",
+  "version": "1.2.0",
+  "description": "Schneller Überblick über den laufenden Timer, 1-Klick-Start/Stop, Uni-Tab mit Klick/Mausrad-Wechsel, YouTube-/Shorts-Tracking mit 5-Minuten-Rückfrage und Schnittstelle für externe Add-ons.",
   "icons": {
     "48": "icon.svg",
     "96": "icon.svg"

@@ -252,8 +252,102 @@ async function runEdgeCaseTests() {
     console.log("  ✓ Test 8 Passed: Tag picker modal, JSON tag encoding, and tag display work cleanly.");
   }
 
+  // TEST 9: Same-minute boundary & running-timer seconds matching original app
+  console.log("\n[Test 9] Same-minute boundary & running-timer gap semantics...");
+  {
+    const origEntries = DATA.time_entries;
+    const origDate = CALENDAR_DATE;
+    const actA = DATA.activities[0];
+    const actB = DATA.activities[1] || DATA.activities[0];
+    const testDay = "2026-10-03";
+    const mkIso = (hh, mm, ss) => `${testDay}T${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}:${String(ss).padStart(2, "0")}`;
+
+    // 9a: Finished entries sharing the same minute (including a 10:15:30 slight overlap inside minute 10:15)
+    DATA.time_entries = [
+      { id: "m1", activity_id: actA.id, started_at: mkIso(10, 0, 0), ended_at: mkIso(10, 15, 42), duration_seconds: 942, comment: "" },
+      { id: "m2", activity_id: actB.id, started_at: mkIso(10, 15, 30), ended_at: mkIso(10, 30, 0), duration_seconds: 870, comment: "" },
+    ];
+    CALENDAR_DATE = new Date(`${testDay}T12:00:00`);
+    makeEl("shiftStart").value = "6";
+    makeEl("shiftEnd").value = "23";
+    renderTodayTimeline();
+    const html9a = makeEl("dayCalInner").innerHTML;
+    assert(!html9a.includes("width:calc(50.0%"), "Finished entries in same minute must stay single-column");
+
+    // 9b: Short entry entirely inside minute 10:15 followed by entry starting in minute 10:15
+    DATA.time_entries = [
+      { id: "m3", activity_id: actA.id, started_at: mkIso(10, 15, 5), ended_at: mkIso(10, 15, 45), duration_seconds: 40, comment: "" },
+      { id: "m4", activity_id: actB.id, started_at: mkIso(10, 15, 45), ended_at: mkIso(10, 30, 0), duration_seconds: 855, comment: "" },
+    ];
+    renderTodayTimeline();
+    const html9b = makeEl("dayCalInner").innerHTML;
+    assert(!html9b.includes("width:calc(50.0%"), "Zero-minute floored entry followed by entry in same minute must stay single-column");
+
+    // 9c: Finished entry ending at 10:15:42 + running entry starting at 10:15:42 keep small seconds gap while running, then snap seamlessly once finished
+    const now = new Date();
+    const todayIso = localDateStr(now);
+    const finStart = new Date(now.getTime() - 10 * 60 * 1000);
+    const boundary = new Date(now.getTime() - 2 * 60 * 1000);
+    boundary.setSeconds(42, 0);
+    const runStartMinExact = boundary.getHours() * 60 + boundary.getMinutes() + boundary.getSeconds() / 60;
+    const finEndMinFloored = boundary.getHours() * 60 + boundary.getMinutes();
+
+    const dayStart = new Date(`${todayIso}T00:00:00`);
+    const dayEnd = new Date(dayStart);
+    dayEnd.setDate(dayStart.getDate() + 1);
+
+    const finSlot = calendarSlotMinutes(finStart, boundary, dayStart, dayEnd, false);
+    const runSlot = calendarSlotMinutes(boundary, now, dayStart, dayEnd, true);
+    assert.strictEqual(finSlot.eMinutes, finEndMinFloored, "Finished entry drops seconds at end");
+    assert(Math.abs(runSlot.sMinutes - runStartMinExact) < 0.001, "Running entry preserves exact seconds at start");
+    assert(runSlot.sMinutes > finSlot.eMinutes, "Running entry starts slightly below finished entry (few seconds gap)");
+
+    const stoppedSlot = calendarSlotMinutes(boundary, now, dayStart, dayEnd, false);
+    assert.strictEqual(stoppedSlot.sMinutes, finSlot.eMinutes, "Once stopped, later entry snaps seamlessly to previous minute");
+
+    DATA.time_entries = origEntries;
+    CALENDAR_DATE = origDate;
+    console.log("  ✓ Test 9 Passed: Same-minute boundary & running-timer seconds match original app.");
+  }
+
+  // TEST 10: Uni tile tab splitting & auto-hide
+  console.log("\n[Test 10] Uni tile tab splitting & auto-hide...");
+  {
+    const origCats = DATA.categories;
+    const origActs = DATA.activities;
+    const origTab = TILE_TAB;
+
+    DATA.categories = [{ id: "cat-uni-1", name: "Uni", color_id: 4, sort_order: 0 }];
+    DATA.activities = [
+      { id: "a-main", name: "Pause", color_id: 1, sort_order: 0, archived: false, category: "[]" },
+      { id: "a-uni", name: "Thermo", color_id: 0, sort_order: 1, archived: false, category: '["cat-uni-1"]' },
+    ];
+
+    setTileTab("main");
+    assert(!makeEl("tileTabsBar").classList.contains("hide"), "Tab bar must be visible when active Uni activities exist");
+    const mainHtml = makeEl("activityTiles").innerHTML;
+    assert(mainHtml.includes("Pause"), "Main tab must render Pause");
+    assert(!mainHtml.includes("Thermo"), "Main tab must exclude Uni activity Thermo");
+
+    setTileTab("uni");
+    const uniHtml = makeEl("activityTiles").innerHTML;
+    assert(uniHtml.includes("Thermo"), "Uni tab must render Thermo");
+    assert(!uniHtml.includes("Pause"), "Uni tab must exclude main activity Pause");
+
+    // Archive Uni activity -> tab bar must auto-hide and fall back to main
+    DATA.activities[1].archived = true;
+    renderActivityTiles();
+    assert(makeEl("tileTabsBar").classList.contains("hide"), "Tab bar must auto-hide when no active Uni activities remain");
+    assert(makeEl("activityTiles").innerHTML.includes("Pause"), "Single-tab fallback must still render Pause");
+
+    DATA.categories = origCats;
+    DATA.activities = origActs;
+    setTileTab(origTab);
+    console.log("  ✓ Test 10 Passed: Uni tile tab splitting and auto-hide work cleanly.");
+  }
+
   console.log("\n=================================================");
-  console.log("ALL 8 EDGE CASE TESTS PASSED SUCCESSFULLY!");
+  console.log("ALL 10 EDGE CASE TESTS PASSED SUCCESSFULLY!");
   console.log("=================================================");
 }
 

@@ -11,6 +11,7 @@ let state = {
   serverUrl: DEFAULT_SERVER_URL,
   apiToken: "",
   activities: [],
+  categories: [],
   tags: [],
   todayEntries: [],
   todayEntriesDayKey: null,
@@ -18,6 +19,8 @@ let state = {
   offsetMinutes: 0,
   pendingTagActId: null,
   selectedTagIds: new Set(),
+  activeTab: "main",
+  lastWheelSwitchAt: 0,
 };
 
 let clockInterval = null;
@@ -212,11 +215,64 @@ function renderCurrent() {
   clockInterval = setInterval(updateClockTick, 1000);
 }
 
+function parseActivityCategoryIds(act) {
+  if (!act || !act.category || typeof act.category !== "string") return [];
+  const trimmed = act.category.trim();
+  if (!trimmed.startsWith("[")) return [];
+  try {
+    const parsed = JSON.parse(trimmed);
+    return Array.isArray(parsed) ? parsed.filter((x) => typeof x === "string") : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function getUniCategoryIds() {
+  const ids = new Set();
+  for (const cat of state.categories || []) {
+    if (cat && typeof cat.name === "string" && cat.name.trim().toLowerCase() === "uni" && cat.id) {
+      ids.add(cat.id);
+    }
+  }
+  return ids;
+}
+
+function isUniActivity(act, uniCatIds) {
+  if (!act) return false;
+  const set = uniCatIds || getUniCategoryIds();
+  if (!set.size) return false;
+  return parseActivityCategoryIds(act).some((cid) => set.has(cid));
+}
+
+function getTabLists() {
+  const sorted = [...(state.activities || [])]
+    .filter((a) => !a.archived)
+    .sort((a, b) => ((a.sort_order ?? 0) - (b.sort_order ?? 0)) || a.name.localeCompare(b.name));
+  const uniCatIds = getUniCategoryIds();
+  const main = [];
+  const uni = [];
+  for (const act of sorted) {
+    if (isUniActivity(act, uniCatIds)) uni.push(act);
+    else main.push(act);
+  }
+  return { main, uni };
+}
+
+function setActiveTab(tab, persist = true) {
+  state.activeTab = tab === "uni" ? "uni" : "main";
+  if (persist) {
+    browser.storage.local.set({ popupActiveTab: state.activeTab }).catch(() => {});
+  }
+  renderTiles();
+}
+
 function renderTiles() {
   const grid = el("tilesGrid");
+  const tabsBar = el("tileTabsBar");
   grid.textContent = "";
 
   if (!state.apiToken) {
+    tabsBar.classList.add("hidden");
     const empty = document.createElement("div");
     empty.className = "muted";
     empty.textContent = "Bitte oben über ⚙ anmelden oder Token speichern.";
@@ -224,9 +280,23 @@ function renderTiles() {
     return;
   }
 
-  const activeList = [...state.activities]
-    .filter((a) => !a.archived)
-    .sort((a, b) => ((a.sort_order ?? 0) - (b.sort_order ?? 0)) || a.name.localeCompare(b.name));
+  const lists = getTabLists();
+  const hasUni = lists.uni.length > 0;
+  const effectiveTab = hasUni && state.activeTab === "uni" ? "uni" : "main";
+
+  const runningActId = state.current && state.current.running && state.current.entry
+    ? state.current.entry.activity_id
+    : null;
+  const runningAct = runningActId ? (state.activities || []).find((a) => a.id === runningActId) : null;
+  const runningIsUni = runningAct ? isUniActivity(runningAct) : false;
+
+  tabsBar.classList.toggle("hidden", !hasUni);
+  el("tabMainBtn").classList.toggle("active", effectiveTab === "main");
+  el("tabUniBtn").classList.toggle("active", effectiveTab === "uni");
+  el("tabMainDot").classList.toggle("hidden", !(runningActId && !runningIsUni));
+  el("tabUniDot").classList.toggle("hidden", !(runningActId && runningIsUni));
+
+  const activeList = effectiveTab === "uni" ? lists.uni : lists.main;
 
   if (!activeList.length) {
     const empty = document.createElement("div");
@@ -235,10 +305,6 @@ function renderTiles() {
     grid.appendChild(empty);
     return;
   }
-
-  const runningActId = state.current && state.current.running && state.current.entry
-    ? state.current.entry.activity_id
-    : null;
 
   for (const act of activeList) {
     const isRunning = runningActId === act.id;
@@ -643,14 +709,16 @@ async function loadData() {
     return;
   }
   try {
-    const [activities, current, tags] = await Promise.all([
+    const [activities, current, tags, categories] = await Promise.all([
       apiFetch("/api/activities"),
       fetchCurrentTimerWithFallback(),
       apiFetch("/api/tags").catch(() => []),
+      apiFetch("/api/categories").catch(() => []),
       fetchTodayEntries().catch(() => {}),
     ]);
     state.activities = Array.isArray(activities) ? activities : [];
     state.tags = Array.isArray(tags) ? tags : [];
+    state.categories = Array.isArray(categories) ? categories : [];
     state.current = current;
     renderCurrent();
     renderTiles();
@@ -722,12 +790,47 @@ async function openDashboardTab() {
 }
 
 async function init() {
-  const stored = await browser.storage.local.get(["serverUrl", "apiToken"]);
+  const stored = await browser.storage.local.get(["serverUrl", "apiToken", "popupActiveTab"]);
   state.serverUrl = normalizeBaseUrl(stored.serverUrl);
   state.apiToken = (stored.apiToken || "").trim();
+  state.activeTab = stored.popupActiveTab === "uni" ? "uni" : "main";
 
   el("serverUrlInput").value = state.serverUrl;
   el("tokenInput").value = state.apiToken;
+
+  el("tabMainBtn").addEventListener("click", () => setActiveTab("main"));
+  el("tabUniBtn").addEventListener("click", () => setActiveTab("uni"));
+
+  const appRoot = document.querySelector(".app");
+  if (appRoot) {
+    appRoot.addEventListener("wheel", (ev) => {
+      const lists = getTabLists();
+      if (!lists.uni.length) return;
+      if (!el("tagPickerPanel").classList.contains("hidden")) return;
+      if (!el("settingsPanel").classList.contains("hidden")) return;
+
+      const absY = Math.abs(ev.deltaY);
+      const absX = Math.abs(ev.deltaX);
+      const delta = absX > absY ? ev.deltaX : ev.deltaY;
+      if (Math.abs(delta) < 4) return;
+
+      const grid = el("tilesGrid");
+      if (grid && grid.contains(ev.target) && absY >= absX && grid.scrollHeight > grid.clientHeight + 2) {
+        if (ev.deltaY < 0 && grid.scrollTop > 1) return;
+        if (ev.deltaY > 0 && grid.scrollTop + grid.clientHeight < grid.scrollHeight - 1) return;
+      }
+
+      ev.preventDefault();
+      const now = Date.now();
+      if (now - state.lastWheelSwitchAt < 180) return;
+      state.lastWheelSwitchAt = now;
+
+      const targetTab = delta > 0 ? "uni" : "main";
+      if (targetTab !== state.activeTab) {
+        setActiveTab(targetTab);
+      }
+    }, { passive: false });
+  }
 
   el("openDashboardBtn").addEventListener("click", openDashboardTab);
   el("refreshBtn").addEventListener("click", loadData);

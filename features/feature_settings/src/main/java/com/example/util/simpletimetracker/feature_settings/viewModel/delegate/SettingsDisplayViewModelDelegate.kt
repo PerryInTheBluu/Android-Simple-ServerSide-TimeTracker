@@ -208,9 +208,15 @@ class SettingsDisplayViewModelDelegate @Inject constructor(
     }
 
     private fun onCardOrderManualClick() {
-        settingsOrderChangeInteractor.openOrderDialog(
-            type = CardOrderDialogParams.Type.RecordType(CardOrder.MANUAL),
-        )
+        delegateScope.launch {
+            val currentOrder = prefsInteractor.getCardOrder()
+            settingsOrderChangeInteractor.openOrderDialog(
+                type = CardOrderDialogParams.Type.RecordType(
+                    order = currentOrder,
+                    allowReorder = currentOrder == CardOrder.MANUAL,
+                ),
+            )
+        }
     }
 
     private fun onCategoryOrderManualClick() {

@@ -380,6 +380,62 @@ input:focus {
   min-width: 80px;
 }
 
+.tileTabsBar {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  align-items: center;
+  gap: 4px;
+  background: var(--card2);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 3px;
+}
+
+.tileTabBtn {
+  background: transparent;
+  color: var(--muted);
+  border: 0;
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  transition: background 0.12s, color 0.12s;
+}
+
+.tileTabBtn:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+
+.tileTabBtn.active {
+  background: var(--accent);
+  color: #111;
+}
+
+.tileTabDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--green);
+  flex-shrink: 0;
+}
+
+.tileTabBtn.active .tileTabDot {
+  background: #111;
+}
+
+.tileTabsHint {
+  color: var(--muted);
+  font-size: 11px;
+  padding: 0 5px;
+  user-select: none;
+}
+
 .tilesGrid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));

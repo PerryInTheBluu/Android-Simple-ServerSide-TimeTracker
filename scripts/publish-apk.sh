@@ -178,6 +178,7 @@ page = f"""<!DOCTYPE html>
   <p>Version {safe_ver} (Code {safe_code}, {html.escape(build_type)}) &middot; {safe_date}</p>
   <p><a href="{safe_file}">{safe_file}</a></p>
   <p><code>sha256:{safe_sha}</code></p>
+  <p><small>Obtainium Version extraction RegEx: <code>timetracker-([0-9]+\\.[0-9]+(?:\\.[0-9]+)?)-release\\.apk</code> (Match-Gruppe <code>1</code>)</small></p>
 </body>
 </html>
 """

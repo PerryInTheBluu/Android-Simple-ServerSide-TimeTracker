@@ -993,3 +993,341 @@ def test_timer_start_backdated_trims_and_clamps_overlapping_finished_entries():
     client.post("/api/timer/stop", headers=auth_headers(token))
 
 
+def test_categories_endpoint_and_uni_mode_migration_round_trip():
+    import json
+    from datetime import datetime, timedelta, timezone
+
+    client = TestClient(app)
+    token = create_isolated_user("test_uni_migration_user")
+    now = datetime.now(timezone.utc)
+
+    # Seed two categories, one deleted category
+    push_item(
+        client,
+        token,
+        "category",
+        {
+            "id": "cat-z",
+            "name": "Zweitkat",
+            "color": "",
+            "color_id": 2,
+            "note": "",
+            "sort_order": 5,
+            "updated_at": now.isoformat(),
+        },
+    )
+    push_item(
+        client,
+        token,
+        "category",
+        {
+            "id": "cat-a",
+            "name": "Alltag",
+            "color": "",
+            "color_id": 1,
+            "note": "",
+            "sort_order": 1,
+            "updated_at": now.isoformat(),
+        },
+    )
+    push_item(
+        client,
+        token,
+        "category",
+        {
+            "id": "cat-del",
+            "name": "Gelöscht",
+            "color": "",
+            "color_id": 0,
+            "note": "",
+            "sort_order": 0,
+            "updated_at": now.isoformat(),
+            "deleted_at": now.isoformat(),
+        },
+    )
+
+    cats_res = client.get("/api/categories", headers=auth_headers(token))
+    assert cats_res.status_code == 200, cats_res.text
+    cats = cats_res.json()
+    assert [c["id"] for c in cats] == ["cat-a", "cat-z"]
+
+    # Seed Lernen, Vorlesung, Essen activities
+    push_item(
+        client,
+        token,
+        "activity",
+        {"id": "act-lernen", "name": "Lernen", "color_id": 10, "sort_order": 0, "updated_at": now.isoformat()},
+    )
+    push_item(
+        client,
+        token,
+        "activity",
+        {"id": "act-vorlesung", "name": "Vorlesung", "color_id": 5, "sort_order": 1, "updated_at": now.isoformat()},
+    )
+    push_item(
+        client,
+        token,
+        "activity",
+        {"id": "act-essen", "name": "Essen", "color_id": 14, "sort_order": 2, "updated_at": now.isoformat()},
+    )
+
+    # Seed lecture tags linked to Lernen/Vorlesung, non-lecture tag linked to Essen, and an extra shared tag
+    push_item(
+        client,
+        token,
+        "record_tag",
+        {
+            "id": "tag-thermo",
+            "name": "Thermo",
+            "color": "#ef5350",
+            "color_id": 0,
+            "icon": "ic_thermo",
+            "sort_order": 1,
+            "archived": False,
+            "activity_ids": ["act-lernen", "act-vorlesung"],
+            "updated_at": now.isoformat(),
+        },
+    )
+    push_item(
+        client,
+        token,
+        "record_tag",
+        {
+            "id": "tag-get2",
+            "name": "GET2",
+            "color": "#42a5f5",
+            "color_id": 5,
+            "icon": "ic_bolt",
+            "sort_order": 0,
+            "archived": False,
+            "activity_ids": ["act-lernen", "act-vorlesung"],
+            "updated_at": now.isoformat(),
+        },
+    )
+    push_item(
+        client,
+        token,
+        "record_tag",
+        {
+            "id": "tag-eat-yt",
+            "name": "Eat&Yt",
+            "color_id": 15,
+            "sort_order": 2,
+            "archived": False,
+            "activity_ids": ["act-essen"],
+            "updated_at": now.isoformat(),
+        },
+    )
+    push_item(
+        client,
+        token,
+        "record_tag",
+        {
+            "id": "tag-extra",
+            "name": "Fokus",
+            "color_id": 3,
+            "sort_order": 3,
+            "archived": False,
+            "activity_ids": ["act-essen"],
+            "updated_at": now.isoformat(),
+        },
+    )
+
+    t1 = now - timedelta(hours=5)
+    t2 = now - timedelta(hours=4)
+    t3 = now - timedelta(hours=3)
+    t4 = now - timedelta(hours=2)
+
+    # (a) Lernen + Thermo
+    push_item(
+        client,
+        token,
+        "time_entry",
+        {
+            "id": "ent-a",
+            "activity_id": "act-lernen",
+            "started_at": t1.isoformat(),
+            "ended_at": t2.isoformat(),
+            "duration_seconds": 3600,
+            "tags": json.dumps([{"id": "tag-thermo", "value": None}]),
+            "updated_at": t2.isoformat(),
+        },
+    )
+    # (b) Vorlesung + GET2 + Extra tag (non-lecture tag linked to Essen)
+    push_item(
+        client,
+        token,
+        "time_entry",
+        {
+            "id": "ent-b",
+            "activity_id": "act-vorlesung",
+            "started_at": t2.isoformat(),
+            "ended_at": t3.isoformat(),
+            "duration_seconds": 3600,
+            "tags": json.dumps([{"id": "tag-get2", "value": None}, {"id": "tag-extra", "value": None}]),
+            "updated_at": t3.isoformat(),
+        },
+    )
+    # (c) Untagged Lernen entry (must stay untouched)
+    push_item(
+        client,
+        token,
+        "time_entry",
+        {
+            "id": "ent-c",
+            "activity_id": "act-lernen",
+            "started_at": t3.isoformat(),
+            "ended_at": t4.isoformat(),
+            "duration_seconds": 3600,
+            "tags": "",
+            "updated_at": t4.isoformat(),
+        },
+    )
+    # (d) Essen + Eat&Yt (must remain completely untouched)
+    push_item(
+        client,
+        token,
+        "time_entry",
+        {
+            "id": "ent-d",
+            "activity_id": "act-essen",
+            "started_at": (t4 + timedelta(minutes=10)).isoformat(),
+            "ended_at": (t4 + timedelta(minutes=40)).isoformat(),
+            "duration_seconds": 1800,
+            "tags": json.dumps([{"id": "tag-eat-yt", "value": None}]),
+            "updated_at": now.isoformat(),
+        },
+    )
+
+    # 1) Dry run must preview accurately without mutating DB
+    dry_res = client.post(
+        "/api/migrate/uni-mode",
+        json={"direction": "to_uni", "dry_run": True},
+        headers=auth_headers(token),
+    )
+    assert dry_res.status_code == 200, dry_res.text
+    dry_data = dry_res.json()
+    assert dry_data["dry_run"] is True
+    assert dry_data["entries_migrated"] == 2
+    assert dry_data["entries_skipped_untagged"] == 1
+    assert dry_data["lecture_names"] == ["GET2", "Thermo"]
+
+    pull_before = client.get("/api/sync/pull", headers=auth_headers(token)).json()
+    assert not any(c["name"] == "Uni" for c in pull_before["categories"])
+    assert any(a["id"] == "act-lernen" and not a["archived"] for a in pull_before["activities"])
+
+    # 2) Execute to_uni migration
+    mig_res = client.post(
+        "/api/migrate/uni-mode",
+        json={"direction": "to_uni", "dry_run": False},
+        headers=auth_headers(token),
+    )
+    assert mig_res.status_code == 200, mig_res.text
+    mig_data = mig_res.json()
+    assert mig_data["dry_run"] is False
+    assert mig_data["activities_created"] == 2
+    assert mig_data["tags_created"] == 2
+    assert mig_data["entries_migrated"] == 2
+    assert mig_data["entries_skipped_untagged"] == 1
+    assert mig_data["lecture_names"] == ["GET2", "Thermo"]
+
+    pull_uni = client.get("/api/sync/pull", headers=auth_headers(token)).json()
+    cats_by_name = {c["name"]: c for c in pull_uni["categories"] if not c.get("deleted_at")}
+    assert "Uni" in cats_by_name
+    uni_cat_id = cats_by_name["Uni"]["id"]
+
+    acts_by_name = {a["name"]: a for a in pull_uni["activities"]}
+    assert acts_by_name["Lernen"]["archived"] is True
+    assert acts_by_name["Vorlesung"]["archived"] is True
+    assert acts_by_name["Essen"]["archived"] is False
+    for lec in ("GET2", "Thermo"):
+        assert lec in acts_by_name
+        assert acts_by_name[lec]["archived"] is False
+        assert uni_cat_id in json.loads(acts_by_name[lec]["category"])
+    assert acts_by_name["Thermo"]["color"] == "#ef5350"
+    assert acts_by_name["Thermo"]["icon"] == "ic_thermo"
+
+    tags_by_name = {t["name"]: t for t in pull_uni["tags"]}
+    assert tags_by_name["Thermo"]["archived"] is True
+    assert tags_by_name["GET2"]["archived"] is True
+    assert tags_by_name["Eat&Yt"]["archived"] is False
+    assert set(tags_by_name["Lernen"]["activity_ids"]) == {
+        acts_by_name["GET2"]["id"],
+        acts_by_name["Thermo"]["id"],
+    }
+    assert tags_by_name["Lernen"]["archived"] is False
+    assert tags_by_name["Vorlesung"]["archived"] is False
+
+    entries_by_id = {e["id"]: e for e in pull_uni["time_entries"]}
+    assert entries_by_id["ent-a"]["activity_id"] == acts_by_name["Thermo"]["id"]
+    assert json.loads(entries_by_id["ent-a"]["tags"]) == [{"id": tags_by_name["Lernen"]["id"], "value": None}]
+    assert entries_by_id["ent-b"]["activity_id"] == acts_by_name["GET2"]["id"]
+    ent_b_tag_ids = [item["id"] for item in json.loads(entries_by_id["ent-b"]["tags"])]
+    assert set(ent_b_tag_ids) == {tags_by_name["Vorlesung"]["id"], "tag-extra"}
+    assert entries_by_id["ent-c"]["activity_id"] == "act-lernen"
+    assert entries_by_id["ent-c"]["tags"] == ""
+    assert entries_by_id["ent-d"]["activity_id"] == "act-essen"
+
+    # 3) Idempotent second run must not create duplicates or re-migrate
+    mig_again = client.post(
+        "/api/migrate/uni-mode",
+        json={"direction": "to_uni", "dry_run": False},
+        headers=auth_headers(token),
+    ).json()
+    assert mig_again["activities_created"] == 0
+    assert mig_again["activities_updated"] == 0
+    assert mig_again["tags_created"] == 0
+    assert mig_again["tags_updated"] == 0
+    assert mig_again["entries_migrated"] == 0
+
+    # 4) Add a new untagged entry tracked directly in Uni tab, then roll back to_tags
+    push_item(
+        client,
+        token,
+        "time_entry",
+        {
+            "id": "ent-uni-untagged",
+            "activity_id": acts_by_name["Thermo"]["id"],
+            "started_at": (now + timedelta(minutes=1)).isoformat(),
+            "ended_at": (now + timedelta(minutes=31)).isoformat(),
+            "duration_seconds": 1800,
+            "tags": "",
+            "updated_at": (now + timedelta(minutes=31)).isoformat(),
+        },
+    )
+
+    rev_res = client.post(
+        "/api/migrate/uni-mode",
+        json={"direction": "to_tags", "dry_run": False},
+        headers=auth_headers(token),
+    )
+    assert rev_res.status_code == 200, rev_res.text
+    rev_data = rev_res.json()
+    assert rev_data["direction"] == "to_tags"
+    assert rev_data["entries_migrated"] == 3
+
+    pull_rev = client.get("/api/sync/pull", headers=auth_headers(token)).json()
+    acts_rev = {a["name"]: a for a in pull_rev["activities"]}
+    tags_rev = {t["name"]: t for t in pull_rev["tags"]}
+    entries_rev = {e["id"]: e for e in pull_rev["time_entries"]}
+
+    assert acts_rev["Lernen"]["archived"] is False
+    assert acts_rev["Vorlesung"]["archived"] is False
+    assert acts_rev["Thermo"]["archived"] is True
+    assert acts_rev["GET2"]["archived"] is True
+    assert tags_rev["Thermo"]["archived"] is False
+    assert tags_rev["GET2"]["archived"] is False
+    assert tags_rev["Lernen"]["archived"] is True
+    assert tags_rev["Vorlesung"]["archived"] is True
+    assert set(tags_rev["Thermo"]["activity_ids"]) == {"act-lernen", "act-vorlesung"}
+
+    assert entries_rev["ent-a"]["activity_id"] == "act-lernen"
+    assert json.loads(entries_rev["ent-a"]["tags"]) == [{"id": "tag-thermo", "value": None}]
+    assert entries_rev["ent-b"]["activity_id"] == "act-vorlesung"
+    assert set(i["id"] for i in json.loads(entries_rev["ent-b"]["tags"])) == {"tag-extra", "tag-get2"}
+    assert entries_rev["ent-uni-untagged"]["activity_id"] == "act-lernen"
+    assert json.loads(entries_rev["ent-uni-untagged"]["tags"]) == [{"id": "tag-thermo", "value": None}]
+    assert entries_rev["ent-d"]["activity_id"] == "act-essen"
+
+
+

@@ -8,15 +8,10 @@ import com.example.util.simpletimetracker.core.repo.AutomaticBackupRepo
 import com.example.util.simpletimetracker.core.repo.AutomaticExportRepo
 import com.example.util.simpletimetracker.core.repo.DataEditRepo
 import com.example.util.simpletimetracker.core.repo.FileWorkRepo
-import com.example.util.simpletimetracker.data_sync.keystore.SyncCredentialStore
 import com.example.util.simpletimetracker.data_sync.work.SyncScheduler
 import com.example.util.simpletimetracker.domain.extension.orFalse
-import com.example.util.simpletimetracker.domain.recordType.interactor.InitialActivitiesInteractor
 import com.example.util.simpletimetracker.feature_settings.viewModel.delegate.SettingsFileWorkDelegate
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 @HiltViewModel
@@ -26,8 +21,6 @@ class MainActivityViewModel @Inject constructor(
     private val automaticExportRepo: AutomaticExportRepo,
     private val fileWorkRepo: FileWorkRepo,
     private val settingsFileWorkDelegate: SettingsFileWorkDelegate,
-    private val initialActivitiesInteractor: InitialActivitiesInteractor,
-    private val syncCredentialStore: SyncCredentialStore,
     private val syncScheduler: SyncScheduler,
 ) : BaseViewModel() {
 
@@ -36,21 +29,6 @@ class MainActivityViewModel @Inject constructor(
         addSource(automaticExportRepo.inProgress) { updateProgress() }
         addSource(dataEditRepo.inProgress) { updateProgress() }
         addSource(fileWorkRepo.inProgress) { updateProgress() }
-    }
-
-    init {
-        viewModelScope.launch {
-            // With a configured sync server the activities arrive from the
-            // server; creating defaults here would duplicate them. The
-            // encrypted preferences must not be touched on the main thread
-            // (their first access also writes the prefs file).
-            val isSyncConfigured = withContext(Dispatchers.IO) {
-                syncCredentialStore.isConfigured
-            }
-            if (!isSyncConfigured) {
-                initialActivitiesInteractor.executeIfEmpty()
-            }
-        }
     }
 
     fun onVisible() {

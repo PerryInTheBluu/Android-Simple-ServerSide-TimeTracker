@@ -81,7 +81,10 @@ Wenn die aktuell installierte Debug-App vom **PC (`pius-pc`)** stammt und nicht 
 
 In **Obtainium** auf Handy & Tablet eine neue App hinzufügen:
 - **App-Quelle-URL:** `https://updates.ts.piusdischinger.com/android/timetracker/`
-- Obtainium erkennt den direkten Link `<slug>-<version>-release.apk` im HTML (`index.html`), prüft regelmäßig im Hintergrund auf neue Versionen und installiert sie mit einem Tipp als In-Place-Update.
+- **Version extraction RegEx:** `timetracker-([0-9]+\.[0-9]+(?:\.[0-9]+)?)-release\.apk` (Match-Gruppe `1` bzw. `$1`)
+  *(Ohne diese RegEx verwendet Obtainiums HTML-Source-Scraper standardmäßig einen ~8-stelligen alphanumerischen Link-/HTML-Hash als Pseudo-Version statt `1.61`.)*
+- **Versionsnummer vom OS verwenden** (*Use the version string detected from the OS*) aktivieren – dann vergleicht Obtainium die aus dem Dateinamen extrahierte Version sauber mit der auf dem Gerät installierten `versionName` (`1.61`) und erkennt jedes Update zuverlässig.
+- Obtainium lädt dann direkt `<slug>-<version>-release.apk` und installiert Updates mit einem Tipp als In-Place-Update.
 
 ---
 
