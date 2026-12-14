@@ -119,11 +119,17 @@ tr:last-child td { border-bottom: 0; }
 .tileTabBtn.active { background: var(--accent); color: #111; }
 .tileTabDot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); display: inline-block; flex-shrink: 0; }
 .tileTabBtn.active .tileTabDot { background: #111; }
+.tilesSplitView { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; margin-top: 8px; }
+.tileGroupPane { background: var(--card2); border: 1px solid var(--line); border-radius: 10px; padding: 10px; min-width: 0; }
+.tileGroupHeader { font-size: 12px; font-weight: 700; color: var(--muted); display: flex; align-items: center; gap: 6px; margin-bottom: 6px; padding: 0 2px; }
 
 /* Tracking Split View (1-Day vs Week) */
-.trackingSplit { display: grid; grid-template-columns: 1fr 340px; gap: 16px; align-items: start; }
-.trackingSplit.weekMode { grid-template-columns: 1fr; }
-@media (max-width: 990px) {
+.trackingSplit { display: grid; grid-template-columns: minmax(340px, min(var(--day-cal-col-width, 480px), 56%)) minmax(320px, 1fr); gap: 16px; align-items: start; }
+.trackingSplit.weekMode { grid-template-columns: minmax(760px, 1fr) 340px; }
+@media (max-width: 1180px) {
+  .trackingSplit.weekMode { grid-template-columns: 1fr; }
+}
+@media (max-width: 900px) {
   .trackingSplit { grid-template-columns: 1fr !important; }
 }
 
@@ -153,8 +159,8 @@ tr:last-child td { border-bottom: 0; }
 .zoomControls { display: flex; align-items: center; gap: 4px; }
 .zoomBtn { background: var(--chip); color: var(--text); border: 0; border-radius: 6px; padding: 4px 9px; font-size: 12px; font-weight: 600; cursor: pointer; }
 .zoomBtn:hover { background: var(--line); }
-.dayCalendar { position: relative; background: var(--card2); border-radius: 10px; border: 1px solid var(--line); overflow-x: auto; overflow-y: auto; max-height: 580px; margin-bottom: 12px; scroll-behavior: smooth; }
-.dayCalInner { position: relative; min-width: 580px; }
+.dayCalendar { position: relative; background: var(--card2); border-radius: 10px; border: 1px solid var(--line); overflow-x: auto; overflow-y: auto; max-height: 870px; margin-bottom: 12px; scroll-behavior: smooth; }
+.dayCalInner { position: relative; min-width: 100%; }
 .dayCalGridLine { position: absolute; left: 48px; right: 0; border-top: 1px dashed var(--line); pointer-events: none; }
 .dayCalGridLineSub { position: absolute; left: 48px; right: 0; border-top: 1px dotted rgba(255,255,255,0.06); pointer-events: none; }
 :root[data-theme="light"] .dayCalGridLineSub { border-top: 1px dotted rgba(0,0,0,0.08); }
@@ -326,7 +332,6 @@ tr:last-child td { border-bottom: 0; }
           </div>
           <input type="text" id="runningCommentInput" placeholder="Notiz ändern…" style="width:140px;padding:6px 10px;font-size:13px">
           <button id="saveRunningCommentBtn" class="offsetBtn" title="Notiz auf laufendem Eintrag speichern">Speichern</button>
-          <button id="editRunningEntryBtn" class="offsetBtn" title="Tags, Aktivität oder Zeiten bearbeiten">Tags / Bearbeiten</button>
           <button id="timerStopBtn" title="Timer stoppen" style="background:var(--red);color:#fff;padding:8px 16px;border-radius:8px;font-weight:700;font-size:16px;line-height:1">⏹</button>
         </div>
       </div>
@@ -376,7 +381,10 @@ tr:last-child td { border-bottom: 0; }
       <div id="timerCard" class="card" style="margin-bottom:0">
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px">
           <h2 style="margin:0;font-size:15px;font-weight:600">Aktivität aufzeichnen</h2>
-          <input type="text" id="tileCommentInput" placeholder="Notiz (optional)…" style="width:120px;padding:5px 8px;font-size:12px">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+            <button id="repeatLastActBtn" type="button" class="offsetBtn" onclick="repeatLastActivity()" title="Letzte Aktivität erneut tracken" disabled>↺ Letzte</button>
+            <input type="text" id="tileCommentInput" placeholder="Notiz (optional)…" style="width:120px;padding:5px 8px;font-size:12px">
+          </div>
         </div>
         <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:10px">
           <div style="display:flex;align-items:center;gap:4px">
@@ -404,7 +412,7 @@ tr:last-child td { border-bottom: 0; }
         </div>
 
         <div id="tileTabsBar" class="tileTabsBar hide">
-          <button id="tileTabMain" class="tileTabBtn active" onclick="setTileTab('main')">Aktivitäten <span id="tileTabDotMain" class="tileTabDot hide"></span></button>
+          <button id="tileTabMain" class="tileTabBtn active" onclick="setTileTab('main')">Alltag <span id="tileTabDotMain" class="tileTabDot hide"></span></button>
           <button id="tileTabUni" class="tileTabBtn" onclick="setTileTab('uni')">🎓 Uni <span id="tileTabDotUni" class="tileTabDot hide"></span></button>
         </div>
 
@@ -532,7 +540,7 @@ tr:last-child td { border-bottom: 0; }
 
   <!-- TAB 4: 📝 Notizen & Verlauf -->
   <div id="tabPaneNotes" class="tabPane">
-    <div class="card">
+    <div id="notesExplorerCard" class="card hide">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:14px">
         <div>
           <h2 style="margin:0">Notizen-Explorer</h2>
@@ -643,6 +651,7 @@ tr:last-child td { border-bottom: 0; }
       <div id="todosFullList"></div>
     </div>
   </div>
+  <div id="dashboardVersionFooter" style="font-size:11px;color:var(--muted);opacity:0.55;text-align:center;padding:18px 0 8px;user-select:none"></div>
 </div>
 
 <!-- Modal: Einstellungen (⚙️) -->
@@ -715,6 +724,14 @@ tr:last-child td { border-bottom: 0; }
     </div>
 
     <div class="settingsSection">
+      <h3>Notizen beim Aktivitäts-Tracking</h3>
+      <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;color:var(--text);margin:0">
+        <input type="checkbox" id="trackingNotesToggle" onchange="onTrackingNotesToggleChange(this.checked)">
+        <span>Notizfeld &amp; Notizen bei Aktivitäten anzeigen (mit App &amp; mini synchronisiert)</span>
+      </label>
+    </div>
+
+    <div class="settingsSection">
       <h3>🎓 Uni-Modus (Import-Übersetzung)</h3>
       <div class="small muted" style="margin-bottom:8px">
         Übersetzt <b>Lernen / Vorlesung</b> + Vorlesungs-Tags umkehrbar in <b>Uni</b>-Aktivitäten (zweiter Tab „🎓 Uni“ in App, Dashboard &amp; Add-on) oder wieder zurück.
@@ -774,7 +791,7 @@ tr:last-child td { border-bottom: 0; }
           <input type="time" id="manualAttEndTime" style="width:100%" value="09:45">
         </div>
       </div>
-      <div>
+      <div id="manualAttCommentRow" class="hide">
         <label>Notiz (optional):</label>
         <input type="text" id="manualAttCommentInput" placeholder="z.B. Aufzeichnung nachgearbeitet, Folien gelernt" style="width:100%">
       </div>
@@ -821,7 +838,7 @@ tr:last-child td { border-bottom: 0; }
           </div>
         </div>
       </div>
-      <div>
+      <div id="editEntryCommentRow" class="hide">
         <label>Notiz / Kommentar:</label>
         <input type="text" id="editEntryComment" placeholder="Notiz zum Zeiteintrag…" style="width:100%">
       </div>
@@ -909,7 +926,7 @@ tr:last-child td { border-bottom: 0; }
     </div>
     <div id="tagPickerHint" class="small muted" style="margin-bottom:10px">Wähle einen oder mehrere Tags (Doppelklick startet sofort):</div>
     <div id="tagPickerChips" class="tagPickerGrid"></div>
-    <div style="margin-top:12px">
+    <div id="tagPickerCommentRow" class="hide" style="margin-top:12px">
       <label class="small muted" for="tagPickerCommentInput">Optionale Notiz:</label>
       <input type="text" id="tagPickerCommentInput" placeholder="z. B. Übungsblatt 4…" style="width:100%;margin-top:4px" onkeydown="if(event.key==='Enter'){event.preventDefault();confirmTagPickerStart(false);}">
     </div>
@@ -1232,11 +1249,13 @@ function findActivity(id) {
   return null;
 }
 
+const TILE_SPLIT_MIN_WIDTH = 560;
 let TILE_SORT_MODE = (typeof localStorage !== "undefined" && localStorage.getItem("tt_tile_sort_mode")) || "manual";
 let TILE_TAB = (typeof localStorage !== "undefined" && localStorage.getItem("tt_tile_tab")) || "main";
 let TILE_REORDER_MODE = false;
 let TILE_DRAG_ID = null;
 let TILE_REORDER_SNAPSHOT = null;
+let LAST_TILE_SPLIT_MODE = null;
 
 function getUniCategoryIds() {
   const ids = new Set();
@@ -1355,9 +1374,14 @@ function applyTileOrderList(orderedSubsetIds) {
   renderActivityTiles(activities);
 }
 
+function getTileGroupForActivity(actId) {
+  const split = splitActivitiesByTab(DATA ? active(DATA.activities) : []);
+  const act = findActivity(actId);
+  return isUniActivity(act) ? split.uni : split.main;
+}
+
 function moveTileOrder(actId, delta) {
-  const info = getVisibleTabActivities();
-  const ordered = sortActivitiesForTiles(info.visible);
+  const ordered = sortActivitiesForTiles(getTileGroupForActivity(actId));
   const idx = ordered.findIndex((a) => a.id === actId);
   const targetIdx = idx + delta;
   if (idx < 0 || targetIdx < 0 || targetIdx >= ordered.length) return;
@@ -1390,8 +1414,12 @@ function onTileDrop(ev, targetId, el) {
   if (el) el.classList.remove("dragOver");
   if (!TILE_REORDER_MODE || !TILE_DRAG_ID || TILE_DRAG_ID === targetId) return;
   ev.preventDefault();
-  const info = getVisibleTabActivities();
-  const ordered = sortActivitiesForTiles(info.visible);
+  const srcGroup = getTileGroupForActivity(TILE_DRAG_ID);
+  if (!srcGroup.some((a) => a.id === targetId)) {
+    TILE_DRAG_ID = null;
+    return;
+  }
+  const ordered = sortActivitiesForTiles(srcGroup);
   const ids = ordered.map((a) => a.id);
   const fromIdx = ids.indexOf(TILE_DRAG_ID);
   const toIdx = ids.indexOf(targetId);
@@ -1445,50 +1473,23 @@ async function saveTileSortOrders() {
   }
 }
 
-function renderActivityTiles(activities) {
-  syncTileSortControls();
-  const container = $("activityTiles");
-  if (!container) return;
-  const list = activities || (DATA ? active(DATA.activities) : []);
-  const tabInfo = getVisibleTabActivities(list);
-  const currentActId = CURRENT_TIMER && CURRENT_TIMER.running && CURRENT_TIMER.entry ? CURRENT_TIMER.entry.activity_id : null;
-  const runningAct = currentActId ? findActivity(currentActId) : null;
-  const runningIsUni = runningAct ? isUniActivity(runningAct) : false;
+function shouldUseSplitTileTabs(hasUni) {
+  if (!hasUni) return false;
+  const card = $("timerCard");
+  const w = card && typeof card.clientWidth === "number" ? card.clientWidth : 0;
+  return w >= TILE_SPLIT_MIN_WIDTH;
+}
 
-  const tabsBar = $("tileTabsBar");
-  const tabMain = $("tileTabMain");
-  const tabUni = $("tileTabUni");
-  const dotMain = $("tileTabDotMain");
-  const dotUni = $("tileTabDotUni");
-  if (tabsBar && tabsBar.classList) {
-    if (tabInfo.hasUni) tabsBar.classList.remove("hide");
-    else tabsBar.classList.add("hide");
+function syncTileSplitLayout() {
+  if (!DATA || !DATA.activities) return;
+  const info = getVisibleTabActivities(active(DATA.activities));
+  const useSplit = shouldUseSplitTileTabs(info.hasUni);
+  if (useSplit !== LAST_TILE_SPLIT_MODE) {
+    renderActivityTiles(active(DATA.activities));
   }
-  if (tabMain && tabMain.classList) {
-    if (tabInfo.tab === "main") tabMain.classList.add("active");
-    else tabMain.classList.remove("active");
-  }
-  if (tabUni && tabUni.classList) {
-    if (tabInfo.tab === "uni") tabUni.classList.add("active");
-    else tabUni.classList.remove("active");
-  }
-  if (dotMain && dotMain.classList) {
-    if (currentActId && !runningIsUni) dotMain.classList.remove("hide");
-    else dotMain.classList.add("hide");
-  }
-  if (dotUni && dotUni.classList) {
-    if (currentActId && runningIsUni) dotUni.classList.remove("hide");
-    else dotUni.classList.add("hide");
-  }
+}
 
-  const sorted = sortActivitiesForTiles(tabInfo.visible);
-  if (!sorted.length) {
-    container.innerHTML = "<div class='muted small' style='padding:10px 0'>Keine aktiven Aktivitäten geladen. Bitte oben „↻“ klicken.</div>";
-    return;
-  }
-
-  const todayTracked = getTodayTrackedByActivity();
-
+function renderTileItemsHtml(sorted, currentActId, todayTracked) {
   let html = "";
   for (let i = 0; i < sorted.length; i++) {
     const act = sorted[i];
@@ -1536,7 +1537,89 @@ function renderActivityTiles(activities) {
     html += "</div>";
     html += "</div>";
   }
-  container.innerHTML = html;
+  return html;
+}
+
+function renderActivityTiles(activities) {
+  syncTileSortControls();
+  const container = $("activityTiles");
+  if (!container) return;
+  const list = activities || (DATA ? active(DATA.activities) : []);
+  const tabInfo = getVisibleTabActivities(list);
+  const currentActId = CURRENT_TIMER && CURRENT_TIMER.running && CURRENT_TIMER.entry ? CURRENT_TIMER.entry.activity_id : null;
+  const runningAct = currentActId ? findActivity(currentActId) : null;
+  const runningIsUni = runningAct ? isUniActivity(runningAct) : false;
+
+  const useSplit = shouldUseSplitTileTabs(tabInfo.hasUni);
+  LAST_TILE_SPLIT_MODE = useSplit;
+
+  const tabsBar = $("tileTabsBar");
+  const tabMain = $("tileTabMain");
+  const tabUni = $("tileTabUni");
+  const dotMain = $("tileTabDotMain");
+  const dotUni = $("tileTabDotUni");
+  if (tabsBar && tabsBar.classList) {
+    if (!useSplit && tabInfo.hasUni) tabsBar.classList.remove("hide");
+    else tabsBar.classList.add("hide");
+  }
+  if (tabMain && tabMain.classList) {
+    if (tabInfo.tab === "main") tabMain.classList.add("active");
+    else tabMain.classList.remove("active");
+  }
+  if (tabUni && tabUni.classList) {
+    if (tabInfo.tab === "uni") tabUni.classList.add("active");
+    else tabUni.classList.remove("active");
+  }
+  if (dotMain && dotMain.classList) {
+    if (currentActId && !runningIsUni) dotMain.classList.remove("hide");
+    else dotMain.classList.add("hide");
+  }
+  if (dotUni && dotUni.classList) {
+    if (currentActId && runningIsUni) dotUni.classList.remove("hide");
+    else dotUni.classList.add("hide");
+  }
+
+  const todayTracked = getTodayTrackedByActivity();
+
+  if (useSplit) {
+    if (container.classList) {
+      container.classList.remove("tilesGridCompact");
+      container.classList.add("tilesSplitView");
+    }
+    const mainSorted = sortActivitiesForTiles(tabInfo.main);
+    const uniSorted = sortActivitiesForTiles(tabInfo.uni);
+    const mainDot = (currentActId && !runningIsUni) ? "<span class=\"tileTabDot\"></span>" : "";
+    const uniDot = (currentActId && runningIsUni) ? "<span class=\"tileTabDot\"></span>" : "";
+    const mainHtml = mainSorted.length
+      ? renderTileItemsHtml(mainSorted, currentActId, todayTracked)
+      : "<div class='muted small' style='padding:10px 0'>Keine Alltags-Aktivitäten.</div>";
+    const uniHtml = uniSorted.length
+      ? renderTileItemsHtml(uniSorted, currentActId, todayTracked)
+      : "<div class='muted small' style='padding:10px 0'>Keine Uni-Aktivitäten.</div>";
+    container.innerHTML =
+      "<div class=\"tileGroupPane\" data-tile-group=\"main\">" +
+      "<div class=\"tileGroupHeader\"><span>Alltag</span>" + mainDot + "</div>" +
+      "<div class=\"tilesGridCompact\">" + mainHtml + "</div>" +
+      "</div>" +
+      "<div class=\"tileGroupPane\" data-tile-group=\"uni\">" +
+      "<div class=\"tileGroupHeader\"><span>🎓 Uni</span>" + uniDot + "</div>" +
+      "<div class=\"tilesGridCompact\">" + uniHtml + "</div>" +
+      "</div>";
+    return;
+  }
+
+  if (container.classList) {
+    container.classList.remove("tilesSplitView");
+    container.classList.add("tilesGridCompact");
+  }
+
+  const sorted = sortActivitiesForTiles(tabInfo.visible);
+  if (!sorted.length) {
+    container.innerHTML = "<div class='muted small' style='padding:10px 0'>Keine aktiven Aktivitäten geladen. Bitte oben „↻“ klicken.</div>";
+    return;
+  }
+
+  container.innerHTML = renderTileItemsHtml(sorted, currentActId, todayTracked);
 }
 
 let TAG_PICKER_ACT_ID = null;
@@ -1580,17 +1663,23 @@ function resolveEntryTags(entry) {
   const resolveColor = (t) => (t && (PALETTE[t.color_id] || safeCssColor(t.color))) || FALLBACK_COLOR;
   const out = [];
   const seen = new Set();
-  const ids = parseEntryTagIds(trimmed);
-  if (ids.length) {
-    for (const id of ids) {
-      const t = byId[id];
-      if (!t) continue;
-      const key = "id:" + t.id;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      out.push({ id: t.id, name: t.name, color: resolveColor(t) });
-    }
-    return out;
+  if (trimmed.startsWith("[")) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          const id = item && typeof item.id === "string" ? item.id : null;
+          if (!id) continue;
+          const t = byId[id];
+          if (!t) continue;
+          const key = "id:" + t.id;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          out.push({ id: t.id, name: t.name, color: resolveColor(t) });
+        }
+        return out;
+      }
+    } catch (e) {}
   }
   for (const token of trimmed.split(",").map((s) => s.trim()).filter(Boolean)) {
     const matched = byNameLower[token.toLowerCase()];
@@ -1623,7 +1712,10 @@ function getSelectableTagsForActivity(actId) {
   if (!allTags.length) return [];
   return allTags.filter((t) => {
     const assigned = Array.isArray(t.activity_ids) ? t.activity_ids : [];
-    return assigned.length === 0 || assigned.includes(actId);
+    const defaults = Array.isArray(t.default_activity_ids) ? t.default_activity_ids : [];
+    return (assigned.length === 0 && defaults.length === 0) ||
+      assigned.includes(actId) ||
+      defaults.includes(actId);
   });
 }
 
@@ -1809,6 +1901,148 @@ function findActiveFixedEntry(state) {
   return best;
 }
 
+function getRunningActivityId() {
+  return CURRENT_TIMER && CURRENT_TIMER.running && CURRENT_TIMER.entry
+    ? CURRENT_TIMER.entry.activity_id
+    : null;
+}
+
+function findLastFinishedEntry(excludeActivityId = null) {
+  const entries = DATA && DATA.time_entries ? active(DATA.time_entries) : [];
+  if (!entries.length) return null;
+  const nowLimitMs = Date.now() + 60 * 1000;
+  let best = null;
+  let bestEndMs = -1;
+  let bestStartMs = -1;
+  for (const e of entries) {
+    if (!e || !e.ended_at || !e.activity_id) continue;
+    if (excludeActivityId && e.activity_id === excludeActivityId) continue;
+    const act = findActivity(e.activity_id);
+    if (!act || act.archived || act.deleted_at) continue;
+    const endMs = Date.parse(e.ended_at);
+    if (!Number.isFinite(endMs) || endMs > nowLimitMs) continue;
+    const parsedStart = Date.parse(e.started_at);
+    const startMs = Number.isFinite(parsedStart) ? parsedStart : 0;
+    if (endMs > bestEndMs || (endMs === bestEndMs && startMs > bestStartMs)) {
+      bestEndMs = endMs;
+      bestStartMs = startMs;
+      best = e;
+    }
+  }
+  return best;
+}
+
+function updateRepeatLastButton() {
+  const btn = $("repeatLastActBtn");
+  if (!btn) return;
+  const last = findLastFinishedEntry(getRunningActivityId());
+  btn.disabled = !last;
+  if (last) {
+    const act = findActivity(last.activity_id);
+    const label = (act && act.name) || "Letzte Aktivität";
+    const tags = formatEntryTagNames(last).join(", ");
+    btn.title = tags
+      ? `Letzte Aktivität erneut tracken: ${label} (${tags})`
+      : `Letzte Aktivität erneut tracken: ${label}`;
+  } else {
+    btn.title = "Keine vorherige Aktivität zum Wiederholen gefunden";
+  }
+}
+
+function getSyncedShowCommentInput() {
+  if (!DATA || !Array.isArray(DATA.app_settings)) return null;
+  const row = DATA.app_settings.find((s) => s && !s.deleted_at && s.id === "default");
+  if (!row || !row.prefs || typeof row.prefs !== "object") return null;
+  return typeof row.prefs.showCommentInput === "boolean" ? row.prefs.showCommentInput : null;
+}
+
+function isTrackingNotesEnabled() {
+  const synced = getSyncedShowCommentInput();
+  if (synced !== null) return synced;
+  try {
+    return typeof localStorage !== "undefined" && localStorage.getItem("tt_tracking_notes_enabled") === "1";
+  } catch (e) {
+    return false;
+  }
+}
+
+function applyTrackingNotesVisibility() {
+  const enabled = isTrackingNotesEnabled();
+  const hideIds = [
+    "tileCommentInput",
+    "runningCommentInput",
+    "saveRunningCommentBtn",
+    "tagPickerCommentRow",
+    "editEntryCommentRow",
+    "manualAttCommentRow",
+    "notesExplorerCard",
+  ];
+  for (const id of hideIds) {
+    const node = $(id);
+    if (node && node.classList) {
+      if (enabled) node.classList.remove("hide");
+      else node.classList.add("hide");
+    }
+  }
+  const tabBtn = $("tabBtnNotes");
+  if (tabBtn) tabBtn.textContent = enabled ? "📝 Notizen & Verlauf" : "📜 Verlauf";
+  const toggle = $("trackingNotesToggle");
+  if (toggle) toggle.checked = enabled;
+}
+
+async function onTrackingNotesToggleChange(enabled) {
+  const next = !!enabled;
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem("tt_tracking_notes_enabled", next ? "1" : "0");
+    }
+  } catch (e) {}
+  if (DATA) {
+    if (!Array.isArray(DATA.app_settings)) DATA.app_settings = [];
+    let row = DATA.app_settings.find((s) => s && !s.deleted_at && s.id === "default");
+    if (!row) {
+      row = { id: "default", prefs: {} };
+      DATA.app_settings.push(row);
+    }
+    if (!row.prefs || typeof row.prefs !== "object") row.prefs = {};
+    row.prefs.showCommentInput = next;
+  }
+  applyTrackingNotesVisibility();
+  renderTimerState(CURRENT_TIMER);
+  renderTodayTimeline();
+  renderHistoryAccordion();
+  renderNotesExplorer();
+
+  const token = $("token") ? $("token").value.trim() : "";
+  if (token && typeof fetch === "function") {
+    try {
+      await fetch("/api/app-settings/prefs", {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + token,
+        },
+        body: JSON.stringify({ prefs: { showCommentInput: next } }),
+      });
+    } catch (e) {}
+  }
+}
+
+async function repeatLastActivity() {
+  const last = findLastFinishedEntry(getRunningActivityId());
+  if (!last) {
+    showError("Keine vorherige Aktivität zum Wiederholen gefunden.");
+    return;
+  }
+  const tagIds = resolveEntryTags(last)
+    .filter((t) => !String(t.id).startsWith("name:"))
+    .map((t) => t.id);
+  await startTimer(last.activity_id, {
+    tagIds,
+    comment: isTrackingNotesEnabled() ? (last.comment || "") : "",
+  });
+}
+
 function renderTimerState(state) {
   CURRENT_TIMER = state;
   const dot = $("timerDot");
@@ -1841,10 +2075,13 @@ function renderTimerState(state) {
     if (card && card.style) card.style.borderLeftColor = color;
     if (statusLabel) statusLabel.textContent = "Aktiv läuft";
     if (display) {
+      const notesOn = isTrackingNotesEnabled();
       const tagNames = formatEntryTagNames(state.entry);
       const tagHtml = tagNames.map((n) => `<span class="tagBadge">${escapeHtml(n)}</span>`).join("");
       display.innerHTML = `<span style="font-size:18px;line-height:1">${icon}</span> <span style="font-weight:700">${escapeHtml(actName)}</span>${tagHtml}` +
-        (state.entry.comment ? ` <span class="muted" style="font-size:14px;font-weight:400">(${escapeHtml(state.entry.comment)})</span>` : "");
+        (notesOn && state.entry.comment ? ` <span class="muted" style="font-size:14px;font-weight:400">(${escapeHtml(state.entry.comment)})</span>` : "");
+      if (display.style) display.style.cursor = "pointer";
+      display.title = "Klick zum Bearbeiten (Tags, Aktivität oder Zeiten)";
     }
     if (runningBar && runningBar.classList) runningBar.classList.remove("hide");
     if (liveControls && liveControls.classList) liveControls.classList.remove("hide");
@@ -1875,11 +2112,15 @@ function renderTimerState(state) {
       if (card && card.style) card.style.borderLeftColor = color;
       if (statusLabel) statusLabel.textContent = "Läuft bis " + endTimeStr + " (feste Dauer)";
       if (display) {
+        const notesOn = isTrackingNotesEnabled();
         const tagNames = formatEntryTagNames(fixedEntry);
         const tagHtml = tagNames.map((n) => `<span class="tagBadge">${escapeHtml(n)}</span>`).join("");
-        display.innerHTML = `<span style="font-size:18px;line-height:1">${icon}</span> <span style="font-weight:700">${escapeHtml(actName)}</span>${tagHtml}` +
-          (fixedEntry.comment ? ` <span class="muted" style="font-size:14px;font-weight:400">(${escapeHtml(fixedEntry.comment)})</span>` : "") +
-          ` <button type="button" class="offsetBtn" style="margin-left:8px;font-size:12px" onclick="openEditEntryModal('${safeId}')">Tags / Bearbeiten</button>`;
+        display.innerHTML = `<span onclick="openEditEntryModal('${safeId}')" title="Klick zum Bearbeiten (Tags, Aktivität oder Zeiten)" style="display:inline-flex;align-items:center;gap:10px;cursor:pointer">` +
+          `<span style="font-size:18px;line-height:1">${icon}</span> <span style="font-weight:700">${escapeHtml(actName)}</span>${tagHtml}` +
+          (notesOn && fixedEntry.comment ? ` <span class="muted" style="font-size:14px;font-weight:400">(${escapeHtml(fixedEntry.comment)})</span>` : "") +
+          `</span>`;
+        if (display.style) display.style.cursor = "pointer";
+        display.title = "Klick zum Bearbeiten (Tags, Aktivität oder Zeiten)";
       }
       if (runningBar && runningBar.classList) runningBar.classList.remove("hide");
       if (clock && clock.classList) clock.classList.add("hide");
@@ -1894,7 +2135,11 @@ function renderTimerState(state) {
       }
       if (card && card.style) card.style.borderLeftColor = "var(--accent)";
       if (statusLabel) statusLabel.textContent = "Status";
-      if (display) display.innerHTML = "<span>Kein Timer aktiv</span>";
+      if (display) {
+        display.innerHTML = "<span>Kein Timer aktiv</span>";
+        if (display.style) display.style.cursor = "";
+        display.title = "";
+      }
       if (runningBar && runningBar.classList) runningBar.classList.add("hide");
       if (liveControls && liveControls.classList) liveControls.classList.remove("hide");
     }
@@ -1902,6 +2147,7 @@ function renderTimerState(state) {
 
   renderActivityTiles(DATA ? active(DATA.activities) : []);
   renderTodayTimeline();
+  updateRepeatLastButton();
 }
 
 async function fetchCurrentTimer() {
@@ -1954,10 +2200,12 @@ async function startTimer(actId, opts = {}) {
   if (startOffsetMinutes > 0) {
     startedAt = new Date(Date.now() - startOffsetMinutes * 60 * 1000).toISOString();
   }
-  const comment = (opts && typeof opts.comment === "string")
-    ? opts.comment
-    : (($("tileCommentInput") && $("tileCommentInput").value.trim()) ||
-      ($("timerCommentInput") && $("timerCommentInput").value.trim()) || "");
+  const comment = isTrackingNotesEnabled()
+    ? ((opts && typeof opts.comment === "string")
+      ? opts.comment
+      : (($("tileCommentInput") && $("tileCommentInput").value.trim()) ||
+        ($("timerCommentInput") && $("timerCommentInput").value.trim()) || ""))
+    : "";
   const tagIds = (opts && Array.isArray(opts.tagIds)) ? opts.tagIds : [];
   const tagsJson = encodeTagIdsForSync(tagIds);
 
@@ -2621,7 +2869,7 @@ async function startTimerFromTodo(todoId) {
     showUndoToast("Bitte verknüpfe eine Aktivität für den Timer-Start.", false);
     return;
   }
-  const comment = todo.text || (ev ? ev.name : "");
+  const comment = isTrackingNotesEnabled() ? (todo.text || (ev ? ev.name : "")) : "";
   if (getPromptTagsForActivity(actId).length > 0) {
     openTagPickerModal(actId, comment);
   } else {
@@ -2904,6 +3152,11 @@ function setCalendarViewMode(mode) {
   if (btnDay) btnDay.className = "modeBtn" + (mode === "day" ? " on" : "");
   if (btnWeek) btnWeek.className = "modeBtn" + (mode === "week" ? " on" : "");
   renderTodayTimeline();
+  if (typeof requestAnimationFrame === "function") {
+    requestAnimationFrame(syncTileSplitLayout);
+  } else {
+    syncTileSplitLayout();
+  }
 }
 
 function dismissOutOfHours(id) {
@@ -2926,9 +3179,9 @@ function zoomDayCalendar(delta, isFit) {
   const startHour = $("shiftStart") ? parseInt($("shiftStart").value, 10) : 6;
   const endHour = $("shiftEnd") ? parseInt($("shiftEnd").value, 10) : 23;
   const hoursCount = Math.max(1, endHour - startHour);
-  const baseHourHeight = 48;
+  const baseHourHeight = 72;
   const calEl = $("dayCalendar");
-  const viewH = (calEl && calEl.clientHeight) ? calEl.clientHeight : 540;
+  const viewH = (calEl && calEl.clientHeight) ? calEl.clientHeight : 810;
   const fitHeight = Math.max(20, Math.floor((viewH - 36) / hoursCount));
   const fitZoom = Math.round((fitHeight / baseHourHeight) * 100) / 100;
 
@@ -3079,6 +3332,57 @@ function computeUntrackedGaps(entries, rangeStartMin, rangeEndMin, minGapMinutes
   return gaps;
 }
 
+let DAY_CAL_MEASURE_CTX = null;
+function measureDayCalLabelPx(text) {
+  const str = String(text || "");
+  if (!str) return 34;
+  if (!DAY_CAL_MEASURE_CTX && typeof document !== "undefined" && typeof document.createElement === "function") {
+    try {
+      const canvas = document.createElement("canvas");
+      if (canvas && typeof canvas.getContext === "function") {
+        const ctx = canvas.getContext("2d");
+        if (ctx) {
+          ctx.font = '700 11px -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif';
+          DAY_CAL_MEASURE_CTX = ctx;
+        }
+      }
+    } catch (e) {}
+  }
+  const textPx = DAY_CAL_MEASURE_CTX
+    ? Math.ceil(DAY_CAL_MEASURE_CTX.measureText(str).width)
+    : Math.ceil(str.length * 6.8);
+  return textPx + 34;
+}
+
+function computeTrackedSlotWidthPx(dayEntries, actById) {
+  let maxEntryPx = 0;
+  const acts = DATA && DATA.activities ? active(DATA.activities).filter((a) => !a.archived) : [];
+  for (const act of acts) {
+    const baseName = String(act.name || "");
+    const selTags = getSelectableTagsForActivity(act.id);
+    if (selTags.length) {
+      for (const t of selTags) {
+        const w = measureDayCalLabelPx(baseName + " · " + String(t.name || ""));
+        if (w > maxEntryPx) maxEntryPx = w;
+      }
+    } else {
+      const w = measureDayCalLabelPx(baseName);
+      if (w > maxEntryPx) maxEntryPx = w;
+    }
+  }
+  for (const item of dayEntries || []) {
+    const e = item && item.entry ? item.entry : item;
+    if (!e) continue;
+    const act = (actById && actById[e.activity_id]) || findActivity(e.activity_id);
+    const actName = act && act.name ? String(act.name) : "Aktivität";
+    const tagNames = formatEntryTagNames(e);
+    const label = tagNames.length ? actName + " · " + tagNames.join(", ") : actName;
+    const w = measureDayCalLabelPx(label);
+    if (w > maxEntryPx) maxEntryPx = w;
+  }
+  return Math.max(220, Math.min(540, Math.round(maxEntryPx * 2)));
+}
+
 function renderDayCalendar(entries, actById) {
   const container = $("dayCalInner");
   if (!container) return;
@@ -3090,7 +3394,7 @@ function renderDayCalendar(entries, actById) {
   const totalMin = Math.max(60, endMin - startMin);
 
   const hoursCount = Math.max(1, endHour - startHour);
-  const baseHourHeight = 48;
+  const baseHourHeight = 72;
   const hourHeight = Math.round(baseHourHeight * dayCalZoom);
   const calHeight = hoursCount * hourHeight;
   const ppm = hourHeight / 60; // exact pixels per minute
@@ -3103,7 +3407,7 @@ function renderDayCalendar(entries, actById) {
 
   if (CALENDAR_VIEW_MODE === "day") {
     // -------------------------------------------------------------------------
-    // 1-TAGES-ANSICHT (Plan links, Track rechts)
+    // 1-TAGES-ANSICHT (Plan links nur bei Terminen, Track dynamisch breit)
     // -------------------------------------------------------------------------
     let html = "";
     // Hour markings & grid lines (Pixel-exact)
@@ -3123,48 +3427,65 @@ function renderDayCalendar(entries, actById) {
     const freeDays = DATA ? new Set(active(DATA.timetable_days).filter((d) => d.free_day).map((d) => d.date)) : new Set();
     const isFreeDay = freeDays.has(calDateStr);
 
-    // Plan Lane
-    let planHtml = "<div class='dayCalPlanLane'>";
-    for (const ev of events) {
-      const ov = overrides.find((o) => o.event_sync_id === ev.id);
-      const isCancelled = isFreeDay || (ov && ov.cancelled);
-      const sMinutes = ov && ov.start_time ? ov.start_time : ev.start_time;
-      const eMinutes = ov && ov.end_time ? ov.end_time : ev.end_time;
-      const room = (ov && ov.room) || ev.room || "";
+    const hasPlanEvents = events.length > 0;
+    const trackedWidthPx = computeTrackedSlotWidthPx(entries, actById);
+    const planWidthPx = hasPlanEvents ? Math.max(150, Math.min(220, Math.round(trackedWidthPx * 0.55))) : 0;
+    const trackLeftPx = hasPlanEvents ? (48 + planWidthPx + 8) : 48;
+    const calInnerWidthPx = trackLeftPx + trackedWidthPx + 12;
 
-      if (eMinutes > startMin && sMinutes < endMin) {
-        const sClamped = Math.max(startMin, sMinutes);
-        const eClamped = Math.min(endMin, eMinutes);
-        const topPx = (sClamped - startMin) * ppm;
-        const exactHeight = (eClamped - sClamped) * ppm;
-        const boxHeight = Math.max(14, exactHeight);
-        const isCompact = exactHeight < 26;
-        const compactClass = isCompact ? " compact" : "";
-        const act = actById[ev.activity_sync_id];
-        const color = activityColor(act);
-        const icon = getActivityIcon(act);
-
-        const cancelStyle = isCancelled ? "text-decoration:line-through;opacity:0.65;" : "";
-        const cancelTag = isCancelled ? "<span class='tag' style='color:var(--red);margin-left:4px'>Ausfall</span>" : "";
-        const ovTag = (ov && ov.room) ? "<span class='tag' style='color:var(--accent);margin-left:4px'>Raum: " + escapeHtml(ov.room) + "</span>" : "";
-        const hoverTitle = escapeHtml(ev.name) + " (" + fmtMin(sMinutes) + "–" + fmtMin(eMinutes) + (room ? ", " + room : "") + ")" + (isCancelled ? " · Ausfall" : "");
-
-        const isPastOrMissed = calDateStr < todayStr || (calDateStr === todayStr && eMinutes <= nowMinutes);
-        const typeShort = ev.type === 0 ? "V" : ev.type === 1 ? "Ü" : ev.type === 2 ? "T" : "S";
-        planHtml += "<div class='dayCalSlot dayCalSlotPlan" + compactClass + "' style='top:" + topPx.toFixed(1) + "px;height:" + boxHeight.toFixed(1) + "px;border-left-color:" + color + ";" + cancelStyle + "cursor:pointer;' onclick=\"openManualAttendanceModal('" + ev.activity_sync_id + "','" + calDateStr + "','" + fmtMin(sMinutes) + "','" + fmtMin(eMinutes) + "','" + (isPastOrMissed ? "Nachgearbeitet" : "Termin besucht") + "')\" title=\"" + hoverTitle + "\">" +
-          "<div style='font-weight:600;display:flex;align-items:center;gap:4px;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap'>" +
-          "<span>" + icon + "</span>" +
-          "<span class='typeBadge typeBadge_" + typeShort + "' title='" + (TYPE_LABEL[ev.type] || "Veranstaltung") + "'>" + typeShort + "</span>" +
-          "<span>" + escapeHtml(ev.name) + "</span>" + cancelTag + ovTag +
-          "</div>" +
-          "<div class='dayCalPlanSub'>" +
-          fmtMin(sMinutes) + "–" + fmtMin(eMinutes) + (room ? " · " + escapeHtml(room) : "") +
-          "</div>" +
-          "</div>";
-      }
+    if (container.style) {
+      container.style.width = "";
+      container.style.minWidth = calInnerWidthPx + "px";
     }
-    planHtml += "</div>";
-    html += planHtml;
+    const split = $("trackingSplit");
+    if (split && split.style && typeof split.style.setProperty === "function") {
+      split.style.setProperty("--day-cal-col-width", Math.max(360, calInnerWidthPx + 48) + "px");
+    }
+
+    // Plan Lane (only when timetable events exist for this weekday)
+    if (hasPlanEvents) {
+      let planHtml = "<div class='dayCalPlanLane' style='left:48px;width:" + planWidthPx + "px;'>";
+      for (const ev of events) {
+        const ov = overrides.find((o) => o.event_sync_id === ev.id);
+        const isCancelled = isFreeDay || (ov && ov.cancelled);
+        const sMinutes = ov && ov.start_time ? ov.start_time : ev.start_time;
+        const eMinutes = ov && ov.end_time ? ov.end_time : ev.end_time;
+        const room = (ov && ov.room) || ev.room || "";
+
+        if (eMinutes > startMin && sMinutes < endMin) {
+          const sClamped = Math.max(startMin, sMinutes);
+          const eClamped = Math.min(endMin, eMinutes);
+          const topPx = (sClamped - startMin) * ppm;
+          const exactHeight = (eClamped - sClamped) * ppm;
+          const boxHeight = Math.max(14, exactHeight);
+          const isCompact = exactHeight < 26;
+          const compactClass = isCompact ? " compact" : "";
+          const act = actById[ev.activity_sync_id];
+          const color = activityColor(act);
+          const icon = getActivityIcon(act);
+
+          const cancelStyle = isCancelled ? "text-decoration:line-through;opacity:0.65;" : "";
+          const cancelTag = isCancelled ? "<span class='tag' style='color:var(--red);margin-left:4px'>Ausfall</span>" : "";
+          const ovTag = (ov && ov.room) ? "<span class='tag' style='color:var(--accent);margin-left:4px'>Raum: " + escapeHtml(ov.room) + "</span>" : "";
+          const hoverTitle = escapeHtml(ev.name) + " (" + fmtMin(sMinutes) + "–" + fmtMin(eMinutes) + (room ? ", " + room : "") + ")" + (isCancelled ? " · Ausfall" : "");
+
+          const isPastOrMissed = calDateStr < todayStr || (calDateStr === todayStr && eMinutes <= nowMinutes);
+          const typeShort = ev.type === 0 ? "V" : ev.type === 1 ? "Ü" : ev.type === 2 ? "T" : "S";
+          planHtml += "<div class='dayCalSlot dayCalSlotPlan" + compactClass + "' style='top:" + topPx.toFixed(1) + "px;height:" + boxHeight.toFixed(1) + "px;border-left-color:" + color + ";" + cancelStyle + "cursor:pointer;' onclick=\"openManualAttendanceModal('" + ev.activity_sync_id + "','" + calDateStr + "','" + fmtMin(sMinutes) + "','" + fmtMin(eMinutes) + "','" + (isPastOrMissed ? "Nachgearbeitet" : "Termin besucht") + "')\" title=\"" + hoverTitle + "\">" +
+            "<div style='font-weight:600;display:flex;align-items:center;gap:4px;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap'>" +
+            "<span>" + icon + "</span>" +
+            "<span class='typeBadge typeBadge_" + typeShort + "' title='" + (TYPE_LABEL[ev.type] || "Veranstaltung") + "'>" + typeShort + "</span>" +
+            "<span>" + escapeHtml(ev.name) + "</span>" + cancelTag + ovTag +
+            "</div>" +
+            "<div class='dayCalPlanSub'>" +
+            fmtMin(sMinutes) + "–" + fmtMin(eMinutes) + (room ? " · " + escapeHtml(room) : "") +
+            "</div>" +
+            "</div>";
+        }
+      }
+      planHtml += "</div>";
+      html += planHtml;
+    }
 
     // Track Lane (with collision sub-columns layout)
     const rawTrackSlots = [];
@@ -3191,7 +3512,7 @@ function renderDayCalendar(entries, actById) {
     }
 
     const trackSlots = layoutVisualSlots(rawTrackSlots);
-    let trackHtml = "<div class='dayCalTrackLane'>";
+    let trackHtml = "<div class='dayCalTrackLane' style='left:" + trackLeftPx + "px;width:" + trackedWidthPx + "px;right:auto;'>";
 
     // Untracked time gaps (clickable to assign retroactively)
     const gapUpperBound = calDateStr < todayStr
@@ -3233,9 +3554,11 @@ function renderDayCalendar(entries, actById) {
       const durText = formatDuration(item.segSecs);
       const totalDurNote = (item.isCrossStart || item.isCrossEnd) ? " (heute " + durText + ")" : " (" + durText + ")";
       const glow = isRunning ? ";box-shadow:0 0 10px " + color + ";border:2px solid #fff" : "";
+      const notesOn = isTrackingNotesEnabled();
       const tagNames = formatEntryTagNames(e);
       const tagSuffix = tagNames.length ? " [" + tagNames.join(", ") + "]" : "";
-      const hoverTitle = (act ? act.name : "Aktivität") + tagSuffix + " (" + sTime + "–" + eTime + ")" + totalDurNote + (e.comment ? " · " + e.comment : "") + " — Klick zum Bearbeiten";
+      const commentTxt = notesOn && e.comment ? e.comment : "";
+      const hoverTitle = (act ? act.name : "Aktivität") + tagSuffix + " (" + sTime + "–" + eTime + ")" + totalDurNote + (commentTxt ? " · " + commentTxt : "") + " — Klick zum Bearbeiten";
 
       const leftStyle = slot.totalCols > 1 ? "left:calc(" + slot.leftPct.toFixed(1) + "% + 2px);width:calc(" + slot.widthPct.toFixed(1) + "% - 4px);" : "left:3px;right:3px;";
       const zStyle = slot.zIndex ? "z-index:" + slot.zIndex + ";" : "";
@@ -3248,7 +3571,7 @@ function renderDayCalendar(entries, actById) {
         (isRunning ? "<span style='font-size:9px;background:" + contrast.badgeBg + ";color:" + contrast.badgeText + ";padding:1px 4px;border-radius:4px;font-weight:700;margin-left:2px'>läuft</span>" : "") +
         "</div>" +
         "<div class='dayCalSub' style='color:" + contrast.sub + "'>" +
-        sTime + "–" + eTime + " (" + durText + ")" + (e.comment ? " · " + escapeHtml(e.comment) : "") +
+        sTime + "–" + eTime + " (" + durText + ")" + (commentTxt ? " · " + escapeHtml(commentTxt) : "") +
         "</div>" +
         "</div>";
     }
@@ -3270,6 +3593,10 @@ function renderDayCalendar(entries, actById) {
     // Vergangenheit: Track + verpasste Plan-Termine rot hinterlegt (keine Räume)
     // Zukunft: Plan mit Räumen und Hervorhebung von Overrides
     // -------------------------------------------------------------------------
+    if (container.style) {
+      container.style.width = "";
+      container.style.minWidth = "680px";
+    }
     const dow = (CALENDAR_DATE.getDay() + 6) % 7;
     const monday = new Date(CALENDAR_DATE);
     monday.setDate(CALENDAR_DATE.getDate() - dow);
@@ -3441,7 +3768,8 @@ function renderDayCalendar(entries, actById) {
           const glow = isRunning ? ";box-shadow:0 0 10px " + color + ";border:2px solid #fff" : "";
           const tagNames = formatEntryTagNames(e);
           const tagSuffix = tagNames.length ? " [" + tagNames.join(", ") + "]" : "";
-          const hoverTitle = (act ? act.name : "Aktivität") + tagSuffix + " (" + sTime + "–" + eTime + ", " + durText + ")" + (e.comment ? " · " + e.comment : "") + " — Klick zum Bearbeiten";
+          const commentTxt = isTrackingNotesEnabled() && e.comment ? e.comment : "";
+          const hoverTitle = (act ? act.name : "Aktivität") + tagSuffix + " (" + sTime + "–" + eTime + ", " + durText + ")" + (commentTxt ? " · " + commentTxt : "") + " — Klick zum Bearbeiten";
 
           const contrast = getContrastColor(color);
           html += "<div class='dayCalSlot" + compactClass + "' style='top:" + topPx.toFixed(1) + "px;height:" + boxHeight.toFixed(1) + "px;" + leftStyle + "background:" + color + glow + ";color:" + contrast.text + ";' onclick=\"openEditEntryModal('" + e.id + "')\" title=\"" + escapeHtml(hoverTitle) + "\">" +
@@ -3610,7 +3938,7 @@ function renderTodayTimeline() {
         const eTime = e.ended_at ? end.toLocaleTimeString("de-DE", {hour: "2-digit", minute: "2-digit"}) : "jetzt";
         bHtml += "<div class='card' style='border-left:4px solid var(--accent);background:rgba(229,169,59,0.12);padding:10px 14px;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px'>" +
           "<div><span style='font-weight:700;color:var(--accent);margin-right:6px'>⚠️ Aufzeichnung außerhalb Schichtzeit (" + shiftLabel + "):</span>" +
-          "<span>" + escapeHtml(act ? act.name : "Aktivität") + " (" + sTime + "–" + eTime + ")" + (e.comment ? " · " + escapeHtml(e.comment) : "") + "</span></div>" +
+          "<span>" + escapeHtml(act ? act.name : "Aktivität") + " (" + sTime + "–" + eTime + ")" + (isTrackingNotesEnabled() && e.comment ? " · " + escapeHtml(e.comment) : "") + "</span></div>" +
           "<div style='display:flex;gap:6px'>" +
           "<button class='themeBtn' style='padding:3px 8px;font-size:12px' onclick=\"openEditEntryModal('" + e.id + "')\">✏️ Bearbeiten</button>" +
           "<button class='themeBtn' style='padding:3px 8px;font-size:12px;color:var(--red)' onclick=\"deleteTimeEntry('" + e.id + "')\">🗑️ Löschen</button>" +
@@ -3627,6 +3955,12 @@ function renderTodayTimeline() {
 
   updateShiftDisplay();
   renderDayCalendar(dayEntries, actById);
+  updateRepeatLastButton();
+  if (typeof requestAnimationFrame === "function") {
+    requestAnimationFrame(syncTileSplitLayout);
+  } else {
+    syncTileSplitLayout();
+  }
 }
 
 let EDIT_ENTRY_SELECTED_TAGS = new Set();
@@ -3741,7 +4075,6 @@ async function saveEditEntry() {
   const sTime = ($("editEntryStartTime").value || "").trim();
   const eTime = ($("editEntryEndTime").value || "").trim();
   const actId = $("editEntryActivitySelect").value;
-  const comment = $("editEntryComment").value.trim();
   const errEl = $("editEntryError");
 
   if (!id || !dateStr || !sTime) {
@@ -3773,6 +4106,9 @@ async function saveEditEntry() {
   if (!existing && CURRENT_TIMER && CURRENT_TIMER.entry && CURRENT_TIMER.entry.id === id) {
     existing = CURRENT_TIMER.entry;
   }
+  const comment = isTrackingNotesEnabled()
+    ? $("editEntryComment").value.trim()
+    : (existing ? (existing.comment || "") : "");
   const encodedTags = encodeTagIdsForSync(Array.from(EDIT_ENTRY_SELECTED_TAGS));
 
   try {
@@ -3895,6 +4231,7 @@ function fmtHours(seconds) {
 }
 
 function render() {
+  applyTrackingNotesVisibility();
   $("content").classList.remove("hide");
   const entries = active(DATA.time_entries);
   const events = active(DATA.timetable_events);
@@ -4521,7 +4858,7 @@ function renderDonutInspector(activitiesById) {
       const timeStr = s.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }) + " – " +
         (isRunning ? "<span style='color:var(--green);font-weight:700'>läuft</span>" : end.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }));
       const tagBadges = orig ? renderTagBadgesHtml(orig) : "";
-      const commentStr = orig && orig.comment ? "<div class='small muted' style='margin-top:2px'>" + escapeHtml(orig.comment) + "</div>" : "";
+      const commentStr = isTrackingNotesEnabled() && orig && orig.comment ? "<div class='small muted' style='margin-top:2px'>" + escapeHtml(orig.comment) + "</div>" : "";
       const editBtn = orig ? "<button class='themeBtn' style='padding:3px 8px;font-size:11px' onclick=\"openEditEntryModal('" + orig.id + "')\">✏️ Bearbeiten</button>" : "";
 
       html += "<tr><td class=muted>" + dateStr + "</td>" +
@@ -4873,6 +5210,7 @@ function switchTab(tabId) {
 function openSettingsModal() {
   const modal = $("settingsModal");
   if (!modal) return;
+  applyTrackingNotesVisibility();
   modal.classList.remove("hide");
   const token = $("token");
   if (token) token.value = localStorage.getItem("tt_token") || "";
@@ -5048,7 +5386,7 @@ function openManualAttendanceModal(actId, date, startTime, endTime, comment) {
   const endInput = $("manualAttEndTime");
   if (endInput) endInput.value = endTime || "09:45";
   const commentInput = $("manualAttCommentInput");
-  if (commentInput) commentInput.value = comment !== undefined ? comment : "Nachgearbeitet";
+  if (commentInput) commentInput.value = isTrackingNotesEnabled() ? (comment !== undefined ? comment : "Nachgearbeitet") : "";
   MANUAL_ATT_SELECTED_TAGS = new Set();
   renderModalTagChips("manualAtt");
   const errEl = $("manualAttError");
@@ -5067,7 +5405,7 @@ async function submitManualAttendance() {
   const dateStr = $("manualAttDateInput") ? $("manualAttDateInput").value : "";
   const startStr = $("manualAttStartTime") ? $("manualAttStartTime").value : "";
   const endStr = $("manualAttEndTime") ? $("manualAttEndTime").value : "";
-  const comment = $("manualAttCommentInput") ? $("manualAttCommentInput").value.trim() : "";
+  const comment = isTrackingNotesEnabled() && $("manualAttCommentInput") ? $("manualAttCommentInput").value.trim() : "";
   const errEl = $("manualAttError");
 
   if (!actId || !dateStr || !startStr || !endStr) {
@@ -5262,7 +5600,7 @@ function renderHistoryAccordion() {
             <strong>${escapeHtml(actName)}</strong>
             ${renderTagBadgesHtml(e)}
             <span class="muted" style="font-size:13px">${sTime} – ${eTime}</span>
-            ${e.comment ? `<span class="tag">${escapeHtml(e.comment)}</span>` : ""}
+            ${isTrackingNotesEnabled() && e.comment ? `<span class="tag">${escapeHtml(e.comment)}</span>` : ""}
           </div>
           <div style="display:flex;align-items:center;gap:10px">
             <span style="font-weight:600;font-variant-numeric:tabular-nums">${formatDuration(dur)}</span>
@@ -5332,8 +5670,8 @@ on("adjMinus15", "click", () => adjustRunningOffset(-15));
 on("adjMinus5", "click", () => adjustRunningOffset(-5));
 on("adjPlus5", "click", () => adjustRunningOffset(5));
 on("saveRunningCommentBtn", "click", saveRunningComment);
-on("editRunningEntryBtn", "click", () => {
-  if (CURRENT_TIMER && CURRENT_TIMER.entry && CURRENT_TIMER.entry.id) {
+on("timerActivityDisplay", "click", () => {
+  if (CURRENT_TIMER && CURRENT_TIMER.running && CURRENT_TIMER.entry && CURRENT_TIMER.entry.id) {
     openEditEntryModal(CURRENT_TIMER.entry.id);
   }
 });
@@ -5390,6 +5728,11 @@ if (typeof window !== "undefined") {
       closeEditEntryModal();
     }
   });
+  window.addEventListener("resize", syncTileSplitLayout);
+  if (typeof ResizeObserver === "function" && $("timerCard")) {
+    const ro = new ResizeObserver(() => syncTileSplitLayout());
+    ro.observe($("timerCard"));
+  }
 }
 
 // Restore saved tab if available
@@ -5398,6 +5741,32 @@ try {
   if (savedTab) switchTab(savedTab);
 } catch (e) {}
 
+(async function loadDashboardVersionFooter() {
+  const elFooter = $("dashboardVersionFooter");
+  if (!elFooter || typeof fetch !== "function") return;
+  try {
+    const res = await fetch("./dashboard-meta.json", { cache: "no-store" });
+    if (res.ok) {
+      const meta = await res.json();
+      const ver = meta.version ? `v${meta.version}` : "";
+      const commit = meta.commit ? ` (${meta.commit})` : "";
+      const updated = meta.updated_at ? new Date(meta.updated_at).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }) : "";
+      const parts = [ver ? `Dashboard ${ver}${commit}` : "Dashboard", updated ? `Update: ${updated}` : ""].filter(Boolean);
+      elFooter.textContent = parts.join(" · ");
+      return;
+    }
+  } catch (e) {}
+  if (typeof document !== "undefined" && document.lastModified) {
+    const dt = new Date(document.lastModified);
+    if (!Number.isNaN(dt.getTime())) {
+      elFooter.textContent = `Dashboard · Stand: ${dt.toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })}`;
+    }
+  }
+})();
+
+if (typeof window !== "undefined") {
+  applyTrackingNotesVisibility();
+}
 if ($("token").value.trim()) {
   startTimerPolling();
   if (typeof window !== "undefined") {

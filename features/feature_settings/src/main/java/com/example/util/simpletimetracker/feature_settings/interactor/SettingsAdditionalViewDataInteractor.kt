@@ -7,7 +7,6 @@ import com.example.util.simpletimetracker.feature_base_adapter.ViewHolderType
 import com.example.util.simpletimetracker.feature_settings.R
 import com.example.util.simpletimetracker.feature_settings.api.SettingsBlock
 import com.example.util.simpletimetracker.feature_settings.mapper.SettingsMapper
-import com.example.util.simpletimetracker.feature_settings.viewData.RepeatButtonViewData
 import com.example.util.simpletimetracker.feature_settings.views.SettingsBottomViewData
 import com.example.util.simpletimetracker.feature_settings.views.SettingsCheckboxViewData
 import com.example.util.simpletimetracker.feature_settings.views.SettingsCheckboxWithButtonViewData
@@ -197,21 +196,9 @@ class SettingsAdditionalViewDataInteractor @Inject constructor(
                 title = resourceRepo.getString(R.string.settings_show_repeat_button),
                 subtitle = "",
                 isChecked = enableRepeatButton,
-                bottomSpaceIsVisible = !enableRepeatButton,
-                dividerIsVisible = !enableRepeatButton,
+                bottomSpaceIsVisible = true,
+                dividerIsVisible = true,
             )
-            if (enableRepeatButton) {
-                val repeatButtonViewData = loadRepeatButtonViewData()
-                result += SettingsSpinnerViewData(
-                    block = SettingsBlock.DisplayRepeatButtonMode,
-                    title = resourceRepo.getString(R.string.settings_repeat_button_type),
-                    value = repeatButtonViewData.items
-                        .getOrNull(repeatButtonViewData.selectedPosition)?.text.orEmpty(),
-                    items = repeatButtonViewData.items,
-                    selectedPosition = repeatButtonViewData.selectedPosition,
-                    processSameItemSelected = false,
-                ).let(::SettingsSpinnerEvenViewData)
-            }
             val enablePomodoroMode = prefsInteractor.getEnablePomodoroMode()
             result += SettingsCheckboxWithButtonViewData(
                 data = SettingsCheckboxViewData(
@@ -278,11 +265,6 @@ class SettingsAdditionalViewDataInteractor @Inject constructor(
         )
 
         return result
-    }
-
-    private suspend fun loadRepeatButtonViewData(): RepeatButtonViewData {
-        return prefsInteractor.getRepeatButtonType()
-            .let(settingsMapper::toRepeatButtonViewData)
     }
 
     private suspend fun loadIgnoreShortRecordsViewData(): String {

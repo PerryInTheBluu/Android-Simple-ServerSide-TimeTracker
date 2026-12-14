@@ -1,9 +1,10 @@
 # Simple Time Tracker - Firefox Add-on
 
-Kompaktes Firefox-Add-on für:
-- **Live-Status** in der Toolbar-Badge (`12m`) und im Popup (was läuft gerade + Live-Uhr + 1-Klick-Stopp)
-- **Schnellstart** per 1-Klick-Kacheln (inkl. optionaler Notiz und Start-Offset `Sofort`, `-5m`, `-15m`, `-30m`), sortiert nach der Server-Reihenfolge (`sort_order`)
-- **Dashboard-Button** (`Dashboard ↗`): öffnet `https://time.ts.piusdischinger.com` mit einem Klick in einem **neuen Tab**
+Kompaktes Firefox-Add-on (**„mini“**) für:
+- **Live-Status** in der Toolbar-Badge (`12m`) und in **mini** (was läuft gerade + Live-Uhr + 1-Klick-Stopp + Tag-Anzeige/Bearbeitung direkt am laufenden Timer)
+- **Schnellstart & Tabs (`Alltag` / `🎓 Uni`)** per 1-Klick-Kacheln (inkl. Tag-Vorschau, Tag-Auswahl beim Start und schnellem Tab-Wechsel per Klick oder Scrollen über **mini**), sortiert nach der Server-Reihenfolge (`sort_order`)
+- **Einheitliche Header-Buttons:** links „Letzte Aktivität erneut tracken“, daneben „Dashboard in neuem Tab öffnen“ (Maximize-Icon), Aktualisieren und Einstellungen (alle auf gleicher Höhe)
+- **Persistente Größe:** Kanten und untere Ecken von **mini** lassen sich per Ziehen anpassen und über Updates hinweg speichern (Doppelklick setzt auf Standardgröße zurück)
 - **Android-Modus (Firefox für Android):**
   - Erkennt Firefox für Android automatisch (`runtime.getPlatformInfo()` -> `os === "android"`).
   - Das Add-on ist auf Android **nicht aufklappbar** (kein Popup, keine Aktivitätskacheln, kein Timer-Polling für eine Badge), um Dopplungen mit der Android-App zu vermeiden.
@@ -23,7 +24,27 @@ Kompaktes Firefox-Add-on für:
 3. Die Datei `firefox-addon/manifest.json` auswählen.
 4. Auf das neue Time-Tracker-Symbol in der Toolbar klicken, unter **⚙** mit Benutzername + Passwort anmelden (oder vorhandenes Bearer-Token einfügen) und optional einen eindeutigen Gerätenamen (z. B. `laptop-firefox` oder `pc-firefox`) vergeben.
 
-*(Für dauerhafte Installation ohne `about:debugging`: Den Inhalt von `firefox-addon/` ohne `addon-inspiration/` als `.zip` packen und über Mozilla AMO zur Selbst-Distribution signieren lassen.)*
+*(Für dauerhafte Installation ohne `about:debugging`: `./scripts/publish-addon.sh` baut das Paket sauber aus `ADDON_FILES`, signiert es über Mozilla AMO (`unlisted`) und aktualisiert `updates.json` auf `caddy`.)*
+
+## Firefox Developer Edition Setup (lokales Debugging mit Live-Reload)
+
+Auf Entwicklungsrechnern ist Firefox Developer Edition (`/usr/bin/firefox-developer-edition`) für schnelles Testen und Live-Reload vorkonfiguriert:
+
+1. **Sofort mit Live-Reload starten:**
+   ```bash
+   ./scripts/dev-addon.sh
+   ```
+   Startet Firefox Developer Edition direkt mit geladenem `firefox-addon/`, geöffneter Browser-Konsole und automatischem Reload bei Dateiänderungen.
+2. **Dauerhaftes Testprofil (optional):**
+   ```bash
+   ./scripts/dev-addon.sh --profile ~/.cache/stt-firefox-dev-profile
+   ```
+   Speichert Token/Login und Einstellungen zwischen Testläufen; in `about:config` lassen sich für lokale unsignierte Tests optional `xpinstall.signatures.required = false` setzen.
+3. **Add-on vorab prüfen (`web-ext lint`):**
+   ```bash
+   ./scripts/dev-addon.sh --lint
+   ```
+   Prüft exakt die in `scripts/release.conf` (`ADDON_FILES`) hinterlegten Paketdateien.
 
 ## Schnittstelle für andere Add-ons (tägliche YouTube-Gesamtzeit)
 

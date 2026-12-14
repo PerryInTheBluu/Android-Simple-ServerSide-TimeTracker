@@ -325,6 +325,9 @@ REMOTE_DIR="${UPDATES_WEBROOT%/}/android/${PROJECT_SLUG}"
 if (( DRY_RUN )); then
   echo "[dry-run] Generated latest.json and index.html in $STAGE_DIR"
   echo "[dry-run] Would upload $APK_FILENAME, $LATEST_FILENAME, latest.json, index.html to $UPDATES_SSH_HOST:$REMOTE_DIR/"
+  if [[ "$BUILD_TYPE" == "release" && -n "${SERVER_SSH_HOST:-}" ]]; then
+    echo "[dry-run] Would update $SERVER_SSH_HOST:/data/android_latest.json (via docker exec server-api-1)"
+  fi
   exit 0
 fi
 
@@ -334,5 +337,12 @@ scp "$STAGE_DIR/$APK_FILENAME" "$UPDATES_SSH_HOST:$REMOTE_DIR/${APK_FILENAME}.tm
 scp "$STAGE_DIR/latest.json" "$UPDATES_SSH_HOST:$REMOTE_DIR/latest.json.tmp"
 scp "$STAGE_DIR/index.html" "$UPDATES_SSH_HOST:$REMOTE_DIR/index.html.tmp"
 ssh "$UPDATES_SSH_HOST" "mv $(printf '%q' "$REMOTE_DIR/${APK_FILENAME}.tmp") $(printf '%q' "$REMOTE_DIR/${APK_FILENAME}") && cp $(printf '%q' "$REMOTE_DIR/${APK_FILENAME}") $(printf '%q' "$REMOTE_DIR/${LATEST_FILENAME}.tmp") && mv $(printf '%q' "$REMOTE_DIR/${LATEST_FILENAME}.tmp") $(printf '%q' "$REMOTE_DIR/${LATEST_FILENAME}") && mv $(printf '%q' "$REMOTE_DIR/latest.json.tmp") $(printf '%q' "$REMOTE_DIR/latest.json") && mv $(printf '%q' "$REMOTE_DIR/index.html.tmp") $(printf '%q' "$REMOTE_DIR/index.html") && chmod 0644 $(printf '%q' "$REMOTE_DIR/${APK_FILENAME}") $(printf '%q' "$REMOTE_DIR/${LATEST_FILENAME}") $(printf '%q' "$REMOTE_DIR/latest.json") $(printf '%q' "$REMOTE_DIR/index.html") && (id caddy >/dev/null 2>&1 && chown -R caddy:caddy $(printf '%q' "$REMOTE_DIR") || true)"
+if [[ "$BUILD_TYPE" == "release" && -n "${SERVER_SSH_HOST:-}" ]]; then
+  if ssh "$SERVER_SSH_HOST" "docker exec -i server-api-1 sh -c 'cat > /data/android_latest.json.tmp && mv /data/android_latest.json.tmp /data/android_latest.json'" < "$STAGE_DIR/latest.json"; then
+    echo "    Updated server client version metadata on $SERVER_SSH_HOST (/data/android_latest.json)"
+  else
+    echo "    Warning: could not update /data/android_latest.json on $SERVER_SSH_HOST (non-fatal)" >&2
+  fi
+fi
 PUBLISH_OK=1
 echo "    Android update published: ${UPDATES_BASE_URL%/}/android/${PROJECT_SLUG}/"

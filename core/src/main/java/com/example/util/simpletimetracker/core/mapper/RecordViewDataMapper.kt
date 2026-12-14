@@ -4,6 +4,7 @@ import android.text.SpannableStringBuilder
 import com.example.util.simpletimetracker.core.R
 import com.example.util.simpletimetracker.core.repo.ResourceRepo
 import com.example.util.simpletimetracker.domain.base.DurationFormat
+import com.example.util.simpletimetracker.domain.prefs.repo.PrefsRepo
 import com.example.util.simpletimetracker.domain.record.mapper.DurationMapper
 import com.example.util.simpletimetracker.domain.record.model.Record
 import com.example.util.simpletimetracker.domain.record.model.RecordBase
@@ -26,6 +27,7 @@ class RecordViewDataMapper @Inject constructor(
     private val resourceRepo: ResourceRepo,
     private val durationMapper: DurationMapper,
     private val recordTagFullNameMapper: RecordTagFullNameMapper,
+    private val prefsRepo: PrefsRepo,
 ) {
 
     fun mapDuration(
@@ -92,7 +94,7 @@ class RecordViewDataMapper @Inject constructor(
                     isDarkTheme = isDarkTheme,
                 )
             } ?: colorMapper.toUntrackedColor(isDarkTheme),
-            comment = record.comment,
+            comment = if (prefsRepo.showCommentInput) record.comment else "",
         )
     }
 

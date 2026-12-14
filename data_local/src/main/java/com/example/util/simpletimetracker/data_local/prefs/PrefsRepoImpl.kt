@@ -271,7 +271,7 @@ class PrefsRepoImpl @Inject constructor(
     )
 
     override var enableRepeatButton: Boolean by prefs.delegate(
-        KEY_ENABLE_REPEAT_BUTTON, false,
+        KEY_ENABLE_REPEAT_BUTTON, true,
     )
 
     override var enableSearchOnMain: Boolean by prefs.delegate(

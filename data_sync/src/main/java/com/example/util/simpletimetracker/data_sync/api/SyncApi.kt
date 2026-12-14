@@ -57,10 +57,23 @@ data class SyncPushRequest(
     val items: List<SyncPushItem>,
 )
 
+data class ClientCompatibilityDto(
+    val sync_protocol_version: Int = 1,
+    val min_sync_protocol_version: Int = 1,
+    val min_android_version_code: Int = 0,
+    val latest_android_version_code: Int = 0,
+    val latest_android_version_name: String = "",
+    val update_url: String = "",
+    val client_outdated: Boolean = false,
+    val update_required: Boolean = false,
+    val message: String = "",
+)
+
 data class SyncPushResponse(
     val applied: Int,
     val conflicts: List<SyncConflict>,
     val server_time: String? = null,
+    val client_compatibility: ClientCompatibilityDto? = null,
 )
 
 data class SyncConflict(
@@ -72,6 +85,7 @@ data class SyncConflict(
 data class SyncPullResponse(
     val activities: List<ActivityDto> = emptyList(),
     val time_entries: List<TimeEntryDto> = emptyList(),
+    val active_running_entries: List<TimeEntryDto>? = null,
     val goals: List<GoalDto> = emptyList(),
     // Categories and tags sync as opaque app owned payloads.
     val categories: List<Map<String, Any?>> = emptyList(),
@@ -85,6 +99,7 @@ data class SyncPullResponse(
     val app_settings: List<Map<String, Any?>> = emptyList(),
     val app_config_extras: List<Map<String, Any?>> = emptyList(),
     val server_time: String? = null,
+    val client_compatibility: ClientCompatibilityDto? = null,
 )
 
 data class LoginRequest(

@@ -85,6 +85,7 @@ In **Obtainium** auf Handy & Tablet eine neue App hinzufügen:
   *(Ohne diese RegEx verwendet Obtainiums HTML-Source-Scraper standardmäßig einen ~8-stelligen alphanumerischen Link-/HTML-Hash als Pseudo-Version statt `1.61`.)*
 - **Versionsnummer vom OS verwenden** (*Use the version string detected from the OS*) aktivieren – dann vergleicht Obtainium die aus dem Dateinamen extrahierte Version sauber mit der auf dem Gerät installierten `versionName` (`1.61`) und erkennt jedes Update zuverlässig.
 - Obtainium lädt dann direkt `<slug>-<version>-release.apk` und installiert Updates mit einem Tipp als In-Place-Update.
+- **Akkuschonendes Update-Intervall:** Das Hintergrund-Abfrageintervall in Obtainium kann problemlos hochgesetzt werden (z. B. auf 6–24 Stunden oder manuell). Bei jedem Release-Publish schreibt [scripts/publish-apk.sh](../scripts/publish-apk.sh) die aktuelle `latest.json` zusätzlich nach `/data/android_latest.json` im `time`-Container, sodass der Server veraltete Clients direkt beim normalen Sync über `client_compatibility` markiert und die App ein Update-Banner (mit Direkt-Sprung zu Obtainium) anzeigt.
 
 ---
 

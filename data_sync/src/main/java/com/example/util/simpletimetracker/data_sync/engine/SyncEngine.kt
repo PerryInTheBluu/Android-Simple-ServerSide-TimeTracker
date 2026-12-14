@@ -1,6 +1,8 @@
 package com.example.util.simpletimetracker.data_sync.engine
 
 import com.example.util.simpletimetracker.data_sync.api.ActivityDto
+import com.example.util.simpletimetracker.data_sync.api.ClientCompatibilityDto
+import com.example.util.simpletimetracker.data_sync.api.ClientVersionProvider
 import com.example.util.simpletimetracker.data_sync.api.SyncApi
 import com.example.util.simpletimetracker.data_sync.api.SyncPushItem
 import com.example.util.simpletimetracker.data_sync.api.SyncPushRequest
@@ -65,7 +67,16 @@ enum class SyncStatus {
     PENDING,
     OFFLINE,
     ERROR,
+    UPDATE_REQUIRED,
 }
+
+data class SyncUpdateNotice(
+    val latestVersionName: String,
+    val latestVersionCode: Int,
+    val updateUrl: String,
+    val updateRequired: Boolean,
+    val message: String,
+)
 
 /**
  * Mirror based sync engine (v1.2, id mapped, running timers synced).
@@ -126,9 +137,11 @@ class SyncEngine @Inject constructor(
     private val syncConflictDao: SyncConflictDao,
     private val deltaCalculator: SyncDeltaCalculator,
     private val moshi: Moshi,
+    private val clientVersionProvider: ClientVersionProvider,
 ) {
 
     private val _status = MutableStateFlow(SyncStatus.NOT_CONFIGURED)
+    private val _updateNotice = MutableStateFlow<SyncUpdateNotice?>(null)
 
     private val tagListAdapter by lazy {
         moshi.adapter<List<Map<String, Any?>>>(
@@ -145,6 +158,7 @@ class SyncEngine @Inject constructor(
         )
     }
     val status: StateFlow<SyncStatus> = _status
+    val updateNotice: StateFlow<SyncUpdateNotice?> = _updateNotice
 
     private val syncMutex = Mutex()
 
@@ -174,7 +188,9 @@ class SyncEngine @Inject constructor(
                 hasPendingSyncRequest = false
                 _status.value = SyncStatus.PENDING
                 try {
-                    if (credentialStore.lastSyncMarker.isEmpty()) {
+                    if (_updateNotice.value?.updateRequired == true) {
+                        pullServerChanges()
+                    } else if (credentialStore.lastSyncMarker.isEmpty()) {
                         // On initial sync (e.g. fresh install + .backup restore), pull
                         // server state first so matching local items are adopted
                         // before pushing new UUIDs and creating duplicates.
@@ -185,7 +201,11 @@ class SyncEngine @Inject constructor(
                         pushLocalChanges()
                         pullServerChanges()
                     }
-                    _status.value = SyncStatus.SYNCED
+                    _status.value = if (_updateNotice.value?.updateRequired == true) {
+                        SyncStatus.UPDATE_REQUIRED
+                    } else {
+                        SyncStatus.SYNCED
+                    }
                 } catch (e: Exception) {
                     val offline = e is java.io.IOException
                     Timber.e(e, "Sync failed")
@@ -234,8 +254,13 @@ class SyncEngine @Inject constructor(
         // backup restore) are reconciled locally so they do not keep
         // producing tombstone_kept conflicts on every sync.
         val skipMirrorKeys = mutableSetOf<String>()
-        items.chunked(PUSH_BATCH).forEach { batch ->
+        var blockedByUpdateRequired = false
+        for (batch in items.chunked(PUSH_BATCH)) {
             val response = syncApi.push(SyncPushRequest(items = batch))
+            if (evaluateCompatibility(response.client_compatibility)) {
+                blockedByUpdateRequired = true
+                break
+            }
             response.conflicts.forEach { conflict ->
                 val conflictKey = deltaCalculator.key(conflict.entity_type, conflict.id)
                 when (conflict.resolution) {
@@ -274,6 +299,7 @@ class SyncEngine @Inject constructor(
                 }
             }
         }
+        if (blockedByUpdateRequired) return
         // The tombstoned entities no longer exist locally; drop their
         // mappings and remove them from the mirror.
         delta.tombstones.forEach {
@@ -643,6 +669,7 @@ class SyncEngine @Inject constructor(
     private suspend fun pullServerChanges() {
         val since = credentialStore.lastSyncMarker.takeIf { it.isNotEmpty() }
         val pulled = syncApi.pull(since)
+        evaluateCompatibility(pulled.client_compatibility)
         val mappings = loadMappings()
         val mirror = syncStateDao.getAll().associateBy {
             deltaCalculator.key(it.entityType, it.entityId)
@@ -660,7 +687,20 @@ class SyncEngine @Inject constructor(
 
         var configAppliedFromServer = false
         var pulledFutureFixedEntry = false
+        var recordsChanged = false
+        val entitiesChanged = pulled.categories.isNotEmpty() ||
+            pulled.activities.isNotEmpty() ||
+            pulled.tags.isNotEmpty() ||
+            pulled.timetable_events.isNotEmpty() ||
+            pulled.timetable_days.isNotEmpty() ||
+            pulled.timetable_overrides.isNotEmpty() ||
+            pulled.timetable_todos.isNotEmpty() ||
+            pulled.subject_goals.isNotEmpty()
+        var runningChanged = false
         val pullNowMillis = System.currentTimeMillis()
+        val runningBeforePull = runningRecordRepo.getAll()
+            .map { listOf(it.id, it.timeStarted, it.comment, it.tags) }
+            .toSet()
         isPulling = true
         try {
             // Categories first (referenced by activities), then activities, then tags (may reference activities), then entries.
@@ -673,8 +713,11 @@ class SyncEngine @Inject constructor(
             pulled.tags.forEach { data ->
                 applyServerTag(data, mirror, mappings, tagOrderMap, updatedTagOrders)
             }
-            pulled.time_entries.forEach { entry ->
-                if (applyServerEntry(entry, mirror, mappings, localRecordsByType, pullNowMillis)) {
+            val tombstones = pulled.time_entries.filter { it.deleted_at != null }
+            val finishedEntries = pulled.time_entries.filter { it.deleted_at == null && it.ended_at != null }
+            val runningEntries = pulled.time_entries.filter { it.deleted_at == null && it.ended_at == null }
+            (tombstones + finishedEntries + runningEntries).forEach { entry ->
+                if (applyServerEntry(entry, mirror, mappings, localRecordsByType, pullNowMillis) { recordsChanged = true }) {
                     pulledFutureFixedEntry = true
                 }
             }
@@ -686,7 +729,9 @@ class SyncEngine @Inject constructor(
             pulled.timetable_todos.forEach { data -> applyServerTimetableTodo(data, mirror, mappings) }
             pulled.subject_goals.forEach { data -> applyServerSubjectGoal(data, mirror, mappings) }
 
-            deduplicateUnmappedLocalRecords(mappings, localRecordsByType)
+            if (deduplicateUnmappedLocalRecords(mappings, localRecordsByType)) {
+                recordsChanged = true
+            }
 
             if (updatedCategoryOrders.isNotEmpty()) {
                 val merged = categoryOrderMap.mapValues { it.value.toLong() }.toMutableMap()
@@ -720,7 +765,24 @@ class SyncEngine @Inject constructor(
                 }
             }
 
+            pulled.active_running_entries?.let { activeRunning ->
+                reconcileActiveRunningEntries(
+                    serverActiveRunning = activeRunning,
+                    mappings = mappings,
+                    pullStartMillis = pullNowMillis,
+                    localRecordsByType = localRecordsByType,
+                )
+            }
+
+            val runningAfterPull = runningRecordRepo.getAll()
+                .map { listOf(it.id, it.timeStarted, it.comment, it.tags) }
+                .toSet()
+            runningChanged = runningAfterPull != runningBeforePull
+
             if (configAppliedFromServer ||
+                runningChanged ||
+                recordsChanged ||
+                entitiesChanged ||
                 updatedCategoryOrders.isNotEmpty() ||
                 updatedTagOrders.isNotEmpty() ||
                 updatedActivityOrders.isNotEmpty()
@@ -732,12 +794,14 @@ class SyncEngine @Inject constructor(
             isPulling = false
         }
         credentialStore.lastSyncMarker = pulled.server_time ?: nowIso()
-        if (pulledFutureFixedEntry) {
-            externalViewsInteractorProvider.get().onInstantRecordAdd()
-        }
         if (configAppliedFromServer) {
             externalViewsInteractorProvider.get().onVacationStateChanged()
             externalViewsInteractorProvider.get().onBackupRestore()
+        } else if (recordsChanged || runningChanged) {
+            externalViewsInteractorProvider.get().onSyncDataChanged()
+        }
+        if (pulledFutureFixedEntry && !configAppliedFromServer && !recordsChanged && !runningChanged) {
+            externalViewsInteractorProvider.get().onInstantRecordAdd()
         }
     }
 
@@ -1717,11 +1781,12 @@ class SyncEngine @Inject constructor(
         mappings: IdMappings,
         localRecordsByType: MutableMap<Long, MutableList<Record>>,
         nowMillis: Long,
+        onRecordMutated: () -> Unit = {},
     ): Boolean {
         // Entries without an end time are running timers started on
         // another device.
         if (entry.ended_at == null) {
-            applyServerRunningEntry(entry, mappings)
+            applyServerRunningEntry(entry, mappings, localRecordsByType)
             return false
         }
 
@@ -1733,6 +1798,7 @@ class SyncEngine @Inject constructor(
                 localRecordsByType.values.forEach { list -> list.removeAll { it.id == localId } }
                 mappings.forget(ENTITY_TIME_ENTRY, entry.id)
                 syncStateDao.remove(ENTITY_TIME_ENTRY, entry.id)
+                onRecordMutated()
             } else {
                 val parsed = entry.toParsed()
                 val typeLocalId = entry.activity_id.takeIf { it.isNotEmpty() }?.let { mappings.localIdOf(ENTITY_ACTIVITY, it) }
@@ -1748,6 +1814,7 @@ class SyncEngine @Inject constructor(
                         Timber.i("Removing unmapped local duplicate %d matching tombstoned entry %s", unmappedDup.id, entry.id)
                         recordRepo.remove(unmappedDup.id)
                         bucket.removeAll { it.id == unmappedDup.id }
+                        onRecordMutated()
                     }
                 }
             }
@@ -1757,6 +1824,7 @@ class SyncEngine @Inject constructor(
         if (localId == null) {
             // Unknown entry: created on the server or another device.
             val importedEnd = importEntry(entry, mappings, localRecordsByType)
+            if (importedEnd != null) onRecordMutated()
             return importedEnd != null && importedEnd > nowMillis
         }
 
@@ -1773,6 +1841,7 @@ class SyncEngine @Inject constructor(
             recordRepo.remove(localId)
             mappings.forget(ENTITY_TIME_ENTRY, entry.id)
             syncStateDao.remove(ENTITY_TIME_ENTRY, entry.id)
+            onRecordMutated()
             return false
         }
         val serverTypeId = mappings.localIdOf(ENTITY_ACTIVITY, entry.activity_id)
@@ -1794,6 +1863,7 @@ class SyncEngine @Inject constructor(
         if (serverHash == localHash) return false
         applyServerRecord(local, serverTypeId, parsed, serverTags)
         syncStateDao.updateHash(ENTITY_TIME_ENTRY, syncId, serverHash)
+        onRecordMutated()
         return parsed.timeEnded > nowMillis
     }
 
@@ -1902,7 +1972,8 @@ class SyncEngine @Inject constructor(
     private suspend fun deduplicateUnmappedLocalRecords(
         mappings: IdMappings,
         localRecordsByType: MutableMap<Long, MutableList<Record>>,
-    ) {
+    ): Boolean {
+        var removedAny = false
         for ((_, records) in localRecordsByType) {
             val mappedFinished = records.filter { r ->
                 r.timeEnded > 0 && mappings.existingSyncId(ENTITY_TIME_ENTRY, r.id) != null
@@ -1920,6 +1991,7 @@ class SyncEngine @Inject constructor(
                     Timber.i("Removing unmapped local duplicate record %d", r.id)
                     recordRepo.remove(r.id)
                     toRemoveIds.add(r.id)
+                    removedAny = true
                 }
             }
             if (toRemoveIds.isNotEmpty()) {
@@ -1927,6 +1999,7 @@ class SyncEngine @Inject constructor(
                 records.removeAll { it.id in removeSet }
             }
         }
+        return removedAny
     }
 
     private suspend fun applyServerRecord(
@@ -2009,9 +2082,50 @@ class SyncEngine @Inject constructor(
      * finished entry, which arrives through the regular entry path); the
      * local running record is then removed without creating a record.
      */
+    private suspend fun reconcileActiveRunningEntries(
+        serverActiveRunning: List<TimeEntryDto>,
+        mappings: IdMappings,
+        pullStartMillis: Long,
+        localRecordsByType: Map<Long, List<Record>>,
+    ) {
+        serverActiveRunning.forEach { entry ->
+            applyServerRunningEntry(entry, mappings, localRecordsByType)
+        }
+        val allowMultitasking = prefsInteractor.getAllowMultitasking()
+        val serverActiveIds = serverActiveRunning.map { it.id }.toSet()
+        val maxServerStarted = serverActiveRunning
+            .mapNotNull { parseEpochMilli(it.started_at) }
+            .maxOrNull() ?: 0L
+
+        runningRecordRepo.getAll().forEach { localRunning ->
+            val syncId = mappings.existingSyncId(ENTITY_RUNNING_RECORD, localRunning.id)
+            when {
+                syncId != null && syncId !in serverActiveIds -> {
+                    Timber.i(
+                        "Stopping local running timer %d (%s): not active in server snapshot",
+                        localRunning.id,
+                        syncId,
+                    )
+                    stopStaleLocalRunningTimer(localRunning.id, mappings)
+                }
+                syncId == null &&
+                    !allowMultitasking &&
+                    localRunning.timeStarted < pullStartMillis - DUPLICATE_WINDOW_MILLIS &&
+                    maxServerStarted > localRunning.timeStarted -> {
+                    Timber.i(
+                        "Stopping stale unmapped local running timer %d: superseded by server active timer",
+                        localRunning.id,
+                    )
+                    stopStaleLocalRunningTimer(localRunning.id, mappings)
+                }
+            }
+        }
+    }
+
     private suspend fun applyServerRunningEntry(
         entry: TimeEntryDto,
         mappings: IdMappings,
+        localRecordsByType: Map<Long, List<Record>> = emptyMap(),
     ) {
         val localTypeId = mappings.localIdOf(ENTITY_RUNNING_RECORD, entry.id)
 
@@ -2041,10 +2155,53 @@ class SyncEngine @Inject constructor(
             return
         }
 
+        val timeStarted = parseEpochMilli(entry.started_at) ?: return
+        val allowMultitasking = prefsInteractor.getAllowMultitasking()
+        if (!allowMultitasking &&
+            localRecordsByType.values.any { list ->
+                list.any { r -> r.timeEnded > timeStarted || r.timeStarted > timeStarted }
+            }
+        ) {
+            Timber.i("Ignoring stale server running entry %s: newer local finished record exists", entry.id)
+            return
+        }
+
         if (localTypeId != null) {
             if (runningRecordRepo.has(localTypeId)) {
-                // Already running locally; the repository has no update for a
-                // running start time, so keep the local value.
+                val existingLocal = runningRecordRepo.get(localTypeId)
+                val parsedTags = decodeTags(entry.tags)
+                val localTags = localizeTags(parsedTags, mappings)
+                if (existingLocal != null &&
+                    (abs(existingLocal.timeStarted - timeStarted) > 1_000L ||
+                        existingLocal.comment != entry.comment ||
+                        existingLocal.tags != localTags)
+                ) {
+                    removeRunningRecordMediator.remove(typeId = localTypeId)
+                    addRunningRecordMediator.addAfterChange(
+                        typeId = localTypeId,
+                        timeStarted = timeStarted,
+                        comment = entry.comment,
+                        tags = localTags,
+                    )
+                    syncStateDao.insertAll(
+                        listOf(
+                            SyncStateDBO(
+                                entityType = ENTITY_RUNNING_RECORD,
+                                entityId = entry.id,
+                                contentHash = deltaCalculator.contentHash(
+                                    runningPayloadContent(
+                                        syncId = entry.id,
+                                        typeSyncId = entry.activity_id,
+                                        timeStarted = timeStarted,
+                                        comment = entry.comment,
+                                        tags = parsedTags,
+                                    ),
+                                ),
+                                syncedAt = System.currentTimeMillis(),
+                            ),
+                        ),
+                    )
+                }
                 return
             }
             // Mapped but not running locally: the local stop is newer than
@@ -2057,17 +2214,24 @@ class SyncEngine @Inject constructor(
                 Timber.w("Cannot import running record %s: unknown activity %s", entry.id, entry.activity_id)
                 return
             }
-        val timeStarted = parseEpochMilli(entry.started_at) ?: return
         val parsedTags = decodeTags(entry.tags)
         val localTags = localizeTags(parsedTags, mappings)
         Timber.i("Importing running record %s from sync", entry.id)
-        if (!prefsInteractor.getAllowMultitasking()) {
+        if (!allowMultitasking) {
             runningRecordRepo.getAll()
                 .filter { it.id != typeLocalId }
                 .forEach { stale ->
                     Timber.i("Removing stale local running timer %d before importing %s", stale.id, entry.id)
                     stopStaleLocalRunningTimer(stale.id, mappings)
                 }
+        }
+        val existingSameType = runningRecordRepo.get(typeLocalId)
+        if (existingSameType != null &&
+            (abs(existingSameType.timeStarted - timeStarted) > 1_000L ||
+                existingSameType.comment != entry.comment ||
+                existingSameType.tags != localTags)
+        ) {
+            stopStaleLocalRunningTimer(typeLocalId, mappings)
         }
         // The timer may already run locally if a previous sync was
         // interrupted between starting it and writing the mapping; never
@@ -2334,6 +2498,30 @@ class SyncEngine @Inject constructor(
         Instant.parse(iso).toEpochMilli()
     }.getOrNull()
 
+    internal fun evaluateCompatibility(compat: ClientCompatibilityDto?): Boolean {
+        if (compat == null) return false
+        val localCode = clientVersionProvider.versionCode
+        val required = compat.update_required ||
+            SYNC_PROTOCOL_VERSION < compat.min_sync_protocol_version ||
+            (compat.min_android_version_code > 0 && localCode > 0 && localCode < compat.min_android_version_code)
+        val outdated = required ||
+            compat.client_outdated ||
+            (compat.latest_android_version_code > 0 && localCode > 0 && localCode < compat.latest_android_version_code)
+
+        _updateNotice.value = if (outdated) {
+            SyncUpdateNotice(
+                latestVersionName = compat.latest_android_version_name,
+                latestVersionCode = compat.latest_android_version_code,
+                updateUrl = compat.update_url,
+                updateRequired = required,
+                message = compat.message,
+            )
+        } else {
+            null
+        }
+        return required
+    }
+
     private suspend fun loadMappings(): IdMappings {
         val mappings = IdMappings()
         syncIdMapDao.getAll().forEach { row ->
@@ -2406,6 +2594,7 @@ class SyncEngine @Inject constructor(
         private const val RESOLUTION_LOCAL_KEPT_START = "local_kept_start_time"
         private const val MIN_RECORD_DURATION_MILLIS = 60_000L
         private const val DUPLICATE_WINDOW_MILLIS = 5_000L
+        const val SYNC_PROTOCOL_VERSION = 2
 
         private fun nowIso(): String = DateTimeFormatter.ISO_INSTANT.format(Instant.now())
         private fun format(epochMilli: Long): String =

@@ -10,6 +10,8 @@
   --green: #7bb661;
   --red: #e06c75;
   --error-text: #fca5a5;
+  --popup-w: 520px;
+  --popup-h: 480px;
 }
 
 @media (prefers-color-scheme: light) {
@@ -35,10 +37,14 @@
 html, body {
   margin: 0;
   padding: 0;
-  width: 520px;
-  min-width: 520px;
-  min-height: 220px;
-  overflow-x: hidden;
+  width: var(--popup-w);
+  height: var(--popup-h);
+  min-width: 360px;
+  min-height: 280px;
+  max-width: 780px;
+  max-height: 590px;
+  overflow: hidden;
+  position: relative;
   background: var(--bg);
   color: var(--text);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -46,13 +52,18 @@ html, body {
   line-height: 1.35;
 }
 
+body.isResizing {
+  user-select: none;
+}
+
 .app {
-  width: 520px;
-  max-height: 580px;
+  width: 100%;
+  height: 100%;
   display: flex;
   flex-direction: column;
   padding: 12px;
   gap: 10px;
+  overflow: hidden;
 }
 
 .hidden {
@@ -64,12 +75,67 @@ html, body {
   font-size: 11px;
 }
 
+/* Resize handles (edges & bottom corners) */
+.resizeHandle {
+  position: fixed;
+  z-index: 90;
+  touch-action: none;
+  background: transparent;
+  transition: background 0.15s;
+}
+
+.resizeHandle:hover,
+body.isResizing .resizeHandle:active {
+  background: rgba(212, 168, 79, 0.28);
+}
+
+.resizeLeft {
+  top: 0;
+  bottom: 12px;
+  left: 0;
+  width: 6px;
+  cursor: ew-resize;
+}
+
+.resizeRight {
+  top: 0;
+  bottom: 12px;
+  right: 0;
+  width: 6px;
+  cursor: ew-resize;
+}
+
+.resizeBottom {
+  left: 12px;
+  right: 12px;
+  bottom: 0;
+  height: 6px;
+  cursor: ns-resize;
+}
+
+.resizeCornerBL {
+  left: 0;
+  bottom: 0;
+  width: 14px;
+  height: 14px;
+  cursor: nesw-resize;
+}
+
+.resizeCornerBR {
+  right: 0;
+  bottom: 0;
+  width: 14px;
+  height: 14px;
+  cursor: nwse-resize;
+}
+
 /* Header */
 .header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  flex-shrink: 0;
 }
 
 .brand {
@@ -78,6 +144,13 @@ html, body {
   gap: 8px;
   font-weight: 700;
   font-size: 14px;
+  min-width: 0;
+}
+
+.brandTitle {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .brandDot {
@@ -85,6 +158,7 @@ html, body {
   height: 9px;
   border-radius: 50%;
   background: var(--muted);
+  flex-shrink: 0;
 }
 
 .brandDot.active {
@@ -96,6 +170,7 @@ html, body {
   display: flex;
   align-items: center;
   gap: 6px;
+  flex-shrink: 0;
 }
 
 /* Buttons & Inputs */
@@ -111,13 +186,36 @@ html, body {
   transition: background 0.15s, border-color 0.15s;
 }
 
-.btn:hover {
+.btn:hover:not(:disabled) {
   background: var(--hover);
   border-color: #64748b;
 }
 
+.btn:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
 .btnIcon {
   padding: 5px 8px;
+}
+
+.headerActions .btn {
+  height: 30px;
+  width: 30px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.headerActions .btn svg {
+  width: 15px;
+  height: 15px;
+  display: block;
+  pointer-events: none;
 }
 
 .btnPrimary {
@@ -126,7 +224,7 @@ html, body {
   border-color: rgba(212, 168, 79, 0.45);
 }
 
-.btnPrimary:hover {
+.btnPrimary:hover:not(:disabled) {
   background: rgba(212, 168, 79, 0.26);
   border-color: var(--accent);
 }
@@ -137,7 +235,7 @@ html, body {
   border-color: var(--accent);
 }
 
-.btnAccent:hover {
+.btnAccent:hover:not(:disabled) {
   background: #e0b762;
 }
 
@@ -148,7 +246,7 @@ html, body {
   padding: 5px 11px;
 }
 
-.btnDanger:hover {
+.btnDanger:hover:not(:disabled) {
   background: rgba(224, 108, 117, 0.3);
 }
 
@@ -178,6 +276,7 @@ input:focus {
   border: 1px solid var(--line);
   border-radius: 10px;
   padding: 10px 12px;
+  flex-shrink: 0;
 }
 
 .errorBanner {
@@ -187,6 +286,7 @@ input:focus {
   border-radius: 8px;
   padding: 7px 10px;
   font-size: 12px;
+  flex-shrink: 0;
 }
 
 /* Settings */
@@ -194,6 +294,8 @@ input:focus {
   display: flex;
   flex-direction: column;
   gap: 7px;
+  overflow-y: auto;
+  max-height: calc(100% - 60px);
 }
 
 .sectionTitle {
@@ -313,6 +415,24 @@ input:focus {
   flex-shrink: 0;
 }
 
+.metaTagEditBtn {
+  background: transparent;
+  color: var(--muted);
+  border: 1px dashed var(--line);
+  border-radius: 999px;
+  padding: 1px 7px;
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+  line-height: 1.4;
+}
+
+.metaTagEditBtn:hover {
+  color: var(--text);
+  border-color: var(--accent);
+  background: var(--hover);
+}
+
 .metaComment {
   color: var(--muted);
   word-break: break-word;
@@ -341,47 +461,13 @@ input:focus {
   color: var(--muted);
 }
 
-/* Controls & Tiles */
+/* Tabs & Tiles */
 .tilesSection {
+  flex: 1 1 auto;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  min-height: 0;
-}
-
-.controlsBar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.offsets {
-  display: flex;
-  gap: 4px;
-  flex-shrink: 0;
-}
-
-.chip {
-  background: var(--card2);
-  color: var(--muted);
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  padding: 4px 7px;
-  font-size: 11px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.chip.active {
-  background: var(--accent);
-  color: #111;
-  border-color: var(--accent);
-}
-
-.commentInput {
-  flex: 1;
-  min-width: 80px;
 }
 
 .tileTabsBar {
@@ -393,14 +479,16 @@ input:focus {
   border: 1px solid var(--line);
   border-radius: 8px;
   padding: 3px;
+  flex-shrink: 0;
 }
 
 .tileTabBtn {
+  position: relative;
   background: transparent;
   color: var(--muted);
   border: 0;
   border-radius: 6px;
-  padding: 4px 8px;
+  padding: 5px 8px;
   font-size: 11px;
   font-weight: 600;
   cursor: pointer;
@@ -416,9 +504,16 @@ input:focus {
   background: var(--hover);
 }
 
-.tileTabBtn.active {
+.tileTabBtn[aria-selected="true"] {
   background: var(--accent);
   color: #111;
+}
+
+.tileTabBtn[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 10px 0;
+  border-block-end: 2px solid rgba(0, 0, 0, 0.45);
 }
 
 .tileTabDot {
@@ -429,7 +524,7 @@ input:focus {
   flex-shrink: 0;
 }
 
-.tileTabBtn.active .tileTabDot {
+.tileTabBtn[aria-selected="true"] .tileTabDot {
   background: #111;
 }
 
@@ -441,10 +536,12 @@ input:focus {
 }
 
 .tilesGrid {
+  flex: 1 1 auto;
+  min-height: 0;
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  align-content: start;
   gap: 8px;
-  max-height: 340px;
   overflow-y: auto;
   padding-right: 2px;
 }
@@ -486,6 +583,9 @@ input:focus {
   font-size: 10px;
   color: var(--muted);
   margin-top: 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .tile.active .tileSub {
@@ -551,6 +651,8 @@ input:focus {
 .tagPickerPanel {
   width: 100%;
   max-width: 440px;
+  max-height: calc(100% - 20px);
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -608,4 +710,14 @@ input:focus {
   display: flex;
   justify-content: space-between;
   gap: 6px;
+}
+
+.versionFooter {
+  font-size: 10px;
+  color: var(--muted);
+  opacity: 0.55;
+  text-align: center;
+  padding: 4px 0 0;
+  user-select: none;
+  flex-shrink: 0;
 }

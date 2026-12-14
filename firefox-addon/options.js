@@ -230,6 +230,31 @@ async function init() {
   });
 
   await loadYoutubeState(false);
+  loadVersionFooter();
+}
+
+async function loadVersionFooter() {
+  const footer = el("versionFooter");
+  if (!footer) return;
+  let manifestVer = "";
+  try {
+    manifestVer = (browser.runtime && browser.runtime.getManifest && browser.runtime.getManifest().version) || "";
+  } catch {}
+  const baseLabel = manifestVer ? `Add-on v${manifestVer}` : "Add-on";
+  footer.textContent = baseLabel;
+  try {
+    const res = await fetch(`${state.serverUrl}/dashboard-meta.json`, { cache: "no-store" });
+    if (!res.ok) return;
+    const meta = await res.json();
+    if (meta && meta.updated_at) {
+      const updated = new Date(meta.updated_at).toLocaleString("de-DE", {
+        dateStyle: "short",
+        timeStyle: "short",
+      });
+      const dashVer = meta.version ? ` v${meta.version}` : "";
+      footer.textContent = `${baseLabel} · Dashboard${dashVer}: ${updated}`;
+    }
+  } catch {}
 }
 
 document.addEventListener("DOMContentLoaded", init);

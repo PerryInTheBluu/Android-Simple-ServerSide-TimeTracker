@@ -22,6 +22,7 @@ import com.example.util.simpletimetracker.domain.activityFilter.model.ActivityFi
 import com.example.util.simpletimetracker.domain.base.UNTRACKED_ITEM_ID
 import com.example.util.simpletimetracker.domain.darkMode.interactor.ThemeChangedInteractor
 import com.example.util.simpletimetracker.domain.notifications.interactor.LocalDataChangedBus
+import com.example.util.simpletimetracker.domain.notifications.interactor.ManualSyncInteractor
 import com.example.util.simpletimetracker.domain.extension.orZero
 import com.example.util.simpletimetracker.domain.prefs.interactor.PrefsInteractor
 import com.example.util.simpletimetracker.domain.record.interactor.AddRunningRecordMediator
@@ -100,6 +101,7 @@ class RunningRecordsViewModel @Inject constructor(
     private val filterGoalsByDayOfWeekInteractor: FilterGoalsByDayOfWeekInteractor,
     private val getRunningRecordViewDataMediator: GetRunningRecordViewDataMediator,
     private val studyAudioAttenuationInteractor: StudyAudioAttenuationInteractor,
+    private val manualSyncInteractor: ManualSyncInteractor,
 ) : BaseViewModel() {
 
     override var delayDataLoad: Boolean = false
@@ -109,6 +111,7 @@ class RunningRecordsViewModel @Inject constructor(
     val runningRecords: LiveData<List<ViewHolderType>> by lazy {
         MutableLiveData(listOf(LoaderViewData()))
     }
+    val isRefreshing: LiveData<Boolean> = MutableLiveData(false)
     val resetScreen: SingleLiveEvent<Unit> =
         SingleLiveEvent()
     val previewUpdate: SingleLiveEvent<UpdateRunningRecordsInteractor.Update> =
@@ -145,6 +148,18 @@ class RunningRecordsViewModel @Inject constructor(
     init {
         subscribeToUpdates()
         subscribeToDataChanges()
+    }
+
+    fun onRefresh() {
+        viewModelScope.launch {
+            isRefreshing.set(true)
+            try {
+                manualSyncInteractor.syncNow()
+                updateRunningRecords()
+            } finally {
+                isRefreshing.set(false)
+            }
+        }
     }
 
     fun onRecordTypeClick(
@@ -665,7 +680,7 @@ class RunningRecordsViewModel @Inject constructor(
                 dataChangeJob?.cancel()
                 dataChangeJob = viewModelScope.launch {
                     delay(DATA_CHANGE_DEBOUNCE_MS)
-                    if (isViewVisible && updateJob?.isCompleted != false) updateRunningRecords()
+                    if (isViewVisible) updateRunningRecords()
                 }
             }
         }
@@ -692,9 +707,22 @@ class RunningRecordsViewModel @Inject constructor(
     }
 
     private suspend fun tickRunningRecords() {
+        val currentItems = runningRecords.value.orEmpty()
+        if (currentItems.any { it is LoaderViewData } || updateJob?.isActive == true) return
+        val displayedRunning = currentItems.filterIsInstance<RunningRecordViewData>()
+
         val updates = withContext(Dispatchers.Default) {
-            val runningRecords = runningRecordInteractor.getAll()
-            if (runningRecords.isEmpty()) return@withContext emptyList()
+            val currentRunning = runningRecordInteractor.getAll()
+            val matchesDisplayed = currentRunning.size == displayedRunning.size &&
+                currentRunning.all { record ->
+                    displayedRunning.any { shown ->
+                        shown.id == record.id &&
+                            shown.timeStartedTimestamp == record.timeStarted &&
+                            shown.comment == record.comment
+                    }
+                }
+            if (!matchesDisplayed) return@withContext null
+            if (currentRunning.isEmpty()) return@withContext emptyList()
 
             if (!cachedPrefsLoaded) {
                 cachedIsDarkTheme = prefsInteractor.getDarkMode()
@@ -714,7 +742,7 @@ class RunningRecordsViewModel @Inject constructor(
                     .groupBy { it.idData.value }
                     .also { cachedGoals = it }
 
-            runningRecords.mapNotNull { runningRecord ->
+            currentRunning.mapNotNull { runningRecord ->
                 val type = recordTypes[runningRecord.id] ?: return@mapNotNull null
                 val data = getRunningRecordViewDataMediator.execute(
                     type = type,
@@ -747,8 +775,13 @@ class RunningRecordsViewModel @Inject constructor(
                         )
                     },
                     additionalData = null,
+                    updateTotalDuration = true,
                 )
             }
+        }
+        if (updates == null) {
+            updateRunningRecords()
+            return
         }
         updates.forEach { previewUpdate.set(it) }
     }

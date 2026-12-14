@@ -569,6 +569,32 @@ class UpdateExternalViewsInteractor @Inject constructor(
         )
     }
 
+    suspend fun onAppVisible() {
+        runUpdates(
+            Update.NotificationTypes,
+            Update.NotificationWithControls,
+            Update.WidgetSingleTypes,
+            Update.WidgetUniversal,
+            Update.WidgetGrid,
+            Update.WidgetStatistics,
+        )
+    }
+
+    suspend fun onSyncDataChanged() {
+        runUpdates(
+            Update.NotificationTypes,
+            Update.NotificationWithControls,
+            Update.InactivityReminderCheckCovered,
+            Update.GoalReschedule(),
+            Update.GoalTagReschedule(),
+            Update.WidgetStatistics,
+            Update.WidgetSingleTypes,
+            Update.WidgetUniversal,
+            Update.WidgetGrid,
+            Update.Wear,
+        )
+    }
+
     private suspend fun getRetroactiveTrackingMode(): Boolean {
         return prefsInteractor.getRetroactiveTrackingMode()
     }

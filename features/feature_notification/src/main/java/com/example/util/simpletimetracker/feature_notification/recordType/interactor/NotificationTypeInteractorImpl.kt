@@ -213,6 +213,11 @@ class NotificationTypeInteractorImpl @Inject constructor(
             NotificationControlsParams.Disabled
         }
 
+        val runningIds = runningRecords.mapTo(mutableSetOf(), RunningRecord::id)
+        recordTypes.keys
+            .filterNot(runningIds::contains)
+            .forEach(::hide)
+
         runningRecords
             .forEach { runningRecord ->
                 val thisGoals = goals[runningRecord.id].orEmpty().getDurations()

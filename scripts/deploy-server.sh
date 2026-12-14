@@ -85,9 +85,37 @@ if (( DO_WEBSITE )); then
     echo "Error: website source not found: $WEBSITE_SRC" >&2
     exit 1
   fi
-  echo "==> Deploying website ($WEBSITE_SRC) to $WEBSITE_SSH_HOST:$WEBSITE_TARGET_DIR"
+  META_TMP="$(mktemp)"
+  DASH_VERSION="dev"
+  if [[ -n "${ANDROID_VERSION_FILE:-}" && -f "$ANDROID_VERSION_FILE" ]]; then
+    DASH_VERSION="$(python3 -c '
+import re, sys
+t = open(sys.argv[1], encoding="utf-8").read()
+m = re.search(r"(?m)^versionName\s*=\s*([^\s#]+)", t)
+print(m.group(1).strip() if m else "dev")
+' "$ANDROID_VERSION_FILE" 2>/dev/null || echo "dev")"
+  fi
+  DASH_COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo "unknown")"
+  python3 - "$META_TMP" "$DASH_VERSION" "$DASH_COMMIT" <<'PY'
+import json, sys
+from datetime import datetime, timezone
+
+out_path, ver, commit = sys.argv[1:4]
+payload = {
+    "name": "Simple Time Tracker Dashboard",
+    "version": ver,
+    "commit": commit,
+    "updated_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
+}
+with open(out_path, "w", encoding="utf-8") as f:
+    json.dump(payload, f, indent=2)
+    f.write("\n")
+PY
+  echo "==> Deploying website ($WEBSITE_SRC + dashboard-meta.json) to $WEBSITE_SSH_HOST:$WEBSITE_TARGET_DIR"
   run_cmd ssh "$WEBSITE_SSH_HOST" "mkdir -p $(printf '%q' "$WEBSITE_TARGET_DIR")"
   run_cmd scp "$WEBSITE_SRC" "$WEBSITE_SSH_HOST:$WEBSITE_TARGET_DIR/index.html.tmp"
-  run_cmd ssh "$WEBSITE_SSH_HOST" "mv $(printf '%q' "$WEBSITE_TARGET_DIR/index.html.tmp") $(printf '%q' "$WEBSITE_TARGET_DIR/index.html") && chmod 0644 $(printf '%q' "$WEBSITE_TARGET_DIR/index.html") && (id caddy >/dev/null 2>&1 && chown -R caddy:caddy $(printf '%q' "$WEBSITE_TARGET_DIR") || true)"
+  run_cmd scp "$META_TMP" "$WEBSITE_SSH_HOST:$WEBSITE_TARGET_DIR/dashboard-meta.json.tmp"
+  run_cmd ssh "$WEBSITE_SSH_HOST" "mv $(printf '%q' "$WEBSITE_TARGET_DIR/index.html.tmp") $(printf '%q' "$WEBSITE_TARGET_DIR/index.html") && mv $(printf '%q' "$WEBSITE_TARGET_DIR/dashboard-meta.json.tmp") $(printf '%q' "$WEBSITE_TARGET_DIR/dashboard-meta.json") && chmod 0644 $(printf '%q' "$WEBSITE_TARGET_DIR/index.html") $(printf '%q' "$WEBSITE_TARGET_DIR/dashboard-meta.json") && (id caddy >/dev/null 2>&1 && chown -R caddy:caddy $(printf '%q' "$WEBSITE_TARGET_DIR") || true)"
+  rm -f "$META_TMP"
   echo "    Website deployed."
 fi

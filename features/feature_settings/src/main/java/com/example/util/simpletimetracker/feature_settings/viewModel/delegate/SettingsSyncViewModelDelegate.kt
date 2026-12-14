@@ -14,6 +14,7 @@ import com.example.util.simpletimetracker.navigation.params.notification.ToastPa
 import com.example.util.simpletimetracker.navigation.params.screen.SyncServerDialogParams
 import com.example.util.simpletimetracker.resources.R as resourcesR
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
@@ -36,7 +37,10 @@ class SettingsSyncViewModelDelegate @Inject constructor(
         this.parent = parent
         statusObserverJob?.cancel()
         statusObserverJob = delegateScope.launch {
-            syncEngine.status
+            combine(
+                syncEngine.status,
+                syncEngine.updateNotice,
+            ) { status, updateNotice -> status to updateNotice }
                 .drop(1)
                 .distinctUntilChanged()
                 .collect {
@@ -48,7 +52,10 @@ class SettingsSyncViewModelDelegate @Inject constructor(
     override suspend fun getViewData(forceExpand: Boolean): SettingsDelegate.ViewData {
         return SettingsDelegate.ViewData(
             key = Companion,
-            data = settingsSyncViewDataInteractor.execute(syncEngine.status.value),
+            data = settingsSyncViewDataInteractor.execute(
+                status = syncEngine.status.value,
+                updateNotice = syncEngine.updateNotice.value,
+            ),
         )
     }
 

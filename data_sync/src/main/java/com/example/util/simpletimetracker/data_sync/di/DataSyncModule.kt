@@ -1,6 +1,8 @@
 package com.example.util.simpletimetracker.data_sync.di
 
 import android.content.Context
+import androidx.core.content.pm.PackageInfoCompat
+import com.example.util.simpletimetracker.data_sync.api.ClientVersionProvider
 import com.example.util.simpletimetracker.data_sync.api.CurrentTimerResponse
 import com.example.util.simpletimetracker.data_sync.api.LoginRequest
 import com.example.util.simpletimetracker.data_sync.api.SyncApi
@@ -14,8 +16,11 @@ import com.example.util.simpletimetracker.data_sync.db.SyncConflictDao
 import com.example.util.simpletimetracker.data_sync.db.SyncDatabase
 import com.example.util.simpletimetracker.data_sync.db.SyncIdMapDao
 import com.example.util.simpletimetracker.data_sync.db.SyncStateDao
+import com.example.util.simpletimetracker.data_sync.engine.SyncEngine
 import com.example.util.simpletimetracker.data_sync.keystore.SyncCredentialStore
+import com.example.util.simpletimetracker.data_sync.work.ManualSyncInteractorImpl
 import com.example.util.simpletimetracker.data_sync.work.RemoteRunningCheckInteractorImpl
+import com.example.util.simpletimetracker.domain.notifications.interactor.ManualSyncInteractor
 import com.example.util.simpletimetracker.domain.notifications.interactor.RemoteRunningCheckInteractor
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
@@ -72,18 +77,43 @@ object DataSyncModule {
 
     @Provides
     @Singleton
+    fun provideClientVersionProvider(
+        @ApplicationContext context: Context,
+    ): ClientVersionProvider {
+        val pkgInfo = runCatching {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageInfo(context.packageName, 0)
+        }.getOrNull()
+        val code = pkgInfo?.let { PackageInfoCompat.getLongVersionCode(it).toInt() } ?: 0
+        val name = pkgInfo?.versionName.orEmpty()
+        return object : ClientVersionProvider {
+            override val versionCode: Int = code
+            override val versionName: String = name
+        }
+    }
+
+    @Provides
+    @Singleton
     fun provideSyncApi(
         moshi: Moshi,
         okHttpClient: OkHttpClient,
         credentialStore: SyncCredentialStore,
+        clientVersionProvider: ClientVersionProvider,
     ): SyncApi {
         val authClient = okHttpClient.newBuilder()
             .addInterceptor { chain ->
                 val token = credentialStore.apiToken
-                val request = chain.request().newBuilder()
+                val builder = chain.request().newBuilder()
                     .apply { if (token.isNotEmpty()) addHeader("Authorization", "Bearer $token") }
-                    .build()
-                chain.proceed(request)
+                    .addHeader("X-Client-Platform", "android")
+                    .addHeader("X-Sync-Protocol-Version", SyncEngine.SYNC_PROTOCOL_VERSION.toString())
+                if (clientVersionProvider.versionCode > 0) {
+                    builder.addHeader("X-Client-Version-Code", clientVersionProvider.versionCode.toString())
+                }
+                if (clientVersionProvider.versionName.isNotEmpty()) {
+                    builder.addHeader("X-Client-Version-Name", clientVersionProvider.versionName)
+                }
+                chain.proceed(builder.build())
             }
             .build()
         return UrlSwitchingSyncApi(
@@ -98,6 +128,12 @@ object DataSyncModule {
     fun provideRemoteRunningCheckInteractor(
         impl: RemoteRunningCheckInteractorImpl,
     ): RemoteRunningCheckInteractor = impl
+
+    @Provides
+    @Singleton
+    fun provideManualSyncInteractor(
+        impl: ManualSyncInteractorImpl,
+    ): ManualSyncInteractor = impl
 }
 
 class UrlSwitchingSyncApi(

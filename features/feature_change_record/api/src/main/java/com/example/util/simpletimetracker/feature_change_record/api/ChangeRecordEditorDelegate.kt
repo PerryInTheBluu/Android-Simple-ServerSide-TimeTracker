@@ -33,6 +33,7 @@ interface ChangeRecordEditorDelegate : ScopeHolder, CommentSelectionViewModelDel
     val timeEndedVisibility: LiveData<Boolean>
     val deleteIconVisibility: LiveData<Boolean>
     val statsIconVisibility: LiveData<Boolean>
+    val commentFieldVisibility: LiveData<Boolean>
     val recordState: ChangeRecordEditorState
     var dateTimeState: ChangeRecordDateTimeFieldsState
 

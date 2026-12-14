@@ -116,6 +116,12 @@ class ChangeRecordEditorDelegateImpl @Inject constructor(
         by lazy { MutableLiveData(mode.config.isDeleteButtonVisible) }
     override val statsIconVisibility: LiveData<Boolean>
         by lazy { MutableLiveData(mode.config.isStatisticsButtonVisible) }
+    override val commentFieldVisibility: LiveData<Boolean> by lazy {
+        MutableLiveData<Boolean>().let { initial ->
+            delegateScope.launch { initial.value = prefsInteractor.getShowCommentInput() }
+            initial
+        }
+    }
 
     override val recordState = ChangeRecordEditorState()
     override var dateTimeState = ChangeRecordDateTimeFieldsState(
@@ -201,6 +207,7 @@ class ChangeRecordEditorDelegateImpl @Inject constructor(
     }
 
     override fun onCommentChooserClick() {
+        if (commentFieldVisibility.value != true) return
         onNewChooserState(ChangeRecordChooserState.State.Comment)
     }
 

@@ -4,6 +4,7 @@ import com.example.util.simpletimetracker.core.R
 import com.example.util.simpletimetracker.core.interactor.GetCurrentRecordsDurationInteractor
 import com.example.util.simpletimetracker.core.repo.ResourceRepo
 import com.example.util.simpletimetracker.domain.base.DurationFormat
+import com.example.util.simpletimetracker.domain.prefs.repo.PrefsRepo
 import com.example.util.simpletimetracker.domain.record.model.RecordBase
 import com.example.util.simpletimetracker.domain.record.model.RunningRecord
 import com.example.util.simpletimetracker.domain.recordTag.model.RecordTag
@@ -19,6 +20,7 @@ class RunningRecordViewDataMapper @Inject constructor(
     private val timeMapper: TimeMapper,
     private val goalViewDataMapper: GoalViewDataMapper,
     private val recordTagFullNameMapper: RecordTagFullNameMapper,
+    private val prefsRepo: PrefsRepo,
 ) {
 
     fun map(
@@ -72,7 +74,7 @@ class RunningRecordViewDataMapper @Inject constructor(
             iconId = recordType.icon
                 .let(iconMapper::mapIcon),
             color = colorMapper.mapToColorInt(recordType.color, isDarkTheme),
-            comment = runningRecord.comment,
+            comment = if (prefsRepo.showCommentInput) runningRecord.comment else "",
             nowIconVisible = nowIconVisible,
         )
     }

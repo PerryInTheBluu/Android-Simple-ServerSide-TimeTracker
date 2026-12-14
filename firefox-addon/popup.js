@@ -1,5 +1,12 @@
 const DEFAULT_SERVER_URL = "https://time.ts.piusdischinger.com";
 
+const DEFAULT_POPUP_W = 520;
+const DEFAULT_POPUP_H = 480;
+const MIN_POPUP_W = 360;
+const MAX_POPUP_W = 780;
+const MIN_POPUP_H = 280;
+const MAX_POPUP_H = 590;
+
 const PALETTE = [
   "#EF5350", "#EC407A", "#AB47BC", "#7E57C2", "#5C6BC0",
   "#42A5F5", "#29B6F6", "#26C6DA", "#26A69A", "#66BB6A",
@@ -16,11 +23,15 @@ let state = {
   todayEntries: [],
   todayEntriesDayKey: null,
   current: null,
-  offsetMinutes: 0,
   pendingTagActId: null,
+  tagPickerMode: "start",
+  editingEntryId: null,
   selectedTagIds: new Set(),
   activeTab: "main",
   lastWheelSwitchAt: 0,
+  popupWidth: DEFAULT_POPUP_W,
+  popupHeight: DEFAULT_POPUP_H,
+  showCommentInput: false,
 };
 
 let clockInterval = null;
@@ -28,6 +39,34 @@ let liveMetaState = null;
 
 function el(id) {
   return document.getElementById(id);
+}
+
+function clampPopupSize(w, h) {
+  const numW = Number(w);
+  const numH = Number(h);
+  const width = Math.round(
+    Math.min(MAX_POPUP_W, Math.max(MIN_POPUP_W, Number.isFinite(numW) && numW > 0 ? numW : DEFAULT_POPUP_W))
+  );
+  const height = Math.round(
+    Math.min(MAX_POPUP_H, Math.max(MIN_POPUP_H, Number.isFinite(numH) && numH > 0 ? numH : DEFAULT_POPUP_H))
+  );
+  return { width, height };
+}
+
+function applyPopupSize(w, h) {
+  const clamped = clampPopupSize(w, h);
+  state.popupWidth = clamped.width;
+  state.popupHeight = clamped.height;
+  document.documentElement.style.setProperty("--popup-w", `${clamped.width}px`);
+  document.documentElement.style.setProperty("--popup-h", `${clamped.height}px`);
+}
+
+function persistPopupSize(w, h) {
+  const clamped = clampPopupSize(w, h);
+  browser.storage.local.set({
+    popupWidth: clamped.width,
+    popupHeight: clamped.height,
+  }).catch(() => {});
 }
 
 function activityColor(act) {
@@ -101,6 +140,7 @@ async function fetchTodayEntries() {
   );
   state.todayEntries = Array.isArray(entries) ? entries : [];
   state.todayEntriesDayKey = dayKey;
+  updateRepeatButtonState();
   return state.todayEntries;
 }
 
@@ -134,11 +174,106 @@ function updateClockTick() {
   }
 }
 
+function getRunningActivityId() {
+  return state.current && state.current.running && state.current.entry
+    ? state.current.entry.activity_id
+    : null;
+}
+
+function findLastFinishedEntry(entries, excludeActivityId = null) {
+  if (!Array.isArray(entries) || !entries.length) return null;
+  const actById = new Map(
+    (state.activities || [])
+      .filter((a) => a && !a.deleted_at && !a.archived)
+      .map((a) => [a.id, a])
+  );
+  const nowLimitMs = Date.now() + 60 * 1000;
+  let best = null;
+  let bestEndMs = -1;
+  let bestStartMs = -1;
+  for (const e of entries) {
+    if (!e || e.deleted_at || !e.ended_at || !e.activity_id) continue;
+    if (excludeActivityId && e.activity_id === excludeActivityId) continue;
+    if (!actById.has(e.activity_id)) continue;
+    const endMs = Date.parse(e.ended_at);
+    if (!Number.isFinite(endMs) || endMs > nowLimitMs) continue;
+    const parsedStart = Date.parse(e.started_at);
+    const startMs = Number.isFinite(parsedStart) ? parsedStart : 0;
+    if (endMs > bestEndMs || (endMs === bestEndMs && startMs > bestStartMs)) {
+      bestEndMs = endMs;
+      bestStartMs = startMs;
+      best = e;
+    }
+  }
+  return best;
+}
+
+function updateRepeatButtonState() {
+  const btn = el("repeatLastBtn");
+  if (!btn) return;
+  if (!state.apiToken) {
+    btn.disabled = true;
+    btn.title = "Letzte Aktivität erneut tracken";
+    btn.setAttribute("aria-label", btn.title);
+    return;
+  }
+  btn.disabled = false;
+  const last = findLastFinishedEntry(state.todayEntries, getRunningActivityId());
+  if (last) {
+    const act = (state.activities || []).find((a) => a.id === last.activity_id);
+    const label = (act && act.name) || "Letzte Aktivität";
+    const tags = extractEntryTags(last).map((t) => t.name).join(", ");
+    const fullTitle = tags
+      ? `Letzte Aktivität erneut tracken: ${label} (${tags})`
+      : `Letzte Aktivität erneut tracken: ${label}`;
+    btn.title = fullTitle;
+    btn.setAttribute("aria-label", fullTitle);
+  } else {
+    btn.title = "Letzte Aktivität erneut tracken";
+    btn.setAttribute("aria-label", btn.title);
+  }
+}
+
+async function repeatLastActivity() {
+  if (!state.apiToken) return;
+  showError("");
+  const btn = el("repeatLastBtn");
+  if (btn) btn.disabled = true;
+  try {
+    const excludeId = getRunningActivityId();
+    let last = findLastFinishedEntry(state.todayEntries, excludeId);
+    if (!last) {
+      const now = Date.now();
+      const fromIso = new Date(now - 14 * 24 * 3600 * 1000).toISOString();
+      const toIso = new Date(now + 60 * 1000).toISOString();
+      const older = await apiFetch(
+        `/api/time-entries?from=${encodeURIComponent(fromIso)}&to=${encodeURIComponent(toIso)}`
+      );
+      last = findLastFinishedEntry(older, excludeId);
+    }
+    if (!last) {
+      showError("Keine vorherige Aktivität zum Wiederholen gefunden.");
+      return;
+    }
+    const tagIds = parseEntryTagIds(last.tags);
+    await startActivityWithTags(
+      last.activity_id,
+      tagIds,
+      state.showCommentInput ? (last.comment || "") : ""
+    );
+  } catch (e) {
+    showError(`Wiederholen fehlgeschlagen: ${e.message}`);
+  } finally {
+    updateRepeatButtonState();
+  }
+}
+
 function renderCurrent() {
   const running = Boolean(state.current && state.current.running && state.current.entry);
   el("brandDot").classList.toggle("active", running);
   el("runningView").classList.toggle("hidden", !running);
   el("idleView").classList.toggle("hidden", running);
+  updateRepeatButtonState();
 
   if (clockInterval) {
     clearInterval(clockInterval);
@@ -193,7 +328,18 @@ function renderCurrent() {
     });
   }
 
-  if (entry.comment) {
+  const selectableTags = act ? getPromptTagsForActivity(act) : [];
+  if (selectableTags.length > 0) {
+    const editTagsBtn = document.createElement("button");
+    editTagsBtn.type = "button";
+    editTagsBtn.className = "metaTagEditBtn";
+    editTagsBtn.textContent = stats.activeTags.length > 0 ? "✎ Tags" : "+ Tag";
+    editTagsBtn.title = "Tags des laufenden Timers bearbeiten";
+    editTagsBtn.addEventListener("click", () => openEditRunningTagsModal(act, entry, selectableTags));
+    metaEl.appendChild(editTagsBtn);
+  }
+
+  if (state.showCommentInput && entry.comment) {
     const commentEl = document.createElement("span");
     commentEl.className = "metaComment";
     commentEl.textContent = `· ${entry.comment}`;
@@ -259,8 +405,10 @@ function getTabLists() {
 }
 
 function setActiveTab(tab, persist = true) {
-  state.activeTab = tab === "uni" ? "uni" : "main";
-  if (persist) {
+  const nextTab = tab === "uni" ? "uni" : "main";
+  const changed = state.activeTab !== nextTab;
+  state.activeTab = nextTab;
+  if (persist && changed) {
     browser.storage.local.set({ popupActiveTab: state.activeTab }).catch(() => {});
   }
   renderTiles();
@@ -281,8 +429,7 @@ function renderTiles() {
   }
 
   const lists = getTabLists();
-  const hasUni = lists.uni.length > 0;
-  const effectiveTab = hasUni && state.activeTab === "uni" ? "uni" : "main";
+  const effectiveTab = state.activeTab === "uni" ? "uni" : "main";
 
   const runningActId = state.current && state.current.running && state.current.entry
     ? state.current.entry.activity_id
@@ -290,9 +437,12 @@ function renderTiles() {
   const runningAct = runningActId ? (state.activities || []).find((a) => a.id === runningActId) : null;
   const runningIsUni = runningAct ? isUniActivity(runningAct) : false;
 
-  tabsBar.classList.toggle("hidden", !hasUni);
-  el("tabMainBtn").classList.toggle("active", effectiveTab === "main");
-  el("tabUniBtn").classList.toggle("active", effectiveTab === "uni");
+  tabsBar.classList.remove("hidden");
+  const mainSelected = effectiveTab === "main";
+  const uniSelected = effectiveTab === "uni";
+  el("tabMainBtn").setAttribute("aria-selected", mainSelected ? "true" : "false");
+  el("tabUniBtn").setAttribute("aria-selected", uniSelected ? "true" : "false");
+  grid.setAttribute("aria-labelledby", uniSelected ? "tabUniBtn" : "tabMainBtn");
   el("tabMainDot").classList.toggle("hidden", !(runningActId && !runningIsUni));
   el("tabUniDot").classList.toggle("hidden", !(runningActId && runningIsUni));
 
@@ -301,14 +451,18 @@ function renderTiles() {
   if (!activeList.length) {
     const empty = document.createElement("div");
     empty.className = "muted";
-    empty.textContent = "Keine aktiven Aktivitäten gefunden.";
+    empty.textContent = effectiveTab === "uni"
+      ? "Keine Uni-Aktivitäten gefunden (Kategorie „Uni“)."
+      : "Keine aktiven Aktivitäten gefunden.";
     grid.appendChild(empty);
     return;
   }
 
   for (const act of activeList) {
     const isRunning = runningActId === act.id;
+    const actTags = getPromptTagsForActivity(act);
     const btn = document.createElement("button");
+    btn.type = "button";
     btn.className = `tile${isRunning ? " active" : ""}`;
     btn.style.borderLeftColor = activityColor(act);
     btn.title = isRunning ? "Klick zum Stoppen" : `Starten: ${act.name}`;
@@ -319,7 +473,15 @@ function renderTiles() {
 
     const subEl = document.createElement("div");
     subEl.className = "tileSub";
-    subEl.textContent = isRunning ? "● Läuft (Stopp)" : "Starten";
+    if (isRunning) {
+      subEl.textContent = "● Läuft (Stopp)";
+    } else if (actTags.length > 0) {
+      subEl.textContent = actTags.length <= 2
+        ? actTags.map((t) => t.name).join(" · ")
+        : `${actTags.length} Tags`;
+    } else {
+      subEl.textContent = "Starten";
+    }
 
     btn.appendChild(nameEl);
     btn.appendChild(subEl);
@@ -328,9 +490,18 @@ function renderTiles() {
   }
 }
 
+function applySyncedShowCommentInput(timerState) {
+  if (timerState && typeof timerState.show_comment_input === "boolean") {
+    state.showCommentInput = timerState.show_comment_input;
+    browser.storage.local.set({ showCommentInput: state.showCommentInput }).catch(() => {});
+  }
+}
+
 async function fetchCurrentTimerWithFallback() {
   try {
-    return await apiFetch("/api/timer/current");
+    const cur = await apiFetch("/api/timer/current");
+    applySyncedShowCommentInput(cur);
+    return cur;
   } catch (e) {
     if (!String(e.message).startsWith("404 ")) throw e;
     const entries = await apiFetch("/api/time-entries");
@@ -375,17 +546,23 @@ function extractEntryTags(entry) {
 
   const out = [];
   const seen = new Set();
-  const ids = parseEntryTagIds(trimmed);
-  if (ids.length) {
-    for (const id of ids) {
-      const tag = byId[id];
-      if (!tag) continue;
-      const key = `id:${tag.id}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      out.push({ key, name: tag.name, color: activityColor(tag) });
-    }
-    return out;
+  if (trimmed.startsWith("[")) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          const id = item && typeof item.id === "string" ? item.id : null;
+          if (!id) continue;
+          const tag = byId[id];
+          if (!tag) continue;
+          const key = `id:${tag.id}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          out.push({ key, name: tag.name, color: activityColor(tag) });
+        }
+        return out;
+      }
+    } catch (e) {}
   }
 
   const tokens = trimmed.split(",").map((s) => s.trim()).filter(Boolean);
@@ -456,18 +633,23 @@ function computeTodayBaseStats(currentEntry, dayStartMs, dayEndMs, nowMs) {
 function getPromptTagsForActivity(act) {
   if (!act || !Array.isArray(state.tags) || !state.tags.length) return [];
   const activeTags = state.tags
-    .filter((t) => !t.archived)
+    .filter((t) => t && !t.archived && !t.deleted_at)
     .sort((a, b) => ((a.sort_order ?? 0) - (b.sort_order ?? 0)) || String(a.name || "").localeCompare(String(b.name || "")));
   if (!activeTags.length) return [];
 
   return activeTags.filter((t) => {
     const assigned = Array.isArray(t.activity_ids) ? t.activity_ids : [];
-    return assigned.length === 0 || assigned.includes(act.id);
+    const defaults = Array.isArray(t.default_activity_ids) ? t.default_activity_ids : [];
+    return (assigned.length === 0 && defaults.length === 0) ||
+      assigned.includes(act.id) ||
+      defaults.includes(act.id);
   });
 }
 
 function closeTagPicker() {
   state.pendingTagActId = null;
+  state.tagPickerMode = "start";
+  state.editingEntryId = null;
   state.selectedTagIds = new Set();
   el("tagPickerPanel").classList.add("hidden");
 }
@@ -494,9 +676,15 @@ function renderTagPickerChips(tags) {
       renderTagPickerChips(tags);
     });
     btn.addEventListener("dblclick", () => {
+      const mode = state.tagPickerMode;
       const actId = state.pendingTagActId;
+      const entryId = state.editingEntryId;
       closeTagPicker();
-      if (actId) startActivityWithTags(actId, [tag.id]);
+      if (mode === "edit_running" && entryId) {
+        updateRunningEntryTags(entryId, [tag.id]);
+      } else if (actId) {
+        startActivityWithTags(actId, [tag.id]);
+      }
     });
     box.appendChild(btn);
   }
@@ -504,10 +692,48 @@ function renderTagPickerChips(tags) {
 
 function openTagPicker(act, tags) {
   state.pendingTagActId = act.id;
+  state.tagPickerMode = "start";
+  state.editingEntryId = null;
   state.selectedTagIds = new Set();
   el("tagPickerTitle").textContent = `${act.name}: Welcher Tag?`;
+  el("tagPickerSkipBtn").textContent = "Ohne Tag";
+  el("tagPickerStartBtn").textContent = "▶ Starten";
   renderTagPickerChips(tags);
   el("tagPickerPanel").classList.remove("hidden");
+}
+
+function openEditRunningTagsModal(act, entry, tags) {
+  state.pendingTagActId = act.id;
+  state.tagPickerMode = "edit_running";
+  state.editingEntryId = entry.id;
+  state.selectedTagIds = new Set(parseEntryTagIds(entry.tags));
+  el("tagPickerTitle").textContent = `${act.name}: Tags bearbeiten`;
+  el("tagPickerSkipBtn").textContent = "Ohne Tag";
+  el("tagPickerStartBtn").textContent = "Speichern";
+  renderTagPickerChips(tags);
+  el("tagPickerPanel").classList.remove("hidden");
+}
+
+async function updateRunningEntryTags(entryId, tagIds = []) {
+  showError("");
+  try {
+    const tagsJson = encodeTagIdsForSync(tagIds);
+    const updated = await apiFetch(`/api/time-entries/${encodeURIComponent(entryId)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        tags: tagsJson,
+        updated_at: new Date().toISOString(),
+      }),
+    });
+    if (state.current && state.current.entry && state.current.entry.id === entryId) {
+      state.current.entry.tags = (updated && typeof updated.tags === "string") ? updated.tags : tagsJson;
+    }
+    await fetchTodayEntries().catch(() => {});
+    renderCurrent();
+  } catch (e) {
+    showError(`Tags speichern fehlgeschlagen: ${e.message}`);
+  }
 }
 
 async function handleTileClick(activityId, isRunning) {
@@ -526,19 +752,16 @@ async function handleTileClick(activityId, isRunning) {
   await startActivityWithTags(activityId, []);
 }
 
-async function startActivityWithTags(activityId, tagIds = []) {
+async function startActivityWithTags(activityId, tagIds = [], comment = "") {
   showError("");
   try {
-    const comment = el("commentInput").value.trim();
-    const startedAt = state.offsetMinutes > 0
-      ? new Date(Date.now() - state.offsetMinutes * 60000).toISOString()
-      : new Date().toISOString();
+    const cleanComment = String(comment || "").trim();
+    const startedAt = new Date().toISOString();
     const tagsJson = encodeTagIdsForSync(tagIds);
     const payload = { activity_id: activityId };
-    if (comment) payload.comment = comment;
+    if (cleanComment) payload.comment = cleanComment;
     if (tagsJson) payload.tags = tagsJson;
     if (tagIds.length) payload.tag_ids = tagIds;
-    if (state.offsetMinutes > 0) payload.started_at = startedAt;
     try {
       state.current = await apiFetch("/api/timer/start", {
         method: "POST",
@@ -558,14 +781,12 @@ async function startActivityWithTags(activityId, tagIds = []) {
           started_at: startedAt,
           ended_at: null,
           duration_seconds: 0,
-          comment,
+          comment: cleanComment,
           tags: tagsJson,
         }),
       });
       state.current = { running: true, entry: created };
     }
-    el("commentInput").value = "";
-    setOffset(0);
     renderCurrent();
     renderTiles();
     browser.runtime.sendMessage({ type: "refreshBadge" }).catch(() => {});
@@ -701,11 +922,25 @@ async function loadData() {
     return;
   }
   try {
+    let syncFallbackPromise = null;
+    const getSyncFallback = () => {
+      if (!syncFallbackPromise) {
+        syncFallbackPromise = apiFetch("/api/sync/pull").catch(() => null);
+      }
+      return syncFallbackPromise;
+    };
+
     const [activities, current, tags, categories] = await Promise.all([
       apiFetch("/api/activities"),
       fetchCurrentTimerWithFallback(),
-      apiFetch("/api/tags").catch(() => []),
-      apiFetch("/api/categories").catch(() => []),
+      apiFetch("/api/tags").catch(async () => {
+        const pull = await getSyncFallback();
+        return pull && Array.isArray(pull.tags) ? pull.tags : [];
+      }),
+      apiFetch("/api/categories").catch(async () => {
+        const pull = await getSyncFallback();
+        return pull && Array.isArray(pull.categories) ? pull.categories : [];
+      }),
       fetchTodayEntries().catch(() => {}),
     ]);
     state.activities = Array.isArray(activities) ? activities : [];
@@ -720,14 +955,6 @@ async function loadData() {
     showError(`Verbindung fehlgeschlagen: ${e.message}`);
     renderCurrent();
     renderTiles();
-  }
-}
-
-function setOffset(mins) {
-  state.offsetMinutes = mins;
-  const chips = el("offsetChips").querySelectorAll(".chip");
-  for (const chip of chips) {
-    chip.classList.toggle("active", Number(chip.dataset.offset) === mins);
   }
 }
 
@@ -781,6 +1008,94 @@ async function openDashboardTab() {
   }
 }
 
+function setupResizeHandles() {
+  const handles = document.querySelectorAll(".resizeHandle");
+  let activeDrag = null;
+  let rafId = null;
+
+  for (const handle of handles) {
+    handle.addEventListener("dblclick", (ev) => {
+      ev.preventDefault();
+      applyPopupSize(DEFAULT_POPUP_W, DEFAULT_POPUP_H);
+      persistPopupSize(DEFAULT_POPUP_W, DEFAULT_POPUP_H);
+    });
+
+    handle.addEventListener("pointerdown", (ev) => {
+      if (ev.button !== 0) return;
+      const edge = handle.dataset.resize;
+      if (!edge) return;
+      ev.preventDefault();
+      activeDrag = {
+        edge,
+        pointerId: ev.pointerId,
+        startScreenX: ev.screenX,
+        startScreenY: ev.screenY,
+        startW: state.popupWidth,
+        startH: state.popupHeight,
+        latestW: state.popupWidth,
+        latestH: state.popupHeight,
+      };
+      document.body.classList.add("isResizing");
+      try {
+        handle.setPointerCapture(ev.pointerId);
+      } catch {}
+    });
+
+    handle.addEventListener("pointermove", (ev) => {
+      if (!activeDrag || ev.pointerId !== activeDrag.pointerId) return;
+      const dx = ev.screenX - activeDrag.startScreenX;
+      const dy = ev.screenY - activeDrag.startScreenY;
+      let nextW = activeDrag.startW;
+      let nextH = activeDrag.startH;
+
+      if (activeDrag.edge === "left" || activeDrag.edge === "bottom-left") {
+        nextW = activeDrag.startW - dx;
+      } else if (activeDrag.edge === "right" || activeDrag.edge === "bottom-right") {
+        nextW = activeDrag.startW + dx;
+      }
+
+      if (
+        activeDrag.edge === "bottom" ||
+        activeDrag.edge === "bottom-left" ||
+        activeDrag.edge === "bottom-right"
+      ) {
+        nextH = activeDrag.startH + dy;
+      }
+
+      const clamped = clampPopupSize(nextW, nextH);
+      activeDrag.latestW = clamped.width;
+      activeDrag.latestH = clamped.height;
+
+      if (!rafId) {
+        rafId = requestAnimationFrame(() => {
+          rafId = null;
+          if (activeDrag) {
+            applyPopupSize(activeDrag.latestW, activeDrag.latestH);
+          }
+        });
+      }
+    });
+
+    const finishDrag = (ev) => {
+      if (!activeDrag || ev.pointerId !== activeDrag.pointerId) return;
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      applyPopupSize(activeDrag.latestW, activeDrag.latestH);
+      persistPopupSize(activeDrag.latestW, activeDrag.latestH);
+      document.body.classList.remove("isResizing");
+      try {
+        handle.releasePointerCapture(ev.pointerId);
+      } catch {}
+      activeDrag = null;
+    };
+
+    handle.addEventListener("pointerup", finishDrag);
+    handle.addEventListener("pointercancel", finishDrag);
+  }
+}
+
 async function init() {
   try {
     if (browser.runtime && typeof browser.runtime.getPlatformInfo === "function") {
@@ -798,54 +1113,57 @@ async function init() {
     }
   } catch {}
 
-  const stored = await browser.storage.local.get(["serverUrl", "apiToken", "popupActiveTab"]);
+  const stored = await browser.storage.local.get([
+    "serverUrl",
+    "apiToken",
+    "popupActiveTab",
+    "popupWidth",
+    "popupHeight",
+    "showCommentInput",
+  ]);
+  applyPopupSize(stored.popupWidth, stored.popupHeight);
   state.serverUrl = normalizeBaseUrl(stored.serverUrl);
   state.apiToken = (stored.apiToken || "").trim();
   state.activeTab = stored.popupActiveTab === "uni" ? "uni" : "main";
+  state.showCommentInput = Boolean(stored.showCommentInput);
 
   el("serverUrlInput").value = state.serverUrl;
   el("tokenInput").value = state.apiToken;
 
+  setupResizeHandles();
+
   el("tabMainBtn").addEventListener("click", () => setActiveTab("main"));
   el("tabUniBtn").addEventListener("click", () => setActiveTab("uni"));
 
-  const appRoot = document.querySelector(".app");
-  if (appRoot) {
-    appRoot.addEventListener("wheel", (ev) => {
-      const lists = getTabLists();
-      if (!lists.uni.length) return;
-      if (!el("tagPickerPanel").classList.contains("hidden")) return;
-      if (!el("settingsPanel").classList.contains("hidden")) return;
+  document.addEventListener("wheel", (ev) => {
+    if (!state.apiToken) return;
+    if (!el("tagPickerPanel").classList.contains("hidden")) return;
+    if (!el("settingsPanel").classList.contains("hidden")) return;
 
-      const absY = Math.abs(ev.deltaY);
-      const absX = Math.abs(ev.deltaX);
-      const delta = absX > absY ? ev.deltaX : ev.deltaY;
-      if (Math.abs(delta) < 4) return;
+    ev.preventDefault();
 
-      const grid = el("tilesGrid");
-      if (grid && grid.contains(ev.target) && absY >= absX && grid.scrollHeight > grid.clientHeight + 2) {
-        if (ev.deltaY < 0 && grid.scrollTop > 1) return;
-        if (ev.deltaY > 0 && grid.scrollTop + grid.clientHeight < grid.scrollHeight - 1) return;
-      }
+    const absY = Math.abs(ev.deltaY);
+    const absX = Math.abs(ev.deltaX);
+    const delta = absX > absY ? ev.deltaX : ev.deltaY;
+    if (Math.abs(delta) < 10) return;
 
-      ev.preventDefault();
-      const now = Date.now();
-      if (now - state.lastWheelSwitchAt < 180) return;
-      state.lastWheelSwitchAt = now;
+    const now = Date.now();
+    if (now - state.lastWheelSwitchAt < 260) return;
+    state.lastWheelSwitchAt = now;
 
-      const targetTab = delta > 0 ? "uni" : "main";
-      if (targetTab !== state.activeTab) {
-        setActiveTab(targetTab);
-      }
-    }, { passive: false });
-  }
+    const targetTab = delta > 0 ? "uni" : "main";
+    if (targetTab !== state.activeTab) {
+      setActiveTab(targetTab);
+    }
+  }, { passive: false });
 
+  el("repeatLastBtn").addEventListener("click", repeatLastActivity);
   el("openDashboardBtn").addEventListener("click", openDashboardTab);
   el("refreshBtn").addEventListener("click", loadData);
   el("settingsBtn").addEventListener("click", () => {
     el("settingsPanel").classList.toggle("hidden");
   });
-  el("stopBtn").addEventListener("click", stopTimer);
+  el("stopBtn").addEventListener("click", () => stopTimer(false));
   el("loginBtn").addEventListener("click", loginWithPassword);
   el("saveTokenBtn").addEventListener("click", saveManualToken);
   el("saveDeviceBtn").addEventListener("click", saveDeviceId);
@@ -856,23 +1174,55 @@ async function init() {
     if (ev.target === el("tagPickerPanel")) closeTagPicker();
   });
   el("tagPickerSkipBtn").addEventListener("click", () => {
+    const mode = state.tagPickerMode;
     const actId = state.pendingTagActId;
+    const entryId = state.editingEntryId;
     closeTagPicker();
-    if (actId) startActivityWithTags(actId, []);
+    if (mode === "edit_running" && entryId) {
+      updateRunningEntryTags(entryId, []);
+    } else if (actId) {
+      startActivityWithTags(actId, []);
+    }
   });
   el("tagPickerStartBtn").addEventListener("click", () => {
+    const mode = state.tagPickerMode;
     const actId = state.pendingTagActId;
+    const entryId = state.editingEntryId;
     const tagIds = Array.from(state.selectedTagIds);
     closeTagPicker();
-    if (actId) startActivityWithTags(actId, tagIds);
+    if (mode === "edit_running" && entryId) {
+      updateRunningEntryTags(entryId, tagIds);
+    } else if (actId) {
+      startActivityWithTags(actId, tagIds);
+    }
   });
 
-  const chips = el("offsetChips").querySelectorAll(".chip");
-  for (const chip of chips) {
-    chip.addEventListener("click", () => setOffset(Number(chip.dataset.offset) || 0));
-  }
-
   await loadData();
+  loadVersionFooter();
+}
+
+async function loadVersionFooter() {
+  const footer = el("versionFooter");
+  if (!footer) return;
+  let manifestVer = "";
+  try {
+    manifestVer = (browser.runtime && browser.runtime.getManifest && browser.runtime.getManifest().version) || "";
+  } catch {}
+  const baseLabel = manifestVer ? `Add-on v${manifestVer}` : "Add-on";
+  footer.textContent = baseLabel;
+  try {
+    const res = await fetch(`${normalizeBaseUrl(state.serverUrl)}/dashboard-meta.json`, { cache: "no-store" });
+    if (!res.ok) return;
+    const meta = await res.json();
+    if (meta && meta.updated_at) {
+      const updated = new Date(meta.updated_at).toLocaleString("de-DE", {
+        dateStyle: "short",
+        timeStyle: "short",
+      });
+      const dashVer = meta.version ? ` v${meta.version}` : "";
+      footer.textContent = `${baseLabel} · Dashboard${dashVer}: ${updated}`;
+    }
+  } catch {}
 }
 
 init();

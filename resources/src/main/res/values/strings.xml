@@ -338,6 +338,11 @@ This allows you to see how much time you\'re spending on productive versus unpro
     <string name="settings_sync_status_offline">Offline</string>
     <string name="settings_sync_status_error">Synchronisationsfehler</string>
     <string name="settings_sync_status_not_configured">Nicht konfiguriert</string>
+    <string name="settings_sync_status_update_required">App-Update für Sync erforderlich</string>
+    <string name="settings_sync_update_available">App-Update verfügbar (%1$s)</string>
+    <string name="settings_sync_update_required_banner">App veraltet – Update auf %1$s für Sync nötig</string>
+    <string name="settings_sync_update_required_banner_generic">App veraltet – Update für Sync nötig</string>
+    <string name="settings_sync_update_action">Update</string>
     <string name="settings_sync_conflicts">Konflikte anzeigen</string>
     <string name="settings_sync_conflicts_none">Keine Konflikte aufgezeichnet</string>
     <string name="settings_sync_conflicts_count">%d Konflikte aufgezeichnet</string>

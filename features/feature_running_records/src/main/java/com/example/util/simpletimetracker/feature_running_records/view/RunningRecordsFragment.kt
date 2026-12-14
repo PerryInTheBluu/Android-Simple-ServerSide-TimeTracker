@@ -17,7 +17,6 @@ import com.example.util.simpletimetracker.core.utils.doOnApplyWindowInsetsListen
 import com.example.util.simpletimetracker.core.utils.getNavBarInsetsBottom
 import com.example.util.simpletimetracker.core.utils.updateRunningRecordPreview
 import com.example.util.simpletimetracker.core.viewData.RecordTypeSuggestionType
-import com.example.util.simpletimetracker.domain.notifications.interactor.LocalDataChangedBus
 import com.example.util.simpletimetracker.domain.record.interactor.UpdateRunningRecordsInteractor
 import com.example.util.simpletimetracker.feature_base_adapter.BaseRecyclerAdapter
 import com.example.util.simpletimetracker.feature_base_adapter.ViewHolderType
@@ -122,11 +121,9 @@ class RunningRecordsFragment :
     override fun initUi(): Unit = with(binding) {
         parentFragment?.postponeEnterTransition()
 
-        // Pull to refresh: triggers the debounced sync and stops the
-        // indicator a moment later.
+        // Pull to refresh: triggers an immediate sync without debounce and keeps the spinner visible until done.
         swipeRunningRecordsRefresh.setOnRefreshListener {
-            LocalDataChangedBus.publish()
-            view?.postDelayed({ swipeRunningRecordsRefresh.isRefreshing = false }, REFRESH_INDICATOR_MS)
+            viewModel.onRefresh()
         }
 
         rvRunningRecordsList.apply {
@@ -169,6 +166,7 @@ class RunningRecordsFragment :
     override fun initViewModel() {
         with(viewModel) {
             runningRecords.observe(::onRunningRecordsUpdate)
+            isRefreshing.observe { binding.swipeRunningRecordsRefresh.isRefreshing = it }
             resetScreen.observe { resetScreen() }
             previewUpdate.observe(::onPreviewUpdate)
         }
@@ -217,8 +215,6 @@ class RunningRecordsFragment :
     }
 
     companion object {
-        private const val REFRESH_INDICATOR_MS = 4_000L
-
         fun newInstance(uniMode: Boolean = false) = RunningRecordsFragment().apply {
             arguments = Bundle().apply {
                 putBoolean(RunningRecordsViewModel.ARG_UNI_MODE, uniMode)

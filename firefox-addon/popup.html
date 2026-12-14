@@ -7,6 +7,12 @@
   <link rel="stylesheet" href="popup.css">
 </head>
 <body>
+  <div class="resizeHandle resizeLeft" data-resize="left" title="Kante ziehen zum Ändern der Breite (Doppelklick: Standard)"></div>
+  <div class="resizeHandle resizeRight" data-resize="right" title="Kante ziehen zum Ändern der Breite (Doppelklick: Standard)"></div>
+  <div class="resizeHandle resizeBottom" data-resize="bottom" title="Kante ziehen zum Ändern der Höhe (Doppelklick: Standard)"></div>
+  <div class="resizeHandle resizeCornerBL" data-resize="bottom-left" title="Ecke ziehen zum Ändern der Größe (Doppelklick: Standard)"></div>
+  <div class="resizeHandle resizeCornerBR" data-resize="bottom-right" title="Ecke ziehen zum Ändern der Größe (Doppelklick: Standard)"></div>
+
   <div class="app">
     <header class="header">
       <div class="brand">
@@ -14,11 +20,34 @@
         <span class="brandTitle">Time Tracker</span>
       </div>
       <div class="headerActions">
-        <button id="openDashboardBtn" class="btn btnPrimary" title="Vollständiges Dashboard in neuem Tab öffnen">
-          Dashboard ↗
+        <button id="repeatLastBtn" type="button" class="btn btnIcon" aria-label="Letzte Aktivität erneut tracken" title="Letzte Aktivität erneut tracken">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+            <path d="M3 3v5h5" />
+            <path d="M10 9.5l5 2.5-5 2.5z" fill="currentColor" stroke="none" />
+          </svg>
         </button>
-        <button id="refreshBtn" class="btn btnIcon" title="Aktualisieren">↻</button>
-        <button id="settingsBtn" class="btn btnIcon" title="Verbindung &amp; Login">⚙</button>
+        <button id="openDashboardBtn" type="button" class="btn btnIcon btnPrimary" aria-label="Vollständiges Dashboard in neuem Tab öffnen" title="Vollständiges Dashboard in neuem Tab öffnen">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M14 4h6v6" />
+            <path d="M10 14L20 4" />
+            <path d="M18 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h5" />
+          </svg>
+        </button>
+        <button id="refreshBtn" type="button" class="btn btnIcon" aria-label="Aktualisieren" title="Aktualisieren">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+            <path d="M3 3v5h5" />
+            <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+            <path d="M16 16h5v5" />
+          </svg>
+        </button>
+        <button id="settingsBtn" type="button" class="btn btnIcon" aria-label="Verbindung &amp; Login" title="Verbindung &amp; Login">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.79 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
+          </svg>
+        </button>
       </div>
     </header>
 
@@ -35,24 +64,24 @@
         <input type="text" id="usernameInput" placeholder="Benutzername" autocomplete="username">
         <input type="password" id="passwordInput" placeholder="Passwort" autocomplete="current-password">
       </div>
-      <button id="loginBtn" class="btn btnAccent fullWidth">Anmelden &amp; Token speichern</button>
+      <button id="loginBtn" type="button" class="btn btnAccent fullWidth">Anmelden &amp; Token speichern</button>
 
       <div class="dividerText">oder Bearer-Token direkt einfügen</div>
       <div class="rowToken">
         <input type="password" id="tokenInput" placeholder="API-Token…">
-        <button id="saveTokenBtn" class="btn">Speichern</button>
+        <button id="saveTokenBtn" type="button" class="btn">Speichern</button>
       </div>
 
       <div class="dividerText">YouTube-Tracking (Gerätename für Sync)</div>
       <div class="rowToken">
         <input type="text" id="deviceIdInput" placeholder="z. B. laptop-firefox">
-        <button id="saveDeviceBtn" class="btn">Speichern</button>
+        <button id="saveDeviceBtn" type="button" class="btn">Speichern</button>
       </div>
 
       <div class="dividerText">Erlaubte externe Add-on-IDs (kommagetrennt, * = alle)</div>
       <div class="rowToken">
         <input type="text" id="allowedAddonsInput" placeholder="z. B. yt-counter@example.com">
-        <button id="saveAllowedAddonsBtn" class="btn">Speichern</button>
+        <button id="saveAllowedAddonsBtn" type="button" class="btn">Speichern</button>
       </div>
     </section>
 
@@ -68,7 +97,7 @@
         </div>
         <div class="runningRight">
           <div id="runningClock" class="runningClock">00:00:00</div>
-          <button id="stopBtn" class="btn btnDanger">⏹ Stopp</button>
+          <button id="stopBtn" type="button" class="btn btnDanger">⏹ Stopp</button>
         </div>
       </div>
       <div id="idleView" class="idleView">
@@ -85,43 +114,36 @@
       </div>
       <div id="ytSnoozeRow" class="ytSnoozeRow hidden">
         <span id="ytSnoozeText" class="muted"></span>
-        <button id="clearSnoozeBtn" class="btn btnMini">Aufheben</button>
+        <button id="clearSnoozeBtn" type="button" class="btn btnMini">Aufheben</button>
       </div>
     </section>
 
-    <!-- Tag-Auswahl Overlay (z. B. beim Klick auf Lernen) -->
+    <!-- Tag-Auswahl Overlay (Start oder nachträglich für laufenden Timer) -->
     <div id="tagPickerPanel" class="tagPickerBackdrop hidden">
       <section class="card tagPickerPanel">
         <div class="tagPickerHeader">
           <span id="tagPickerTitle" class="sectionTitle">Tag wählen</span>
-          <button id="tagPickerCancelBtn" class="btn btnMini" title="Abbrechen">✕</button>
+          <button id="tagPickerCancelBtn" type="button" class="btn btnMini" aria-label="Abbrechen" title="Abbrechen">✕</button>
         </div>
         <div id="tagPickerChips" class="tagPickerChips"></div>
         <div class="tagPickerActions">
-          <button id="tagPickerSkipBtn" class="btn">Ohne Tag</button>
-          <button id="tagPickerStartBtn" class="btn btnAccent">▶ Starten</button>
+          <button id="tagPickerSkipBtn" type="button" class="btn">Ohne Tag</button>
+          <button id="tagPickerStartBtn" type="button" class="btn btnAccent">▶ Starten</button>
         </div>
       </section>
     </div>
 
-    <!-- Schnellstart & Kacheln -->
+    <!-- Aktivitäts-Tabs (Alltag / Uni) & Kacheln -->
     <section id="tilesSection" class="tilesSection">
-      <div class="controlsBar">
-        <div class="offsets" id="offsetChips">
-          <button class="chip active" data-offset="0">Sofort</button>
-          <button class="chip" data-offset="5">-5m</button>
-          <button class="chip" data-offset="15">-15m</button>
-          <button class="chip" data-offset="30">-30m</button>
-        </div>
-        <input type="text" id="commentInput" class="commentInput" placeholder="Notiz…">
+      <div id="tileTabsBar" class="tileTabsBar hidden" role="tablist" aria-label="Aktivitäts-Tabs" title="Klick oder Mausrad über mini zum Wechseln">
+        <button id="tabMainBtn" type="button" class="tileTabBtn" role="tab" aria-selected="true" data-tab="main"><span>Alltag</span><span id="tabMainDot" class="tileTabDot hidden"></span></button>
+        <button id="tabUniBtn" type="button" class="tileTabBtn" role="tab" aria-selected="false" data-tab="uni"><span>🎓 Uni</span><span id="tabUniDot" class="tileTabDot hidden"></span></button>
+        <span class="tileTabsHint" title="Mit Mausrad über mini umschalten" aria-hidden="true">⇅</span>
       </div>
-      <div id="tileTabsBar" class="tileTabsBar hidden" title="Klick oder Mausrad im Popup zum Wechseln">
-        <button id="tabMainBtn" class="tileTabBtn active" data-tab="main"><span>Aktivitäten</span><span id="tabMainDot" class="tileTabDot hidden"></span></button>
-        <button id="tabUniBtn" class="tileTabBtn" data-tab="uni"><span>🎓 Uni</span><span id="tabUniDot" class="tileTabDot hidden"></span></button>
-        <span class="tileTabsHint" title="Mit Mausrad im Popup umschalten">⇅</span>
-      </div>
-      <div id="tilesGrid" class="tilesGrid"></div>
+      <div id="tilesGrid" class="tilesGrid" role="tabpanel" aria-labelledby="tabMainBtn"></div>
     </section>
+
+    <footer id="versionFooter" class="versionFooter"></footer>
   </div>
   <script src="popup.js"></script>
 </body>

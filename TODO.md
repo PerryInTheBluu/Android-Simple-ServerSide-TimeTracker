@@ -30,8 +30,8 @@
 - [x] **10. Login in der Release-App (Obtainium) prüfen**
   - Anmeldung in der per Obtainium installierten Release-App funktioniert jetzt (nach dem R8-/Moshi-Fix in `app/proguard-rules.pro`).
 
-- [ ] **11. Firefox Developer Edition Setup für Add-on-Debugging**
-  - Firefox Developer Edition für schnelles lokales Add-on-Testing und Debugging einrichten (z. B. Laden unsignierter Add-ons / `web-ext` oder `about:debugging`).
+- [x] **11. Firefox Developer Edition Setup für Add-on-Debugging**
+  - `/usr/bin/firefox-developer-edition` ist installiert; `scripts/dev-addon.sh` startet Firefox Developer Edition mit Live-Reload + Browser-Konsole (`--profile` für dauerhafte Sessions, `--lint` für Staging-Prüfung), dokumentiert in `firefox-addon/README.md`.
 
-- [ ] **12. Dezenten Versions- und Update-Hinweis im Firefox-Add-on (und Dashboard) einbauen**
-  - Ganz unten beim Herunterscrollen im Firefox-Add-on einen sehr dezenten grauen Hinweis anzeigen, der Version und Zeitpunkt des letzten Dashboard-Updates anzeigt (analog auch für das Web-Dashboard und zukünftige Oberflächen).
+- [x] **12. Dezenten Versions- und Update-Hinweis im Firefox-Add-on (und Dashboard) einbauen**
+  - Ganz unten im Web-Dashboard (`#dashboardVersionFooter`) sowie im Firefox-Add-on (`#versionFooter` in `popup.html` & `options.html`) wird ein dezenter grauer Hinweis mit eigener Version und dem letzten Dashboard-Update (`dashboard-meta.json`, erzeugt von `scripts/deploy-server.sh`) angezeigt.

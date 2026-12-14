@@ -509,7 +509,8 @@ async function runEdgeCaseTests() {
     renderTimerState({ running: false, entry: null });
     assert(!makeEl("runningTimerBar").classList.contains("hide"), "Top banner must stay visible for active fixed-duration entry");
     assert(makeEl("timerStatusLabel").textContent.includes("Läuft bis"), "Status label must display Läuft bis ...");
-    assert(makeEl("timerActivityDisplay").innerHTML.includes("Tags / Bearbeiten"), "Top banner must expose Tags / Bearbeiten button");
+    assert(!makeEl("timerActivityDisplay").innerHTML.includes("Tags / Bearbeiten"), "Top banner must not render separate Tags / Bearbeiten button");
+    assert(makeEl("timerActivityDisplay").innerHTML.includes("openEditEntryModal('future-fixed-1')"), "Top banner must make active activity clickable to open edit modal");
 
     // openEditEntryModal finds CURRENT_TIMER.entry even if not yet in DATA.time_entries
     const liveRun = {
@@ -646,8 +647,179 @@ async function runEdgeCaseTests() {
     console.log("  ✓ Test 14 Passed: Strict activity-specific & general tag filtering matches Android.");
   }
 
+  // TEST 15: Dashboard Repeat Last Distinct, No "[]" Tag, Calendar Dimensions (+50% H & 2x Label W), Side-by-Side Alltag/Uni
+  console.log("\n[Test 15] Repeat Last Distinct, No [] Tag, Calendar Sizing & Responsive Split Tiles...");
+  {
+    const origActs = DATA.activities;
+    const origCats = DATA.categories;
+    const origTags = DATA.tags;
+    const origEntries = DATA.time_entries;
+    const origEvents = DATA.timetable_events;
+    const origDate = CALENDAR_DATE;
+    const origTimer = CURRENT_TIMER;
+    const origCalMode = CALENDAR_VIEW_MODE;
+    const origWidth = makeEl("timerCard").clientWidth;
+
+    DATA.categories = [{ id: "cat-uni-15", name: "Uni", color_id: 4, sort_order: 0 }];
+    const actA = { id: "a15-a", name: "Pause", color_id: 1, sort_order: 0, archived: false, category: "[]" };
+    const actB = { id: "a15-b", name: "Programmieren", color_id: 2, sort_order: 1, archived: false, category: "[]" };
+    const actUni = { id: "a15-u", name: "Werkstoffkunde", color_id: 3, sort_order: 2, archived: false, category: '["cat-uni-15"]' };
+    DATA.activities = [actA, actB, actUni];
+    DATA.tags = [
+      { id: "t15-long", name: "Vorbereitung Klausur", color_id: 5, archived: false, sort_order: 0, activity_ids: [actUni.id] },
+    ];
+    const baseMs = Date.now() - 4 * 3600 * 1000;
+    const iso = (offsetMin) => new Date(baseMs + offsetMin * 60000).toISOString();
+    DATA.time_entries = [
+      { id: "e15-1", activity_id: actB.id, started_at: iso(0), ended_at: iso(30), duration_seconds: 1800, comment: "vorletzte", tags: "[]" },
+      { id: "e15-2", activity_id: actA.id, started_at: iso(30), ended_at: iso(45), duration_seconds: 900, comment: "letzte", tags: "[]" },
+    ];
+
+    // 1. No bogus "[]" tag on untagged entries
+    assert.deepStrictEqual(resolveEntryTags({ tags: "[]" }), [], 'resolveEntryTags("[]") must return []');
+    CALENDAR_DATE = new Date(baseMs);
+    CALENDAR_VIEW_MODE = "day";
+    DATA.timetable_events = [];
+    renderTodayTimeline();
+    const dayHtml = makeEl("dayCalInner").innerHTML;
+    assert(!dayHtml.includes("[]"), "Day calendar must not render [] next to untagged activities");
+    assert(!dayHtml.includes("dayCalPlanLane"), "Day calendar must hide empty Plan lane when day has no timetable events");
+
+    // 2. Height +50% (baseHourHeight=72, CSS max-height: 870px) and tracked lane width = 2x max label
+    assert(html.includes("max-height: 870px"), "Calendar container CSS max-height must be increased by 50% to 870px");
+    const expectedSingle = measureDayCalLabelPx("Werkstoffkunde · Vorbereitung Klausur");
+    const trackedW = computeTrackedSlotWidthPx([], { [actA.id]: actA, [actB.id]: actB, [actUni.id]: actUni });
+    assert.strictEqual(trackedW, Math.max(220, Math.min(540, Math.round(expectedSingle * 2))), "Tracked lane width must be 2x longest activity+tag label");
+    assert(dayHtml.includes("dayCalTrackLane") && dayHtml.includes("width:" + trackedW + "px"), "Day calendar track lane must apply computed 2x width");
+
+    // 3. Repeat last skips currently running activity (vorletzte -> vorvorletzte)
+    CURRENT_TIMER = { running: false, entry: null };
+    assert.strictEqual(findLastFinishedEntry(getRunningActivityId()).id, "e15-2", "When idle, repeat picks latest finished");
+    CURRENT_TIMER = { running: true, entry: { id: "run-15", activity_id: actA.id, started_at: iso(50), ended_at: null } };
+    assert.strictEqual(findLastFinishedEntry(getRunningActivityId()).id, "e15-1", "When Pause is running, repeat walks back past Pause to Programmieren");
+    updateRepeatLastButton();
+    assert.strictEqual(makeEl("repeatLastActBtn").disabled, false);
+    assert(makeEl("repeatLastActBtn").title.includes("Programmieren"), "Repeat button tooltip must name next distinct activity");
+
+    // 4. Side-by-side Alltag + Uni when space allows, tabbed fallback when narrow / Week mode
+    makeEl("timerCard").clientWidth = 760;
+    renderActivityTiles();
+    assert(makeEl("tileTabsBar").classList.contains("hide"), "Wide container must hide tab switcher");
+    assert(makeEl("activityTiles").classList.contains("tilesSplitView"), "Wide container must use split tiles view");
+    const splitHtml = makeEl("activityTiles").innerHTML;
+    assert(splitHtml.includes('data-tile-group="main"') && splitHtml.includes('data-tile-group="uni"'), "Wide container must render Alltag and Uni panes side by side");
+
+    makeEl("timerCard").clientWidth = 340;
+    setCalendarViewMode("week");
+    syncTileSplitLayout();
+    assert(!makeEl("tileTabsBar").classList.contains("hide"), "Narrow / Week container must restore tab switcher");
+    assert(!makeEl("activityTiles").classList.contains("tilesSplitView"), "Narrow / Week container must fall back to tabbed view");
+
+    makeEl("timerCard").clientWidth = origWidth;
+    DATA.activities = origActs;
+    DATA.categories = origCats;
+    DATA.tags = origTags;
+    DATA.time_entries = origEntries;
+    DATA.timetable_events = origEvents;
+    CALENDAR_DATE = origDate;
+    CURRENT_TIMER = origTimer;
+    setCalendarViewMode(origCalMode || "day");
+    render();
+    console.log("  ✓ Test 15 Passed: Repeat Last Distinct, no [] tag, calendar sizing & responsive Alltag/Uni split verified.");
+  }
+
+  // TEST 16: Synced "Notizen beim Aktivitäts-Tracking" Toggle (Default OFF across Dashboard controls & views)
+  console.log("\n[Test 16] Tracking Notes Toggle (Default OFF, hides note controls & entry comments)...");
+  {
+    const origActs = DATA.activities;
+    const origEntries = DATA.time_entries;
+    const origAppSettings = DATA.app_settings;
+    const origTimer = CURRENT_TIMER;
+    const origDate = CALENDAR_DATE;
+    const origStored = localStorage.getItem("tt_tracking_notes_enabled");
+    localStorage.removeItem("tt_tracking_notes_enabled");
+
+    const actNote = { id: "a16-1", name: "Lesen", color_id: 2, sort_order: 0, archived: false };
+    DATA.activities = [actNote];
+    const nowIso = new Date().toISOString();
+    const noteEntry = {
+      id: "e16-note",
+      activity_id: actNote.id,
+      started_at: new Date(Date.now() - 3600000).toISOString(),
+      ended_at: new Date(Date.now() - 1800000).toISOString(),
+      duration_seconds: 1800,
+      comment: "GeheimeTestNotiz",
+      tags: "[]",
+    };
+    DATA.time_entries = [noteEntry];
+    DATA.app_settings = [];
+    CURRENT_TIMER = { running: true, entry: { id: "r16", activity_id: actNote.id, started_at: nowIso, comment: "LaufendeNotiz", tags: "[]" } };
+    CALENDAR_DATE = new Date();
+    CALENDAR_VIEW_MODE = "day";
+
+    assert.strictEqual(isTrackingNotesEnabled(), false, "Tracking notes must default to OFF");
+    render();
+    renderTimerState(CURRENT_TIMER);
+    openHistoryDays.add(localDateStr(new Date()));
+    renderHistoryAccordion();
+
+    for (const id of [
+      "tileCommentInput",
+      "runningCommentInput",
+      "saveRunningCommentBtn",
+      "tagPickerCommentRow",
+      "editEntryCommentRow",
+      "manualAttCommentRow",
+      "notesExplorerCard",
+    ]) {
+      assert(makeEl(id).classList.contains("hide"), id + " must be hidden when tracking notes are OFF");
+    }
+    assert.strictEqual(makeEl("tabBtnNotes").textContent, "📜 Verlauf", "Notes tab must read Verlauf when notes are OFF");
+    assert(!makeEl("timerActivityDisplay").innerHTML.includes("LaufendeNotiz"), "Running banner must hide comment when notes OFF");
+    assert(!makeEl("dayCalInner").innerHTML.includes("GeheimeTestNotiz"), "Day calendar must hide comment when notes OFF");
+    assert(!makeEl("historyAccordionList").innerHTML.includes("GeheimeTestNotiz"), "History must hide comment when notes OFF");
+
+    // Synced app_settings enables notes and displays controls/comments
+    DATA.app_settings = [{ id: "default", prefs: { showCommentInput: true } }];
+    assert.strictEqual(isTrackingNotesEnabled(), true, "Synced showCommentInput=true must enable notes");
+    render();
+    renderTimerState(CURRENT_TIMER);
+    renderHistoryAccordion();
+
+    for (const id of [
+      "tileCommentInput",
+      "runningCommentInput",
+      "saveRunningCommentBtn",
+      "tagPickerCommentRow",
+      "editEntryCommentRow",
+      "manualAttCommentRow",
+      "notesExplorerCard",
+    ]) {
+      assert(!makeEl(id).classList.contains("hide"), id + " must be visible when tracking notes are ON");
+    }
+    assert.strictEqual(makeEl("tabBtnNotes").textContent, "📝 Notizen & Verlauf", "Notes tab must include Notizen when notes ON");
+    assert(makeEl("timerActivityDisplay").innerHTML.includes("LaufendeNotiz"), "Running banner must display comment when notes ON");
+    assert(makeEl("dayCalInner").innerHTML.includes("GeheimeTestNotiz"), "Day calendar must display comment when notes ON");
+    assert(makeEl("historyAccordionList").innerHTML.includes("GeheimeTestNotiz"), "History must display comment when notes ON");
+
+    await onTrackingNotesToggleChange(false);
+    assert.strictEqual(isTrackingNotesEnabled(), false, "Toggling notes OFF must immediately disable notes");
+    assert(makeEl("tileCommentInput").classList.contains("hide"), "Toggling notes OFF must hide comment input");
+
+    openHistoryDays.delete(localDateStr(new Date()));
+    if (origStored) localStorage.setItem("tt_tracking_notes_enabled", origStored);
+    else localStorage.removeItem("tt_tracking_notes_enabled");
+    DATA.activities = origActs;
+    DATA.time_entries = origEntries;
+    DATA.app_settings = origAppSettings;
+    CURRENT_TIMER = origTimer;
+    CALENDAR_DATE = origDate;
+    render();
+    console.log("  ✓ Test 16 Passed: Tracking notes toggle (default OFF) syncs and hides all note UI & comments.");
+  }
+
   console.log("\n=================================================");
-  console.log("ALL 14 EDGE CASE TESTS PASSED SUCCESSFULLY!");
+  console.log("ALL 16 EDGE CASE TESTS PASSED SUCCESSFULLY!");
   console.log("=================================================");
 }
 

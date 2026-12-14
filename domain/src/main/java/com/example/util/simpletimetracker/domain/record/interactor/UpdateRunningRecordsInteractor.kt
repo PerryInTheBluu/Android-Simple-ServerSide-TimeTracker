@@ -36,6 +36,7 @@ class UpdateRunningRecordsInteractor @Inject constructor() {
         val timerTotal: String,
         val goalTimes: List<GoalTime>,
         val additionalData: AdditionalData?,
+        val updateTotalDuration: Boolean = false,
     )
 
     data class GoalTime(

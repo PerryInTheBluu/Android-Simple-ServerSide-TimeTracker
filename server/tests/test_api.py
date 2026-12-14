@@ -1828,5 +1828,284 @@ def test_youtube_popup_backdate_switch_from_lernen_and_site_usage():
     assert 3295 <= stopped_lernen["duration_seconds"] <= 3305
 
 
+def test_sync_push_ignores_stale_running_update_and_closes_superseded_running():
+    from datetime import timedelta
+    from app.api import utcnow
+
+    client = TestClient(app)
+    token = create_isolated_user("stale-running-update-user")
+
+    act_a = client.post(
+        "/api/activities",
+        json={"name": "Lernen", "color": "", "color_id": 1, "icon": "book"},
+        headers=auth_headers(token),
+    ).json()
+    act_b = client.post(
+        "/api/activities",
+        json={"name": "Pause", "color": "", "color_id": 2, "icon": "coffee"},
+        headers=auth_headers(token),
+    ).json()
+
+    now = utcnow()
+    t_start_old = (now - timedelta(minutes=50)).isoformat()
+    t_mid_start = (now - timedelta(minutes=20)).isoformat()
+    t_mid_end = (now - timedelta(minutes=10)).isoformat()
+
+    # 1. Device A pushes an open running timer
+    r1 = push_item(
+        client,
+        token,
+        "time_entry",
+        {
+            "id": "run-old-1",
+            "activity_id": act_a["id"],
+            "started_at": t_start_old,
+            "ended_at": None,
+            "duration_seconds": 0,
+            "updated_at": (now - timedelta(minutes=49)).isoformat(),
+        },
+    )
+    assert r1["applied"] == 1
+
+    # 2. Device B pushes a newer finished entry (multitasking off by default)
+    r2 = push_item(
+        client,
+        token,
+        "time_entry",
+        {
+            "id": "fin-newer-1",
+            "activity_id": act_b["id"],
+            "started_at": t_mid_start,
+            "ended_at": t_mid_end,
+            "duration_seconds": 600,
+            "updated_at": (now - timedelta(minutes=9)).isoformat(),
+        },
+    )
+    assert r2["applied"] == 1
+
+    entries_after_fin = {
+        e["id"]: e for e in client.get("/api/time-entries", headers=auth_headers(token)).json()
+    }
+    assert entries_after_fin["run-old-1"]["ended_at"] is not None
+
+    # 3. Stale/offline Device A re-pushes run-old-1 as still running with a newer updated_at
+    r3 = push_item(
+        client,
+        token,
+        "time_entry",
+        {
+            "id": "run-old-1",
+            "activity_id": act_a["id"],
+            "started_at": t_start_old,
+            "ended_at": None,
+            "duration_seconds": 0,
+            "updated_at": now.isoformat(),
+        },
+    )
+    assert any(
+        c["id"] == "run-old-1" and c["resolution"] == "stale_running_ignored"
+        for c in r3["conflicts"]
+    )
+    entries_after_stale = {
+        e["id"]: e for e in client.get("/api/time-entries", headers=auth_headers(token)).json()
+    }
+    assert entries_after_stale["run-old-1"]["ended_at"] is not None
+    assert client.get("/api/timer/current", headers=auth_headers(token)).json()["running"] is False
+
+
+def test_sync_pull_includes_active_running_entries_snapshot():
+    from datetime import timedelta
+    from app.api import utcnow
+
+    client = TestClient(app)
+    token = create_isolated_user("pull-active-snapshot-user")
+
+    act = client.post(
+        "/api/activities",
+        json={"name": "Tinkering", "color": "", "color_id": 3, "icon": "wrench"},
+        headers=auth_headers(token),
+    ).json()
+
+    now = utcnow()
+    r1 = push_item(
+        client,
+        token,
+        "time_entry",
+        {
+            "id": "run-snap-1",
+            "activity_id": act["id"],
+            "started_at": (now - timedelta(minutes=15)).isoformat(),
+            "ended_at": None,
+            "duration_seconds": 0,
+            "updated_at": (now - timedelta(minutes=14)).isoformat(),
+        },
+    )
+    assert r1["applied"] == 1
+
+    # Incremental pull after updated_at still includes active_running_entries snapshot
+    pull_inc = client.get(
+        "/api/sync/pull",
+        params={"since": (now - timedelta(minutes=1)).isoformat()},
+        headers=auth_headers(token),
+    ).json()
+    assert [e["id"] for e in pull_inc["active_running_entries"]] == ["run-snap-1"]
+
+    # After stopping on server, active_running_entries becomes empty
+    stop_res = client.post(
+        "/api/timer/stop",
+        json={"activity_id": act["id"]},
+        headers=auth_headers(token),
+    )
+    assert stop_res.status_code == 200
+    pull_after_stop = client.get(
+        "/api/sync/pull",
+        params={"since": now.isoformat()},
+        headers=auth_headers(token),
+    ).json()
+    assert pull_after_stop["active_running_entries"] == []
+
+
+def test_sync_pull_reports_client_outdated_from_android_latest_meta(tmp_path):
+    import json
+    from app.config import Config
+
+    meta_file = tmp_path / "android_latest.json"
+    meta_file.write_text(
+        json.dumps(
+            {
+                "versionName": "1.62.9",
+                "versionCode": 165,
+                "apkUrl": "https://updates.ts.piusdischinger.com/android/timetracker/timetracker-1.62.9-release.apk",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    client = TestClient(app)
+    token = create_isolated_user("compat-meta-user")
+    orig_meta_file = Config.ANDROID_LATEST_META_FILE
+    Config.ANDROID_LATEST_META_FILE = str(meta_file)
+    try:
+        old_headers = {
+            **auth_headers(token),
+            "X-Client-Platform": "android",
+            "X-Client-Version-Code": "161",
+            "X-Sync-Protocol-Version": "2",
+        }
+        res_old = client.get("/api/sync/pull", headers=old_headers)
+        assert res_old.status_code == 200, res_old.text
+        assert res_old.headers["X-Client-Outdated"] == "true"
+        assert res_old.headers["X-Update-Required"] == "false"
+        compat_old = res_old.json()["client_compatibility"]
+        assert compat_old["client_outdated"] is True
+        assert compat_old["update_required"] is False
+        assert compat_old["latest_android_version_code"] == 165
+        assert compat_old["latest_android_version_name"] == "1.62.9"
+
+        cur_headers = {
+            **auth_headers(token),
+            "X-Client-Platform": "android",
+            "X-Client-Version-Code": "165",
+            "X-Sync-Protocol-Version": "2",
+        }
+        res_cur = client.get("/api/sync/pull", headers=cur_headers)
+        assert res_cur.status_code == 200, res_cur.text
+        assert res_cur.headers["X-Client-Outdated"] == "false"
+        assert res_cur.headers["X-Update-Required"] == "false"
+        compat_cur = res_cur.json()["client_compatibility"]
+        assert compat_cur["client_outdated"] is False
+        assert compat_cur["update_required"] is False
+
+        version_res = client.get("/api/version", headers=old_headers)
+        assert version_res.status_code == 200
+        assert version_res.json()["client_outdated"] is True
+    finally:
+        Config.ANDROID_LATEST_META_FILE = orig_meta_file
+
+
+def test_sync_push_blocks_writes_when_update_required():
+    from app.api import utcnow
+    from app.config import Config
+
+    client = TestClient(app)
+    token = create_isolated_user("compat-block-user")
+    orig_min_proto = Config.MIN_SYNC_PROTOCOL_VERSION
+    Config.MIN_SYNC_PROTOCOL_VERSION = 3
+    try:
+        headers = {
+            **auth_headers(token),
+            "X-Client-Platform": "android",
+            "X-Client-Version-Code": "161",
+            "X-Sync-Protocol-Version": "2",
+        }
+        push_res = client.post(
+            "/api/sync/push",
+            json={
+                "items": [
+                    {
+                        "entity_type": "activity",
+                        "data": {
+                            "id": "blocked-act-1",
+                            "name": "ShouldNotBeApplied",
+                            "color": "",
+                            "color_id": 1,
+                            "icon": "book",
+                            "updated_at": utcnow().isoformat(),
+                        },
+                    }
+                ]
+            },
+            headers=headers,
+        )
+        assert push_res.status_code == 200, push_res.text
+        assert push_res.headers["X-Client-Outdated"] == "true"
+        assert push_res.headers["X-Update-Required"] == "true"
+        body = push_res.json()
+        assert body["applied"] == 0
+        assert body["client_compatibility"]["update_required"] is True
+
+        acts = client.get("/api/activities", headers=auth_headers(token)).json()
+        assert not any(a["id"] == "blocked-act-1" for a in acts)
+    finally:
+        Config.MIN_SYNC_PROTOCOL_VERSION = orig_min_proto
+
+
+def test_show_comment_input_preference_sync_and_timer_current():
+    client = TestClient(app)
+    token = create_isolated_user("comment-pref-user")
+    headers = auth_headers(token)
+
+    cur_default = client.get("/api/timer/current", headers=headers)
+    assert cur_default.status_code == 200
+    assert cur_default.json()["show_comment_input"] is False
+
+    patch_on = client.patch(
+        "/api/app-settings/prefs",
+        json={"prefs": {"showCommentInput": True}},
+        headers=headers,
+    )
+    assert patch_on.status_code == 200, patch_on.text
+    assert patch_on.json()["prefs"]["showCommentInput"] is True
+
+    cur_on = client.get("/api/timer/current", headers=headers)
+    assert cur_on.status_code == 200
+    assert cur_on.json()["show_comment_input"] is True
+
+    pull_on = client.get("/api/sync/pull", headers=headers)
+    assert pull_on.status_code == 200
+    app_settings = pull_on.json()["app_settings"]
+    assert any(s.get("id") == "default" and s.get("prefs", {}).get("showCommentInput") is True for s in app_settings)
+
+    patch_off = client.patch(
+        "/api/app-settings/prefs",
+        json={"prefs": {"showCommentInput": False}},
+        headers=headers,
+    )
+    assert patch_off.status_code == 200
+    assert client.get("/api/timer/current", headers=headers).json()["show_comment_input"] is False
+
+
+
+
 
 

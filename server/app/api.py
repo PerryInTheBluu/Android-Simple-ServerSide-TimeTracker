@@ -3,9 +3,10 @@ import csv
 import difflib
 import io
 import json
+import os
 import re
 from datetime import datetime, timedelta, timezone
-from typing import Optional
+from typing import Any, Optional
 
 from fastapi import (
     APIRouter,
@@ -19,7 +20,7 @@ from fastapi import (
     WebSocketDisconnect,
 )
 from pydantic import BaseModel, Field
-from sqlalchemy import func
+from sqlalchemy import and_, func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -79,6 +80,119 @@ def parse_dt(value: str) -> datetime:
         return datetime.fromisoformat(value)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=f"Invalid datetime: {value}") from exc
+
+
+_ANDROID_META_CACHE: dict[str, object] = {"path": None, "mtime": None, "value": None}
+
+
+def _parse_int_header(raw: Optional[str], default: int) -> int:
+    if raw is None:
+        return default
+    try:
+        return int(str(raw).strip())
+    except (TypeError, ValueError):
+        return default
+
+
+def _load_latest_android_meta() -> tuple[int, str, str]:
+    default_code = int(Config.LATEST_ANDROID_VERSION_CODE or 0)
+    default_name = str(Config.LATEST_ANDROID_VERSION_NAME or "")
+    default_url = str(Config.ANDROID_UPDATE_URL or "")
+    meta_path = Config.ANDROID_LATEST_META_FILE
+    if not meta_path or not os.path.isfile(meta_path):
+        return default_code, default_name, default_url
+
+    try:
+        mtime = os.path.getmtime(meta_path)
+        if (
+            _ANDROID_META_CACHE["path"] == meta_path
+            and _ANDROID_META_CACHE["mtime"] == mtime
+            and _ANDROID_META_CACHE["value"] is not None
+        ):
+            return _ANDROID_META_CACHE["value"]  # type: ignore[return-value]
+
+        with open(meta_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if not isinstance(data, dict):
+            return default_code, default_name, default_url
+
+        try:
+            code = int(data.get("versionCode") or default_code)
+        except (TypeError, ValueError):
+            code = default_code
+        name = str(data.get("versionName") or default_name).strip()
+        url = str(data.get("updateUrl") or default_url).strip()
+        value = (code, name, url)
+        _ANDROID_META_CACHE["path"] = meta_path
+        _ANDROID_META_CACHE["mtime"] = mtime
+        _ANDROID_META_CACHE["value"] = value
+        return value
+    except Exception:
+        return default_code, default_name, default_url
+
+
+def _build_client_compatibility(request: Request) -> dict:
+    platform = (request.headers.get("x-client-platform") or "").strip().lower()
+    raw_version_code = request.headers.get("x-client-version-code")
+    raw_protocol = request.headers.get("x-sync-protocol-version")
+
+    client_version_code = _parse_int_header(raw_version_code, 0)
+    client_protocol = _parse_int_header(raw_protocol, 1)
+
+    min_protocol = int(Config.MIN_SYNC_PROTOCOL_VERSION or 1)
+    min_android_code = int(Config.MIN_ANDROID_VERSION_CODE or 0)
+    latest_code, latest_name, update_url = _load_latest_android_meta()
+
+    # Older clients omit X-Sync-Protocol-Version and speak protocol v1; when
+    # min_sync_protocol_version stays 1 they continue syncing normally, while
+    # bumping MIN_SYNC_PROTOCOL_VERSION > 1 flags/blocks them safely.
+    protocol_too_old = (
+        client_protocol < min_protocol
+        if (raw_protocol is not None or min_protocol > 1)
+        else False
+    )
+    android_too_old = (
+        platform == "android"
+        and min_android_code > 0
+        and client_version_code > 0
+        and client_version_code < min_android_code
+    )
+    update_required = bool(protocol_too_old or android_too_old)
+    client_outdated = bool(
+        update_required
+        or (
+            platform == "android"
+            and latest_code > 0
+            and client_version_code > 0
+            and client_version_code < latest_code
+        )
+    )
+    if update_required:
+        message = (
+            f"Sync benötigt App-Update ({latest_name})"
+            if latest_name
+            else "Sync benötigt ein App-Update"
+        )
+    else:
+        message = ""
+
+    return {
+        "sync_protocol_version": Config.SYNC_PROTOCOL_VERSION,
+        "min_sync_protocol_version": min_protocol,
+        "min_android_version_code": min_android_code,
+        "latest_android_version_code": latest_code,
+        "latest_android_version_name": latest_name,
+        "update_url": update_url,
+        "client_outdated": client_outdated,
+        "update_required": update_required,
+        "message": message,
+    }
+
+
+def _set_compatibility_headers(response: Response, compat: dict) -> None:
+    response.headers["X-Sync-Protocol-Version"] = str(compat["sync_protocol_version"])
+    response.headers["X-Client-Outdated"] = "true" if compat["client_outdated"] else "false"
+    response.headers["X-Update-Required"] = "true" if compat["update_required"] else "false"
 
 
 # ---------------------------------------------------------------------------
@@ -1225,13 +1339,75 @@ def get_current_timer(db: Session = Depends(get_db), user_id: str = Depends(requ
             "has_active_fixed_entry": active_fixed is not None,
             "active_fixed_entry_ends_at": iso(active_fixed.ended_at) if active_fixed else None,
             "fixed_entry": fixed_data,
+            "show_comment_input": _get_user_show_comment_input(db, user_id),
         }
     activity = db.query(Activity).filter(Activity.id == running.activity_id, Activity.user_id == user_id).first()
     data = entry_out(running)
     data["activity"] = activity_out(activity) if activity else None
     started = _aware(running.started_at)
     data["duration_seconds"] = max(0, int((now - started).total_seconds()))
-    return {"running": True, "entry": data, "has_active_fixed_entry": False, "fixed_entry": None}
+    return {
+        "running": True,
+        "entry": data,
+        "has_active_fixed_entry": False,
+        "fixed_entry": None,
+        "show_comment_input": _get_user_show_comment_input(db, user_id),
+    }
+
+
+class AppSettingsPrefsPatch(BaseModel):
+    prefs: dict[str, Any] = Field(default_factory=dict)
+
+
+@api_router.patch("/app-settings/prefs")
+def patch_app_settings_prefs(
+    body: AppSettingsPrefsPatch,
+    db: Session = Depends(get_db),
+    user_id: str = Depends(require_user),
+):
+    if not isinstance(body.prefs, dict) or len(body.prefs) > 50:
+        raise HTTPException(status_code=400, detail="Invalid prefs payload")
+    now = utcnow()
+    row = (
+        db.query(SyncAppConfig)
+        .filter(
+            SyncAppConfig.user_id == user_id,
+            SyncAppConfig.entity_type == "app_settings",
+            SyncAppConfig.id == "default",
+        )
+        .first()
+    )
+    payload: dict[str, Any] = {}
+    if row is not None and row.deleted_at is None and row.data:
+        try:
+            loaded = json.loads(row.data)
+            if isinstance(loaded, dict):
+                payload = loaded
+        except Exception:
+            payload = {}
+    prefs_map = payload.get("prefs")
+    if not isinstance(prefs_map, dict):
+        prefs_map = {}
+    prefs_map.update(body.prefs)
+    payload["id"] = "default"
+    payload["prefs"] = prefs_map
+    serialized = json.dumps(payload, sort_keys=True)
+    if row is None:
+        row = SyncAppConfig(
+            id="default",
+            user_id=user_id,
+            entity_type="app_settings",
+            data=serialized,
+            created_at=now,
+            updated_at=now,
+        )
+        db.add(row)
+    else:
+        row.data = serialized
+        row.deleted_at = None
+        row.updated_at = now
+    db.commit()
+    return {"prefs": prefs_map, "updated_at": iso(row.updated_at)}
 
 
 def get_tracking_status(db: Session, user_id: str) -> dict:
@@ -1797,6 +1973,146 @@ CONFIG_TYPES = (
 )
 
 
+def _get_user_app_setting_bool(
+    db: Session,
+    user_id: str,
+    key: str,
+    default: bool = False,
+    config_map: dict[tuple[str, str], SyncAppConfig] | None = None,
+) -> bool:
+    row = config_map.get(("app_settings", "default")) if config_map is not None else None
+    if row is None:
+        row = (
+            db.query(SyncAppConfig)
+            .filter(
+                SyncAppConfig.user_id == user_id,
+                SyncAppConfig.entity_type == "app_settings",
+                SyncAppConfig.id == "default",
+                SyncAppConfig.deleted_at.is_(None),
+            )
+            .first()
+        )
+    if row is None or row.deleted_at is not None:
+        return default
+    try:
+        payload = json.loads(row.data)
+        val = (payload.get("prefs") or {}).get(key, default)
+        return default if val is None else bool(val)
+    except Exception:
+        return default
+
+
+def _get_user_allow_multitasking(
+    db: Session,
+    user_id: str,
+    config_map: dict[tuple[str, str], SyncAppConfig] | None = None,
+) -> bool:
+    return _get_user_app_setting_bool(
+        db=db,
+        user_id=user_id,
+        key="allowMultitasking",
+        default=False,
+        config_map=config_map,
+    )
+
+
+def _get_user_show_comment_input(
+    db: Session,
+    user_id: str,
+    config_map: dict[tuple[str, str], SyncAppConfig] | None = None,
+) -> bool:
+    return _get_user_app_setting_bool(
+        db=db,
+        user_id=user_id,
+        key="showCommentInput",
+        default=False,
+        config_map=config_map,
+    )
+
+
+def _has_newer_entry_than(
+    db: Session,
+    entries_map: dict[str, TimeEntry],
+    user_id: str,
+    incoming_started: datetime,
+    exclude_id: str,
+) -> bool:
+    incoming_dt = _aware(incoming_started)
+    has_newer_db = (
+        db.query(TimeEntry.id)
+        .filter(
+            TimeEntry.user_id == user_id,
+            TimeEntry.deleted_at.is_(None),
+            TimeEntry.id != exclude_id,
+            or_(
+                TimeEntry.started_at > incoming_dt,
+                and_(TimeEntry.ended_at.is_not(None), TimeEntry.ended_at > incoming_dt),
+            ),
+        )
+        .first()
+        is not None
+    )
+    if has_newer_db:
+        return True
+    return any(
+        e.user_id == user_id
+        and e.deleted_at is None
+        and e.id != exclude_id
+        and (
+            _aware(e.started_at) > incoming_dt
+            or (e.ended_at is not None and _aware(e.ended_at) > incoming_dt)
+        )
+        for e in entries_map.values()
+    )
+
+
+def _close_other_running_entries(
+    db: Session,
+    entries_map: dict[str, TimeEntry],
+    user_id: str,
+    cutoff_dt: datetime,
+    exclude_id: str,
+    incoming_ended: datetime | None = None,
+) -> None:
+    other_running = {
+        e.id: e
+        for e in (
+            db.query(TimeEntry)
+            .filter(
+                TimeEntry.user_id == user_id,
+                TimeEntry.ended_at.is_(None),
+                TimeEntry.deleted_at.is_(None),
+                TimeEntry.id != exclude_id,
+            )
+            .all()
+        )
+    }
+    for mem_entry in entries_map.values():
+        if (
+            mem_entry.user_id == user_id
+            and mem_entry.ended_at is None
+            and mem_entry.deleted_at is None
+            and mem_entry.id != exclude_id
+        ):
+            other_running[mem_entry.id] = mem_entry
+
+    now_sync = utcnow()
+    cutoff_aware = _aware(cutoff_dt)
+    end_aware = _aware(incoming_ended) if incoming_ended is not None else None
+    for other in other_running.values():
+        o_start = _aware(other.started_at)
+        if end_aware is not None and o_start >= end_aware:
+            # Running timer started after this finished record ended — keep it active.
+            continue
+        if o_start < cutoff_aware:
+            other.ended_at = cutoff_aware
+            other.duration_seconds = max(0, int((cutoff_aware - o_start).total_seconds()))
+        else:
+            other.deleted_at = now_sync
+        other.updated_at = now_sync
+        other.sync_status = "synced"
+
+
 def is_resurrection(existing, incoming_deleted) -> bool:
     """A non tombstone push can not bring a deleted entity back.
 
@@ -1812,7 +2128,23 @@ def is_resurrection(existing, incoming_deleted) -> bool:
 
 
 @api_router.post("/sync/push")
-def sync_push(body: SyncPushRequest, db: Session = Depends(get_db), user_id: str = Depends(require_user)):
+def sync_push(
+    body: SyncPushRequest,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+    user_id: str = Depends(require_user),
+):
+    compat = _build_client_compatibility(request)
+    _set_compatibility_headers(response, compat)
+    if compat["update_required"]:
+        return {
+            "applied": 0,
+            "conflicts": [],
+            "server_time": iso(utcnow()),
+            "client_compatibility": compat,
+        }
+
     applied = 0
     conflicts = []
 
@@ -1859,6 +2191,8 @@ def sync_push(body: SyncPushRequest, db: Session = Depends(get_db), user_id: str
         )
         for row in existing_act_rows:
             active_finished_by_act.setdefault(row.activity_id, []).append(row)
+
+    allow_multitasking = _get_user_allow_multitasking(db, user_id, config_map)
 
     for item in body.items:
         data = item.data
@@ -1962,61 +2296,19 @@ def sync_push(body: SyncPushRequest, db: Session = Depends(get_db), user_id: str
                     entries_map[data["id"]] = tomb_entry
                     conflicts.append({"entity_type": entity_type, "id": data["id"], "resolution": "tombstone_kept"})
                     continue
-                if incoming_ended is None:
-                    has_newer_db = (
-                        db.query(TimeEntry.id)
-                        .filter(
-                            TimeEntry.user_id == user_id,
-                            TimeEntry.deleted_at.is_(None),
-                            TimeEntry.started_at > incoming_started,
-                        )
-                        .first()
-                        is not None
-                    )
-                    has_newer_mem = any(
-                        e.user_id == user_id
-                        and e.deleted_at is None
-                        and _aware(e.started_at) > _aware(incoming_started)
-                        for e in entries_map.values()
-                    )
-                    if has_newer_db or has_newer_mem:
+                if incoming_ended is None and not allow_multitasking:
+                    if _has_newer_entry_than(db, entries_map, user_id, incoming_started, data["id"]):
                         conflicts.append(
                             {"entity_type": entity_type, "id": data["id"], "resolution": "stale_running_ignored"}
                         )
                         continue
-                    other_running = {
-                        e.id: e
-                        for e in (
-                            db.query(TimeEntry)
-                            .filter(
-                                TimeEntry.user_id == user_id,
-                                TimeEntry.ended_at.is_(None),
-                                TimeEntry.deleted_at.is_(None),
-                                TimeEntry.id != data["id"],
-                            )
-                            .all()
-                        )
-                    }
-                    for mem_entry in entries_map.values():
-                        if (
-                            mem_entry.user_id == user_id
-                            and mem_entry.ended_at is None
-                            and mem_entry.deleted_at is None
-                            and mem_entry.id != data["id"]
-                        ):
-                            other_running[mem_entry.id] = mem_entry
-                    now_sync = utcnow()
-                    for other in other_running.values():
-                        o_start = _aware(other.started_at)
-                        if o_start < _aware(incoming_started):
-                            other.ended_at = incoming_started
-                            other.duration_seconds = max(
-                                0, int((_aware(incoming_started) - o_start).total_seconds())
-                            )
-                        else:
-                            other.deleted_at = now_sync
-                        other.updated_at = now_sync
-                        other.sync_status = "synced"
+                    _close_other_running_entries(
+                        db, entries_map, user_id, incoming_started, data["id"], incoming_ended=None
+                    )
+                elif incoming_ended is not None and not allow_multitasking:
+                    _close_other_running_entries(
+                        db, entries_map, user_id, incoming_started, data["id"], incoming_ended=incoming_ended
+                    )
                 new_entry = TimeEntry(
                     id=data["id"],
                     user_id=user_id,
@@ -2047,22 +2339,43 @@ def sync_push(body: SyncPushRequest, db: Session = Depends(get_db), user_id: str
                     conflicts.append({"entity_type": entity_type, "id": data["id"], "resolution": "server_kept_newer"})
             elif is_resurrection(existing, incoming_deleted):
                 conflicts.append({"entity_type": entity_type, "id": data["id"], "resolution": "tombstone_kept"})
-            elif incoming_updated >= _aware(existing.updated_at):
+            else:
                 upd_started = parse_dt(data["started_at"])
                 upd_ended = parse_dt(data["ended_at"]) if data.get("ended_at") else None
-                existing.activity_id = data["activity_id"]
-                existing.parent_activity_ids = data.get("parent_activity_ids", "")
-                existing.started_at = upd_started
-                existing.ended_at = upd_ended
-                existing.duration_seconds = _compute_duration_seconds(upd_started, upd_ended, data.get("duration_seconds", 0))
-                existing.comment = data.get("comment", "")
-                existing.tags = data.get("tags", "")
-                existing.deleted_at = incoming_deleted
-                existing.updated_at = incoming_updated
-                existing.sync_status = "synced"
-                applied += 1
-            else:
-                conflicts.append({"entity_type": entity_type, "id": data["id"], "resolution": "server_kept_newer"})
+                if upd_ended is None and not allow_multitasking and _has_newer_entry_than(
+                    db, entries_map, user_id, upd_started, data["id"]
+                ):
+                    if existing.ended_at is None and existing.deleted_at is None:
+                        now_sync = utcnow()
+                        existing.deleted_at = now_sync
+                        existing.updated_at = now_sync
+                        existing.sync_status = "synced"
+                    conflicts.append(
+                        {"entity_type": entity_type, "id": data["id"], "resolution": "stale_running_ignored"}
+                    )
+                    continue
+                if incoming_updated >= _aware(existing.updated_at):
+                    if upd_ended is None and not allow_multitasking:
+                        _close_other_running_entries(
+                            db, entries_map, user_id, upd_started, data["id"], incoming_ended=None
+                        )
+                    elif upd_ended is not None and not allow_multitasking:
+                        _close_other_running_entries(
+                            db, entries_map, user_id, upd_started, data["id"], incoming_ended=upd_ended
+                        )
+                    existing.activity_id = data["activity_id"]
+                    existing.parent_activity_ids = data.get("parent_activity_ids", "")
+                    existing.started_at = upd_started
+                    existing.ended_at = upd_ended
+                    existing.duration_seconds = _compute_duration_seconds(upd_started, upd_ended, data.get("duration_seconds", 0))
+                    existing.comment = data.get("comment", "")
+                    existing.tags = data.get("tags", "")
+                    existing.deleted_at = incoming_deleted
+                    existing.updated_at = incoming_updated
+                    existing.sync_status = "synced"
+                    applied += 1
+                else:
+                    conflicts.append({"entity_type": entity_type, "id": data["id"], "resolution": "server_kept_newer"})
         elif entity_type in ("category", "record_tag"):
             # Generic opaque payload storage: the app owns the data layout.
             table = SyncCategory if entity_type == "category" else SyncTag
@@ -2185,15 +2498,24 @@ def sync_push(body: SyncPushRequest, db: Session = Depends(get_db), user_id: str
         )
     db.commit()
     manager.broadcast_sync(user_id, {"event": "sync_completed", "data": {"applied": applied, "conflicts": len(conflicts)}})
-    return {"applied": applied, "conflicts": conflicts, "server_time": iso(utcnow())}
+    return {
+        "applied": applied,
+        "conflicts": conflicts,
+        "server_time": iso(utcnow()),
+        "client_compatibility": compat,
+    }
 
 
 @api_router.get("/sync/pull")
 def sync_pull(
+    request: Request,
+    response: Response,
     since: Optional[str] = Query(None),
     db: Session = Depends(get_db),
     user_id: str = Depends(require_user),
 ):
+    compat = _build_client_compatibility(request)
+    _set_compatibility_headers(response, compat)
     since_dt = parse_dt(since) if since else datetime(1970, 1, 1, tzinfo=timezone.utc)
     activities = db.query(Activity).filter(Activity.user_id == user_id, Activity.updated_at > since_dt).all()
     entries = db.query(TimeEntry).filter(TimeEntry.user_id == user_id, TimeEntry.updated_at > since_dt).all()
@@ -2240,16 +2562,36 @@ def sync_pull(
                 **generic_out(row),
             })
 
+    active_running = (
+        db.query(TimeEntry)
+        .filter(
+            TimeEntry.user_id == user_id,
+            TimeEntry.ended_at.is_(None),
+            TimeEntry.deleted_at.is_(None),
+        )
+        .order_by(TimeEntry.started_at.desc())
+        .all()
+    )
+
     return {
         **{kind: items for kind, items in timetable_out.items()},
         **config_out,
         "activities": [activity_out(a) for a in activities],
         "time_entries": [entry_out(e) for e in entries],
+        "active_running_entries": [entry_out(e) for e in active_running],
         "goals": [goal_out(g) for g in goals],
         "categories": [generic_out(c) for c in categories],
         "tags": [generic_out(t) for t in tags],
         "server_time": iso(utcnow()),
+        "client_compatibility": compat,
     }
+
+
+@api_router.get("/version")
+def get_version_compatibility(request: Request, response: Response):
+    compat = _build_client_compatibility(request)
+    _set_compatibility_headers(response, compat)
+    return compat
 
 
 @api_router.get("/sync/conflicts")
