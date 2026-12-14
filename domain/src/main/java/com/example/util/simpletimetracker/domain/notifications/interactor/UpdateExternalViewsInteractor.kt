@@ -222,6 +222,7 @@ class UpdateExternalViewsInteractor @Inject constructor(
         runUpdates(
             Update.NotificationType(typeIds),
             Update.NotificationWithControls.takeIf { updateNotificationSwitch },
+            Update.InactivityReminderCheckCovered,
             Update.GoalReschedule(typeIds),
             Update.GoalTagReschedule(tagIds).takeIf { tagIds.isNotEmpty() },
             Update.WidgetStatistics,
@@ -245,6 +246,7 @@ class UpdateExternalViewsInteractor @Inject constructor(
 
     suspend fun onInstantRecordAdd() {
         runUpdates(
+            Update.InactivityReminderCheckCovered,
             Update.Wear,
         )
     }
@@ -643,6 +645,9 @@ class UpdateExternalViewsInteractor @Inject constructor(
             is Update.InactivityReminderReschedule -> {
                 notificationInactivityInteractor.checkAndSchedule()
             }
+            is Update.InactivityReminderCheckCovered -> {
+                notificationInactivityInteractor.checkAndRescheduleIfCovered()
+            }
             is Update.ScheduledReminderReschedule -> {
                 scheduledReminderNotificationInteractor.rescheduleAll()
             }
@@ -685,6 +690,7 @@ class UpdateExternalViewsInteractor @Inject constructor(
         data object ActivityReminderRescheduleRecurrent : Update
         data object InactivityReminderCancel : Update
         data object InactivityReminderReschedule : Update
+        data object InactivityReminderCheckCovered : Update
         data object ScheduledReminderReschedule : Update
         data object TimetableReschedule : Update
         data object StudyAudioAttenuation : Update

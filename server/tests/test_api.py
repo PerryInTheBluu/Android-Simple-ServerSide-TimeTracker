@@ -1641,5 +1641,62 @@ def test_sync_app_config_push_pull_and_multiuser_isolation():
     assert pull_a2["app_settings"][0]["prefs"]["dark_mode"] == 0
 
 
+def test_current_timer_reports_active_fixed_duration_entry():
+    from datetime import timedelta
+    from app.api import utcnow
+
+    client = TestClient(app)
+    token = create_isolated_user("fixed-duration-user")
+
+    act = client.post(
+        "/api/activities",
+        json={"name": "Vorlesung Fest", "color": "", "color_id": 4, "icon": "diploma"},
+        headers=auth_headers(token),
+    ).json()
+
+    now = utcnow()
+    # Past entry only -> has_active_fixed_entry must be False
+    past_res = push_item(
+        client,
+        token,
+        "time_entry",
+        {
+            "id": "fixed-past-1",
+            "activity_id": act["id"],
+            "started_at": (now - timedelta(hours=3)).isoformat(),
+            "ended_at": (now - timedelta(hours=1, minutes=30)).isoformat(),
+            "duration_seconds": 5400,
+            "comment": "Vorlesung vorbei",
+            "updated_at": now.isoformat(),
+        },
+    )
+    assert past_res["applied"] == 1
+    curr_past = client.get("/api/timer/current", headers=auth_headers(token)).json()
+    assert curr_past["running"] is False
+    assert curr_past["has_active_fixed_entry"] is False
+
+    # Fixed-duration entry covering now (e.g. triggered Vorlesung for next 45m) -> True
+    active_end = now + timedelta(minutes=45)
+    act_res = push_item(
+        client,
+        token,
+        "time_entry",
+        {
+            "id": "fixed-active-1",
+            "activity_id": act["id"],
+            "started_at": (now - timedelta(minutes=45)).isoformat(),
+            "ended_at": active_end.isoformat(),
+            "duration_seconds": 5400,
+            "comment": "Vorlesung aktiv",
+            "updated_at": now.isoformat(),
+        },
+    )
+    assert act_res["applied"] == 1
+    curr_active = client.get("/api/timer/current", headers=auth_headers(token)).json()
+    assert curr_active["running"] is False
+    assert curr_active["has_active_fixed_entry"] is True
+    assert curr_active["active_fixed_entry_ends_at"] is not None
+
+
 
 

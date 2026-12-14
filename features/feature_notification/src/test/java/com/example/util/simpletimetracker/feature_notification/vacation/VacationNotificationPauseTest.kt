@@ -1,10 +1,12 @@
 package com.example.util.simpletimetracker.feature_notification.vacation
 
 import com.example.util.simpletimetracker.core.repo.ResourceRepo
+import com.example.util.simpletimetracker.domain.base.CurrentTimestampProvider
 import com.example.util.simpletimetracker.domain.pomodoro.interactor.GetPomodoroSettingsInteractor
 import com.example.util.simpletimetracker.domain.pomodoro.model.PomodoroCycleSettings
 import com.example.util.simpletimetracker.domain.pomodoro.model.PomodoroCycleType
 import com.example.util.simpletimetracker.domain.prefs.interactor.PrefsInteractor
+import com.example.util.simpletimetracker.domain.record.interactor.RecordInteractor
 import com.example.util.simpletimetracker.domain.record.interactor.RunningRecordInteractor
 import com.example.util.simpletimetracker.domain.scheduledReminder.interactor.GetDoNotDisturbHandledScheduleInteractor
 import com.example.util.simpletimetracker.feature_notification.inactivity.interactor.NotificationInactivityInteractorImpl
@@ -35,12 +37,20 @@ class VacationNotificationPauseTest {
         whenever(prefsInteractor.getInactivityReminderDuration()).thenReturn(600L)
         whenever(prefsInteractor.getDarkMode()).thenReturn(false)
 
+        val recordInteractor = mock<RecordInteractor>()
+        whenever(recordInteractor.getWithParams(any())).thenReturn(emptyList())
+        val currentTimestampProvider = mock<CurrentTimestampProvider> {
+            on { get() }.thenReturn(1_000_000L)
+        }
+
         val interactor = NotificationInactivityInteractorImpl(
             resourceRepo = resourceRepo,
             manager = manager,
             scheduler = scheduler,
             prefsInteractor = prefsInteractor,
             runningRecordInteractor = mock<RunningRecordInteractor>(),
+            recordInteractor = recordInteractor,
+            currentTimestampProvider = currentTimestampProvider,
             getDoNotDisturbHandledScheduleInteractor = mock<GetDoNotDisturbHandledScheduleInteractor>(),
         )
 

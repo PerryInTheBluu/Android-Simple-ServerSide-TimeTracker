@@ -101,6 +101,7 @@ data class TokenResponse(
 
 data class CurrentTimerResponse(
     val running: Boolean = false,
+    val has_active_fixed_entry: Boolean = false,
 )
 
 interface SyncApi {

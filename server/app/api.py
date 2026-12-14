@@ -1184,15 +1184,41 @@ def get_current_timer(db: Session = Depends(get_db), user_id: str = Depends(requ
         .order_by(TimeEntry.started_at.desc())
         .first()
     )
+    now = utcnow()
     if not running:
-        return {"running": False, "entry": None}
+        recent_finished = (
+            db.query(TimeEntry)
+            .filter(
+                TimeEntry.user_id == user_id,
+                TimeEntry.ended_at.is_not(None),
+                TimeEntry.deleted_at.is_(None),
+                TimeEntry.ended_at >= now - timedelta(hours=12),
+            )
+            .all()
+        )
+        active_fixed = max(
+            (
+                e
+                for e in recent_finished
+                if e.started_at is not None
+                and e.ended_at is not None
+                and _aware(e.started_at) <= now < _aware(e.ended_at)
+            ),
+            key=lambda e: _aware(e.ended_at),
+            default=None,
+        )
+        return {
+            "running": False,
+            "entry": None,
+            "has_active_fixed_entry": active_fixed is not None,
+            "active_fixed_entry_ends_at": iso(active_fixed.ended_at) if active_fixed else None,
+        }
     activity = db.query(Activity).filter(Activity.id == running.activity_id, Activity.user_id == user_id).first()
     data = entry_out(running)
     data["activity"] = activity_out(activity) if activity else None
-    now = utcnow()
     started = _aware(running.started_at)
     data["duration_seconds"] = max(0, int((now - started).total_seconds()))
-    return {"running": True, "entry": data}
+    return {"running": True, "entry": data, "has_active_fixed_entry": False}
 
 
 def get_tracking_status(db: Session, user_id: str) -> dict:

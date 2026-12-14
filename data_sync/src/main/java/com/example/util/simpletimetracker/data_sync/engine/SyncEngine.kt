@@ -659,6 +659,8 @@ class SyncEngine @Inject constructor(
             .toMutableMap()
 
         var configAppliedFromServer = false
+        var pulledFutureFixedEntry = false
+        val pullNowMillis = System.currentTimeMillis()
         isPulling = true
         try {
             // Categories first (referenced by activities), then activities, then tags (may reference activities), then entries.
@@ -672,7 +674,9 @@ class SyncEngine @Inject constructor(
                 applyServerTag(data, mirror, mappings, tagOrderMap, updatedTagOrders)
             }
             pulled.time_entries.forEach { entry ->
-                applyServerEntry(entry, mirror, mappings, localRecordsByType)
+                if (applyServerEntry(entry, mirror, mappings, localRecordsByType, pullNowMillis)) {
+                    pulledFutureFixedEntry = true
+                }
             }
             // Timetable entities after their referenced activities and in
             // dependency order: events before their overrides and todos.
@@ -728,6 +732,9 @@ class SyncEngine @Inject constructor(
             isPulling = false
         }
         credentialStore.lastSyncMarker = pulled.server_time ?: nowIso()
+        if (pulledFutureFixedEntry) {
+            externalViewsInteractorProvider.get().onInstantRecordAdd()
+        }
         if (configAppliedFromServer) {
             externalViewsInteractorProvider.get().onVacationStateChanged()
             externalViewsInteractorProvider.get().onBackupRestore()
@@ -1709,12 +1716,13 @@ class SyncEngine @Inject constructor(
         mirror: Map<String, SyncStateDBO>,
         mappings: IdMappings,
         localRecordsByType: MutableMap<Long, MutableList<Record>>,
-    ) {
+        nowMillis: Long,
+    ): Boolean {
         // Entries without an end time are running timers started on
         // another device.
         if (entry.ended_at == null) {
             applyServerRunningEntry(entry, mappings)
-            return
+            return false
         }
 
         val localId = mappings.localIdOf(ENTITY_TIME_ENTRY, entry.id)
@@ -1743,34 +1751,34 @@ class SyncEngine @Inject constructor(
                     }
                 }
             }
-            return
+            return false
         }
 
         if (localId == null) {
             // Unknown entry: created on the server or another device.
-            importEntry(entry, mappings, localRecordsByType)
-            return
+            val importedEnd = importEntry(entry, mappings, localRecordsByType)
+            return importedEnd != null && importedEnd > nowMillis
         }
 
-        val local = recordRepo.get(localId) ?: return
-        val syncId = mappings.existingSyncId(ENTITY_TIME_ENTRY, localId) ?: return
-        val typeSyncId = mappings.existingSyncId(ENTITY_ACTIVITY, local.typeId) ?: return
+        val local = recordRepo.get(localId) ?: return false
+        val syncId = mappings.existingSyncId(ENTITY_TIME_ENTRY, localId) ?: return false
+        val typeSyncId = mappings.existingSyncId(ENTITY_ACTIVITY, local.typeId) ?: return false
 
         val parsed = entry.toParsed() ?: run {
             Timber.w("Skipping time entry %s: unparsable activity id or timestamps", entry.id)
-            return
+            return false
         }
         if (parsed.timeEnded > 0 && (parsed.timeEnded - parsed.timeStarted) < MIN_RECORD_DURATION_MILLIS) {
             Timber.i("Removing local time entry %d: duration is < 60s from sync", localId)
             recordRepo.remove(localId)
             mappings.forget(ENTITY_TIME_ENTRY, entry.id)
             syncStateDao.remove(ENTITY_TIME_ENTRY, entry.id)
-            return
+            return false
         }
         val serverTypeId = mappings.localIdOf(ENTITY_ACTIVITY, entry.activity_id)
             ?: run {
                 Timber.w("Skipping time entry %s: unknown activity %s", entry.id, entry.activity_id)
-                return
+                return false
             }
         val mirrorHash = mirror[deltaCalculator.key(ENTITY_TIME_ENTRY, syncId)]?.contentHash
         val localHash = deltaCalculator.contentHash(
@@ -1778,33 +1786,34 @@ class SyncEngine @Inject constructor(
         )
         // Apply the server version only if the local record did not change
         // since the last push; otherwise the local edit wins and is pushed again.
-        if (mirrorHash == null || mirrorHash != localHash) return
+        if (mirrorHash == null || mirrorHash != localHash) return false
         val serverTags = localizeTags(parsed.tags, mappings)
         val serverHash = deltaCalculator.contentHash(
             parsed.toPayloadContent(syncId, entry.activity_id, parsed.tags),
         )
-        if (serverHash == localHash) return
+        if (serverHash == localHash) return false
         applyServerRecord(local, serverTypeId, parsed, serverTags)
         syncStateDao.updateHash(ENTITY_TIME_ENTRY, syncId, serverHash)
+        return parsed.timeEnded > nowMillis
     }
 
     private suspend fun importEntry(
         entry: TimeEntryDto,
         mappings: IdMappings,
         localRecordsByType: MutableMap<Long, MutableList<Record>>,
-    ) {
+    ): Long? {
         val typeLocalId = mappings.localIdOf(ENTITY_ACTIVITY, entry.activity_id)
         if (typeLocalId == null) {
             Timber.w("Cannot import time entry %s: unknown activity %s", entry.id, entry.activity_id)
-            return
+            return null
         }
         val parsed = entry.toParsed() ?: run {
             Timber.w("Skipping time entry %s: unparsable activity id or timestamps", entry.id)
-            return
+            return null
         }
         if (parsed.timeEnded > 0 && (parsed.timeEnded - parsed.timeStarted) < MIN_RECORD_DURATION_MILLIS) {
             Timber.i("Skipping import of time entry %s: duration is < 60s", entry.id)
-            return
+            return null
         }
         val localTags = localizeTags(parsed.tags, mappings)
         val bucket = localRecordsByType.getOrPut(typeLocalId) { mutableListOf() }
@@ -1883,6 +1892,7 @@ class SyncEngine @Inject constructor(
                 ),
             ),
         )
+        return parsed.timeEnded
     }
 
     /**

@@ -40,8 +40,8 @@ class RemoteRunningCheckInteractorImpl @Inject constructor(
                 .getOrNull()
         } ?: return@withContext false
 
-        if (response.running) {
-            Timber.i("Remote timer active on server; suppressing inactivity reminder and triggering sync")
+        if (response.running || response.has_active_fixed_entry) {
+            Timber.i("Remote timer or fixed-duration entry active on server; suppressing inactivity reminder and triggering sync")
             syncScheduler.syncNow()
             return@withContext true
         }
