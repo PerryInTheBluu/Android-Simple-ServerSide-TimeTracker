@@ -49,6 +49,7 @@ class AppDatabaseMigrations {
                 migration_38_39,
                 migration_39_40,
                 migration_40_41,
+                migration_41_42,
             )
 
         private val migration_1_2 = object : Migration(1, 2) {
@@ -556,6 +557,20 @@ private val migration_40_41 = object : Migration(40, 41) {
                 "`activity_type_id` INTEGER PRIMARY KEY NOT NULL, " +
                 "`target_seconds` INTEGER NOT NULL, " +
                 "`ects` REAL)",
+        )
+    }
+}
+
+private val migration_41_42 = object : Migration(41, 42) {
+    override fun migrate(database: SupportSQLiteDatabase) {
+        database.execSQL(
+            "ALTER TABLE `timetableTodos` ADD COLUMN `priority` INTEGER NOT NULL DEFAULT 0",
+        )
+        database.execSQL(
+            "ALTER TABLE `timetableTodos` ADD COLUMN `notes` TEXT NOT NULL DEFAULT ''",
+        )
+        database.execSQL(
+            "ALTER TABLE `timetableTodos` ADD COLUMN `activity_type_id` INTEGER",
         )
     }
 }

@@ -75,6 +75,9 @@ class TimetableDataLocalMapper @Inject constructor() {
         text = dbo.text,
         done = dbo.done,
         type = mapTodoType(dbo.type),
+        priority = dbo.priority,
+        notes = dbo.notes,
+        activityTypeId = dbo.activityTypeId,
     )
 
     fun map(item: TimetableTodo): TimetableTodoDBO = TimetableTodoDBO(
@@ -84,6 +87,9 @@ class TimetableDataLocalMapper @Inject constructor() {
         text = item.text,
         done = item.done,
         type = mapTodoType(item.type),
+        priority = item.priority,
+        notes = item.notes,
+        activityTypeId = item.activityTypeId,
     )
 
     private fun mapEventType(code: Int): TimetableEvent.Type = when (code) {

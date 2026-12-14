@@ -74,7 +74,7 @@ data class TimetableTodoDBO(
     val id: Long,
     @ColumnInfo(name = "event_id")
     val eventId: Long,
-    // yyyy-MM-dd or NULL for weekly todos.
+    // yyyy-MM-dd or NULL for undated todos.
     @ColumnInfo(name = "date")
     val date: String?,
     @ColumnInfo(name = "text")
@@ -84,4 +84,11 @@ data class TimetableTodoDBO(
     // Preparation 0, follow up 1, general 2.
     @ColumnInfo(name = "type")
     val type: Int,
+    // Priority: 0 normal, 1 high, 2 urgent.
+    @ColumnInfo(name = "priority", defaultValue = "0")
+    val priority: Int = 0,
+    @ColumnInfo(name = "notes", defaultValue = "")
+    val notes: String = "",
+    @ColumnInfo(name = "activity_type_id")
+    val activityTypeId: Long? = null,
 )

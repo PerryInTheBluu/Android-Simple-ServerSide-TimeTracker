@@ -209,7 +209,9 @@ tr:last-child td { border-bottom: 0; }
 .tagPickerChip:hover { border-color: var(--accent); transform: translateY(-1px); }
 .tagPickerChip.selected { background: var(--accent); color: #111; border-color: var(--accent); box-shadow: 0 2px 10px rgba(212, 168, 79, 0.35); }
 .tagPickerChip .dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
-.tagBadge { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 999px; background: rgba(212, 168, 79, 0.18); border: 1px solid rgba(212, 168, 79, 0.45); color: var(--accent); vertical-align: middle; margin-left: 5px; }
+.tagBadge { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 999px; background: var(--card2); border: 1px solid var(--line); color: var(--text); vertical-align: middle; margin-left: 5px; }
+.tagBadgeDot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+.donutInspectorTagBar { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
 
 /* Donut Chart & Inspector */
 .donutContainer { display: flex; align-items: center; justify-content: center; gap: 28px; flex-wrap: wrap; margin-top: 8px; }
@@ -263,6 +265,7 @@ tr:last-child td { border-bottom: 0; }
       <button class="tabBtn active" id="tabBtnTracking" onclick="switchTab('tracking')">⏱️ Erfassen & Heute</button>
       <button class="tabBtn" id="tabBtnAnalytics" onclick="switchTab('analytics')">📊 Auswertungen</button>
       <button class="tabBtn" id="tabBtnUni" onclick="switchTab('uni')">🎓 Uni & Anwesenheit</button>
+      <button class="tabBtn" id="tabBtnTodos" onclick="switchTab('todos')">✓ Aufgaben <span id="todoTabBadge" class="tag hide" style="margin-left:4px;font-size:10px"></span></button>
       <button class="tabBtn" id="tabBtnNotes" onclick="switchTab('notes')">📝 Notizen & Verlauf</button>
     </div>
 
@@ -429,6 +432,7 @@ tr:last-child td { border-bottom: 0; }
       <div class="small" id="filterHint" style="margin-bottom:6px"></div>
       <div id="filterCats"></div>
       <div id="filterActs" style="margin-top:6px"></div>
+      <div id="filterTags" style="margin-top:6px"></div>
     </div>
 
     <!-- Content Card -->
@@ -473,6 +477,12 @@ tr:last-child td { border-bottom: 0; }
           <div class="small" style="margin-bottom:10px">Erwartete, besuchte und verpasste Termine je Kalenderwoche (Montag beginnend).</div>
           <table id="weeks"></table>
         </div>
+      </div>
+
+      <div class="card" style="margin-top:16px">
+        <h2>Zeit pro Tag</h2>
+        <div class="small" style="margin-bottom:10px">Zeiterfassung nach Tags im gewählten Zeitraum (Klick filtert nach Tag).</div>
+        <table id="tagsTable"></table>
       </div>
     </div>
   </div>
@@ -539,6 +549,86 @@ tr:last-child td { border-bottom: 0; }
       <div style="text-align:center;margin-top:14px">
         <button id="loadMoreHistoryBtn" class="themeBtn" onclick="loadMoreHistoryDays()" style="padding:8px 20px">Mehr Tage laden (+14 Tage)</button>
       </div>
+    </div>
+  </div>
+
+  <!-- TAB 5: ✓ Aufgaben (Vollständige Todo-Verwaltung) -->
+  <div id="tabPaneTodos" class="tabPane">
+    <div id="todosStatsBar" class="stats" style="margin-bottom:14px"></div>
+
+    <div class="card" style="margin-bottom:16px">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
+        <h2 style="margin:0;font-size:16px">Neue Aufgabe anlegen</h2>
+        <span class="small muted">Synchronisiert direkt mit Handy, Tablet & Stundenplan</span>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:10px;align-items:end">
+        <div style="grid-column:span 2">
+          <label class="small muted" for="todoNewTitle">Titel</label>
+          <input type="text" id="todoNewTitle" placeholder="z. B. Übungsblatt 4 abgeben" style="width:100%" onkeydown="if(event.key==='Enter'){event.preventDefault();createTodoFromForm();}">
+        </div>
+        <div>
+          <label class="small muted" for="todoNewType">Typ</label>
+          <select id="todoNewType" style="width:100%">
+            <option value="2">Aufgabe</option>
+            <option value="0">Vorbereitung</option>
+            <option value="1">Nachbereitung</option>
+          </select>
+        </div>
+        <div>
+          <label class="small muted" for="todoNewPriority">Priorität</label>
+          <select id="todoNewPriority" style="width:100%">
+            <option value="0">Normal</option>
+            <option value="1">Hoch</option>
+            <option value="2">Dringend</option>
+          </select>
+        </div>
+        <div>
+          <label class="small muted" for="todoNewDate">Fälligkeitsdatum</label>
+          <input type="date" id="todoNewDate" style="width:100%">
+        </div>
+        <div>
+          <label class="small muted" for="todoNewEvent">Fach / Termin</label>
+          <select id="todoNewEvent" style="width:100%" onchange="syncTodoActivityFromEvent('todoNewEvent','todoNewActivity')"></select>
+        </div>
+        <div>
+          <label class="small muted" for="todoNewActivity">Aktivität (Timer-Start)</label>
+          <select id="todoNewActivity" style="width:100%"></select>
+        </div>
+        <div style="grid-column:span 2">
+          <label class="small muted" for="todoNewNotes">Notizen (optional)</label>
+          <input type="text" id="todoNewNotes" placeholder="Details, Kapitel, Links…" style="width:100%" onkeydown="if(event.key==='Enter'){event.preventDefault();createTodoFromForm();}">
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+          <button type="button" class="offsetChip" onclick="setTodoQuickDate('todoNewDate', 0)">Heute</button>
+          <button type="button" class="offsetChip" onclick="setTodoQuickDate('todoNewDate', 1)">Morgen</button>
+          <button type="button" class="offsetChip" onclick="setTodoQuickDate('todoNewDate', 7)">+7T</button>
+          <button type="button" class="offsetChip" onclick="setTodoQuickDate('todoNewDate', null)">Ohne</button>
+          <button type="button" onclick="createTodoFromForm()" style="background:var(--accent);color:#111;font-weight:700;padding:8px 14px">+ Hinzufügen</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">
+        <div id="todoFilterChips" style="display:flex;gap:6px;flex-wrap:wrap">
+          <button type="button" class="modeBtn on" data-todo-filter="open" onclick="setTodoTabFilter('open')">Offen</button>
+          <button type="button" class="modeBtn" data-todo-filter="today" onclick="setTodoTabFilter('today')">Heute</button>
+          <button type="button" class="modeBtn" data-todo-filter="overdue" onclick="setTodoTabFilter('overdue')">Überfällig</button>
+          <button type="button" class="modeBtn" data-todo-filter="uni" onclick="setTodoTabFilter('uni')">Uni</button>
+          <button type="button" class="modeBtn" data-todo-filter="done" onclick="setTodoTabFilter('done')">Erledigt</button>
+          <button type="button" class="modeBtn" data-todo-filter="all" onclick="setTodoTabFilter('all')">Alle</button>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <input type="text" id="todoSearchInput" placeholder="Aufgaben suchen…" style="width:190px;padding:6px 10px;font-size:13px" oninput="renderTodosTab()">
+          <select id="todoSortSelect" onchange="renderTodosTab()" style="font-size:12px;padding:6px 8px">
+            <option value="due">Sortierung: Fälligkeit</option>
+            <option value="priority">Sortierung: Priorität</option>
+            <option value="title">Sortierung: Name</option>
+          </select>
+          <button type="button" id="todoClearDoneBtn" class="themeBtn hide" style="color:var(--red);font-size:12px;padding:6px 10px" onclick="clearCompletedTodos()">Erledigte löschen</button>
+        </div>
+      </div>
+      <div id="todosFullList"></div>
     </div>
   </div>
 </div>
@@ -615,9 +705,10 @@ tr:last-child td { border-bottom: 0; }
     <div class="settingsSection" style="margin-bottom:0">
       <h3>Sync-Konflikte</h3>
       <div class="small muted" id="settingsConflictStatus" style="margin-bottom:6px">Keine offenen Konflikte.</div>
-      <div style="display:flex;gap:8px">
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button class="themeBtn" onclick="closeSettingsModal();toggleConflictsModal();" style="padding:6px 12px;font-size:12px">Konflikte ansehen</button>
         <button class="themeBtn" onclick="resetDismissedConflicts()" style="padding:6px 12px;font-size:12px">Bereinigte zurücksetzen</button>
+        <button class="themeBtn" onclick="deduplicateServerEntries()" style="padding:6px 12px;font-size:12px">Duplikate bereinigen</button>
       </div>
     </div>
 
@@ -639,7 +730,11 @@ tr:last-child td { border-bottom: 0; }
     <div style="display:flex;flex-direction:column;gap:14px">
       <div>
         <label>Veranstaltung / Aktivität:</label>
-        <select id="manualAttActivitySelect" style="width:100%"></select>
+        <select id="manualAttActivitySelect" style="width:100%" onchange="refreshModalTagPicker('manualAtt')"></select>
+      </div>
+      <div>
+        <label>Tags (optional):</label>
+        <div id="manualAttTags" class="tagPickerGrid"></div>
       </div>
       <div>
         <label>Datum:</label>
@@ -679,7 +774,11 @@ tr:last-child td { border-bottom: 0; }
       <input type="hidden" id="editEntryId">
       <div>
         <label>Aktivität:</label>
-        <select id="editEntryActivitySelect" style="width:100%"></select>
+        <select id="editEntryActivitySelect" style="width:100%" onchange="refreshModalTagPicker('editEntry')"></select>
+      </div>
+      <div>
+        <label>Tags (optional):</label>
+        <div id="editEntryTags" class="tagPickerGrid"></div>
       </div>
       <div>
         <label>Datum:</label>
@@ -705,6 +804,69 @@ tr:last-child td { border-bottom: 0; }
         <div style="display:flex;gap:10px">
           <button class="themeBtn" onclick="closeEditEntryModal()">Abbrechen</button>
           <button id="saveEditEntryBtn" onclick="saveEditEntry()" style="background:var(--accent);color:#111;font-weight:600">💾 Speichern</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Modal: Aufgabe bearbeiten (✎) -->
+<div id="todoEditModal" class="modalBackdrop hide" onclick="if(event.target===this) closeTodoEditModal()">
+  <div class="modalCard">
+    <div class="modalHeader">
+      <h2 style="margin:0;font-size:18px">Aufgabe bearbeiten</h2>
+      <button class="modalClose" onclick="closeTodoEditModal()" title="Schließen">✕</button>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:12px">
+      <input type="hidden" id="todoEditId">
+      <div>
+        <label>Titel:</label>
+        <input type="text" id="todoEditTitle" style="width:100%">
+      </div>
+      <div>
+        <label>Notizen:</label>
+        <textarea id="todoEditNotes" rows="3" style="width:100%;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-family:inherit;font-size:13px"></textarea>
+      </div>
+      <div style="display:flex;gap:10px">
+        <div style="flex:1">
+          <label>Typ:</label>
+          <select id="todoEditType" style="width:100%">
+            <option value="2">Aufgabe</option>
+            <option value="0">Vorbereitung</option>
+            <option value="1">Nachbereitung</option>
+          </select>
+        </div>
+        <div style="flex:1">
+          <label>Priorität:</label>
+          <select id="todoEditPriority" style="width:100%">
+            <option value="0">Normal</option>
+            <option value="1">Hoch</option>
+            <option value="2">Dringend</option>
+          </select>
+        </div>
+      </div>
+      <div>
+        <label>Fälligkeitsdatum:</label>
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+          <input type="date" id="todoEditDate" style="flex:1;min-width:140px">
+          <button type="button" class="offsetChip" onclick="setTodoQuickDate('todoEditDate', 0)">Heute</button>
+          <button type="button" class="offsetChip" onclick="setTodoQuickDate('todoEditDate', 1)">Morgen</button>
+          <button type="button" class="offsetChip" onclick="setTodoQuickDate('todoEditDate', null)">Ohne</button>
+        </div>
+      </div>
+      <div>
+        <label>Fach / Termin:</label>
+        <select id="todoEditEvent" style="width:100%" onchange="syncTodoActivityFromEvent('todoEditEvent','todoEditActivity')"></select>
+      </div>
+      <div>
+        <label>Aktivität (für Timer):</label>
+        <select id="todoEditActivity" style="width:100%"></select>
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px">
+        <button type="button" class="themeBtn" style="color:var(--red);border-color:var(--red);background:rgba(196,90,90,0.15)" onclick="deleteTodoFromEdit()">Löschen</button>
+        <div style="display:flex;gap:8px">
+          <button type="button" class="themeBtn" onclick="closeTodoEditModal()">Abbrechen</button>
+          <button type="button" onclick="saveTodoFromEdit()" style="background:var(--accent);color:#111;font-weight:700">Speichern</button>
         </div>
       </div>
     </div>
@@ -928,7 +1090,10 @@ applyTheme();
 // through its activity or, for a category chip, the activity category.
 let FILTER = null;
 try { FILTER = JSON.parse(localStorage.getItem("tt_filter") || "null"); } catch (e) { FILTER = null; }
-if (!FILTER || typeof FILTER !== "object") FILTER = {cats: {}, acts: {}};
+if (!FILTER || typeof FILTER !== "object") FILTER = {cats: {}, acts: {}, tags: {}};
+if (!FILTER.cats || typeof FILTER.cats !== "object") FILTER.cats = {};
+if (!FILTER.acts || typeof FILTER.acts !== "object") FILTER.acts = {};
+if (!FILTER.tags || typeof FILTER.tags !== "object") FILTER.tags = {};
 function saveFilter() { localStorage.setItem("tt_filter", JSON.stringify(FILTER)); }
 function cycleFilter(map, id) {
   map[id] = map[id] === "inc" ? "exc" : map[id] === "exc" ? "" : "inc";
@@ -942,21 +1107,24 @@ function activityCategoryIds(activity) {
 }
 function matchesFilterChip(entry, kind, id, categoriesOf) {
   if (kind === "act") return entry.act === id;
+  if (kind === "tag") return (entry.tagIds || []).includes(id);
   return (categoriesOf[entry.act] || []).includes(id);
 }
 function passesFilter(entry, categoriesOf) {
   const includes = [];
   for (const id of Object.keys(FILTER.cats)) if (FILTER.cats[id] === "inc") includes.push(["cat", id]);
   for (const id of Object.keys(FILTER.acts)) if (FILTER.acts[id] === "inc") includes.push(["act", id]);
+  for (const id of Object.keys(FILTER.tags)) if (FILTER.tags[id] === "inc") includes.push(["tag", id]);
   const excludes = [];
   for (const id of Object.keys(FILTER.cats)) if (FILTER.cats[id] === "exc") excludes.push(["cat", id]);
   for (const id of Object.keys(FILTER.acts)) if (FILTER.acts[id] === "exc") excludes.push(["act", id]);
+  for (const id of Object.keys(FILTER.tags)) if (FILTER.tags[id] === "exc") excludes.push(["tag", id]);
   if (includes.length && !includes.some(([k, id]) => matchesFilterChip(entry, k, id, categoriesOf))) return false;
   if (excludes.length && excludes.some(([k, id]) => matchesFilterChip(entry, k, id, categoriesOf))) return false;
   return true;
 }
 function filterActive() {
-  return Object.keys(FILTER.cats).length + Object.keys(FILTER.acts).length > 0;
+  return Object.keys(FILTER.cats).length + Object.keys(FILTER.acts).length + Object.keys(FILTER.tags).length > 0;
 }
 
 function showError(msg) {
@@ -1280,17 +1448,59 @@ function encodeTagIdsForSync(tagIds) {
 }
 
 function formatEntryTagNames(entry) {
+  return resolveEntryTags(entry).map((t) => t.name);
+}
+
+function resolveEntryTags(entry) {
   if (!entry || !entry.tags || typeof entry.tags !== "string") return [];
   const trimmed = entry.tags.trim();
   if (!trimmed) return [];
+  const allTags = DATA ? active(DATA.tags) : [];
+  const byId = {};
+  const byNameLower = {};
+  for (const t of allTags) {
+    if (!t || !t.id) continue;
+    byId[t.id] = t;
+    if (t.name) byNameLower[String(t.name).trim().toLowerCase()] = t;
+  }
+  const resolveColor = (t) => (t && (PALETTE[t.color_id] || safeCssColor(t.color))) || FALLBACK_COLOR;
+  const out = [];
+  const seen = new Set();
   const ids = parseEntryTagIds(trimmed);
   if (ids.length) {
-    const allTags = DATA ? active(DATA.tags) : [];
-    const byId = {};
-    for (const t of allTags) byId[t.id] = t;
-    return ids.map((id) => (byId[id] ? byId[id].name : null)).filter(Boolean);
+    for (const id of ids) {
+      const t = byId[id];
+      if (!t) continue;
+      const key = "id:" + t.id;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ id: t.id, name: t.name, color: resolveColor(t) });
+    }
+    return out;
   }
-  return trimmed.split(",").map((s) => s.trim()).filter(Boolean);
+  for (const token of trimmed.split(",").map((s) => s.trim()).filter(Boolean)) {
+    const matched = byNameLower[token.toLowerCase()];
+    if (matched) {
+      const key = "id:" + matched.id;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ id: matched.id, name: matched.name, color: resolveColor(matched) });
+    } else {
+      const key = "name:" + token.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ id: key, name: token, color: FALLBACK_COLOR });
+    }
+  }
+  return out;
+}
+
+function renderTagBadgesHtml(entry) {
+  const tags = resolveEntryTags(entry);
+  if (!tags.length) return "";
+  return tags.map((t) =>
+    `<span class="tagBadge"><span class="tagBadgeDot" style="background:${t.color}"></span>${escapeHtml(t.name)}</span>`
+  ).join("");
 }
 
 function getPromptTagsForActivity(actId) {
@@ -1338,17 +1548,17 @@ function closeDashboardTab() {
   }, 300);
 }
 
-function openTagPickerModal(actId) {
+function openTagPickerModal(actId, presetComment = "") {
   const modal = $("tagPickerModal");
   const chipsEl = $("tagPickerChips");
   if (!modal || !chipsEl) {
-    startTimer(actId);
+    startTimer(actId, presetComment ? { comment: presetComment } : {});
     return;
   }
   const act = findActivity(actId);
   const tags = getPromptTagsForActivity(actId);
   if (!tags.length) {
-    startTimer(actId);
+    startTimer(actId, presetComment ? { comment: presetComment } : {});
     return;
   }
   TAG_PICKER_ACT_ID = actId;
@@ -1366,7 +1576,8 @@ function openTagPickerModal(actId) {
   }
   const commentEl = $("tagPickerCommentInput");
   if (commentEl) {
-    commentEl.value = ($("tileCommentInput") && $("tileCommentInput").value.trim()) ||
+    commentEl.value = presetComment ||
+      ($("tileCommentInput") && $("tileCommentInput").value.trim()) ||
       ($("timerCommentInput") && $("timerCommentInput").value.trim()) || "";
   }
   renderTagPickerChips(tags);
@@ -1965,11 +2176,62 @@ async function deleteTimeEntry(entryId) {
   }
 }
 
-async function toggleTodo(todoId) {
-  const token = $("token") ? $("token").value.trim() : "";
-  if (!token) { showError("Bitte API-Token eintragen."); return; }
-  if (!DATA || !DATA.timetable_todos) return;
+function generateUuid() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === "x" ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
 
+function buildTodoSyncPayload(todo) {
+  return {
+    id: todo.id,
+    event_sync_id: todo.event_sync_id || null,
+    activity_sync_id: todo.activity_sync_id || null,
+    date: todo.date || null,
+    text: todo.text || "",
+    notes: todo.notes || "",
+    priority: Number(todo.priority) || 0,
+    done: Boolean(todo.done),
+    type: Number.isFinite(Number(todo.type)) ? Number(todo.type) : 2,
+    updated_at: todo.updated_at || new Date().toISOString(),
+    deleted_at: todo.deleted_at || null,
+  };
+}
+
+async function pushTodosToServer(todosList) {
+  const token = $("token") ? $("token").value.trim() : "";
+  if (!token) { showError("Bitte API-Token eintragen."); return false; }
+  const res = await fetch("/api/sync/push", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: "Bearer " + token,
+    },
+    body: JSON.stringify({
+      items: todosList.map((t) => ({
+        entity_type: "timetable_todo",
+        data: buildTodoSyncPayload(t),
+      })),
+    }),
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(res.status + " " + text);
+  }
+  const result = await res.json();
+  if (result.conflicts && result.conflicts.length) {
+    fetchConflicts();
+  }
+  return true;
+}
+
+async function toggleTodo(todoId) {
+  if (!DATA || !DATA.timetable_todos) return;
   const todo = DATA.timetable_todos.find((t) => t.id === todoId);
   if (!todo) return;
 
@@ -1978,42 +2240,378 @@ async function toggleTodo(todoId) {
   render();
 
   try {
-    const res = await fetch("/api/sync/push", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: "Bearer " + token,
-      },
-      body: JSON.stringify({
-        items: [
-          {
-            entity_type: "timetable_todo",
-            data: {
-              id: todo.id,
-              event_sync_id: todo.event_sync_id,
-              date: todo.date,
-              text: todo.text,
-              done: todo.done,
-              type: todo.type,
-              updated_at: todo.updated_at,
-            },
-          },
-        ],
-      }),
-    });
-    if (!res.ok) {
-      const text = await res.text();
-      throw new Error(res.status + " " + text);
-    }
-    const result = await res.json();
-    if (result.conflicts && result.conflicts.length) {
-      fetchConflicts();
-    }
+    await pushTodosToServer([todo]);
   } catch (err) {
     showError("Todo-Update fehlgeschlagen: " + err.message);
     todo.done = !todo.done;
     render();
   }
+}
+
+let TODO_TAB_FILTER = "open";
+
+function setTodoTabFilter(filterKey) {
+  TODO_TAB_FILTER = filterKey;
+  const chips = $("todoFilterChips");
+  if (chips && chips.querySelectorAll) {
+    for (const btn of chips.querySelectorAll("[data-todo-filter]")) {
+      btn.classList.toggle("on", btn.dataset.todoFilter === filterKey);
+    }
+  }
+  renderTodosTab();
+}
+
+function setTodoQuickDate(inputId, offsetDays) {
+  const input = $(inputId);
+  if (!input) return;
+  if (offsetDays === null) {
+    input.value = "";
+    return;
+  }
+  const d = new Date();
+  d.setDate(d.getDate() + offsetDays);
+  input.value = localDateStr(d);
+}
+
+function populateTodoFormSelects() {
+  if (!DATA) return;
+  const evList = active(DATA.timetable_events).filter((e, i, arr) => arr.findIndex((x) => x.name === e.name) === i)
+    .sort((a, b) => String(a.name || "").localeCompare(String(b.name || "")));
+  const actList = sortActivitiesForTiles(active(DATA.activities).filter((a) => !a.archived));
+
+  const evHtml = '<option value="">Allgemein (kein Termin)</option>' +
+    evList.map((e) => `<option value="${escapeHtml(e.id)}">${escapeHtml(e.name)}</option>`).join("");
+  const actHtml = '<option value="">Keine</option>' +
+    actList.map((a) => `<option value="${escapeHtml(a.id)}">${escapeHtml(a.name)}</option>`).join("");
+
+  for (const id of ["todoNewEvent", "todoEditEvent"]) {
+    const sel = $(id);
+    if (sel) {
+      const prev = sel.value;
+      sel.innerHTML = evHtml;
+      if (prev) sel.value = prev;
+    }
+  }
+  for (const id of ["todoNewActivity", "todoEditActivity"]) {
+    const sel = $(id);
+    if (sel) {
+      const prev = sel.value;
+      sel.innerHTML = actHtml;
+      if (prev) sel.value = prev;
+    }
+  }
+}
+
+function syncTodoActivityFromEvent(evSelectId, actSelectId) {
+  const evSel = $(evSelectId);
+  const actSel = $(actSelectId);
+  if (!evSel || !actSel || !DATA) return;
+  const ev = active(DATA.timetable_events).find((e) => e.id === evSel.value);
+  if (ev && ev.activity_sync_id && !actSel.value) {
+    actSel.value = ev.activity_sync_id;
+  }
+}
+
+async function createTodoFromForm() {
+  const titleEl = $("todoNewTitle");
+  const title = titleEl ? titleEl.value.trim() : "";
+  if (!title) { showError("Bitte Aufgabentitel eingeben."); return; }
+  if (!DATA) DATA = { timetable_todos: [] };
+  if (!Array.isArray(DATA.timetable_todos)) DATA.timetable_todos = [];
+
+  const evId = $("todoNewEvent") ? ($("todoNewEvent").value || null) : null;
+  const actId = $("todoNewActivity") ? ($("todoNewActivity").value || null) : null;
+  const dateVal = $("todoNewDate") ? ($("todoNewDate").value || null) : null;
+  const typeVal = $("todoNewType") ? parseInt($("todoNewType").value, 10) : 2;
+  const prioVal = $("todoNewPriority") ? parseInt($("todoNewPriority").value, 10) : 0;
+  const notesVal = $("todoNewNotes") ? $("todoNewNotes").value.trim() : "";
+
+  const newTodo = {
+    id: generateUuid(),
+    event_sync_id: evId,
+    activity_sync_id: actId,
+    date: dateVal,
+    text: title,
+    notes: notesVal,
+    priority: Number.isFinite(prioVal) ? prioVal : 0,
+    done: false,
+    type: Number.isFinite(typeVal) ? typeVal : 2,
+    updated_at: new Date().toISOString(),
+  };
+
+  DATA.timetable_todos.push(newTodo);
+  if (titleEl) titleEl.value = "";
+  if ($("todoNewNotes")) $("todoNewNotes").value = "";
+  render();
+
+  try {
+    await pushTodosToServer([newTodo]);
+    showUndoToast("Aufgabe gespeichert.", false);
+  } catch (err) {
+    DATA.timetable_todos = DATA.timetable_todos.filter((t) => t.id !== newTodo.id);
+    render();
+    showError("Aufgabe speichern fehlgeschlagen: " + err.message);
+  }
+}
+
+function openTodoEditModal(todoId) {
+  if (!DATA || !DATA.timetable_todos) return;
+  const todo = DATA.timetable_todos.find((t) => t.id === todoId);
+  if (!todo) return;
+  populateTodoFormSelects();
+  $("todoEditId").value = todo.id;
+  $("todoEditTitle").value = todo.text || "";
+  $("todoEditNotes").value = todo.notes || "";
+  $("todoEditType").value = String(todo.type ?? 2);
+  $("todoEditPriority").value = String(todo.priority ?? 0);
+  $("todoEditDate").value = todo.date || "";
+  $("todoEditEvent").value = todo.event_sync_id || "";
+  $("todoEditActivity").value = todo.activity_sync_id || "";
+  const modal = $("todoEditModal");
+  if (modal) modal.classList.remove("hide");
+}
+
+function closeTodoEditModal() {
+  const modal = $("todoEditModal");
+  if (modal) modal.classList.add("hide");
+}
+
+async function saveTodoFromEdit() {
+  const id = $("todoEditId").value;
+  if (!id || !DATA || !DATA.timetable_todos) return;
+  const todo = DATA.timetable_todos.find((t) => t.id === id);
+  if (!todo) return;
+  const title = $("todoEditTitle").value.trim();
+  if (!title) { showError("Titel darf nicht leer sein."); return; }
+
+  const snapshot = Object.assign({}, todo);
+  todo.text = title;
+  todo.notes = $("todoEditNotes").value.trim();
+  todo.type = parseInt($("todoEditType").value, 10) || 2;
+  todo.priority = parseInt($("todoEditPriority").value, 10) || 0;
+  todo.date = $("todoEditDate").value || null;
+  todo.event_sync_id = $("todoEditEvent").value || null;
+  todo.activity_sync_id = $("todoEditActivity").value || null;
+  todo.updated_at = new Date().toISOString();
+
+  closeTodoEditModal();
+  render();
+  try {
+    await pushTodosToServer([todo]);
+    showUndoToast("Aufgabe aktualisiert.", false);
+  } catch (err) {
+    Object.assign(todo, snapshot);
+    render();
+    showError("Aktualisieren fehlgeschlagen: " + err.message);
+  }
+}
+
+async function deleteTodoById(todoId) {
+  if (!DATA || !DATA.timetable_todos) return;
+  const todo = DATA.timetable_todos.find((t) => t.id === todoId);
+  if (!todo) return;
+  const nowIso = new Date().toISOString();
+  todo.deleted_at = nowIso;
+  todo.updated_at = nowIso;
+  render();
+  try {
+    await pushTodosToServer([todo]);
+    showUndoToast("Aufgabe gelöscht.", false);
+  } catch (err) {
+    delete todo.deleted_at;
+    render();
+    showError("Löschen fehlgeschlagen: " + err.message);
+  }
+}
+
+async function deleteTodoFromEdit() {
+  const id = $("todoEditId").value;
+  closeTodoEditModal();
+  if (id) await deleteTodoById(id);
+}
+
+async function clearCompletedTodos() {
+  if (!DATA || !DATA.timetable_todos) return;
+  const doneList = active(DATA.timetable_todos).filter((t) => t.done);
+  if (!doneList.length) return;
+  const nowIso = new Date().toISOString();
+  for (const t of doneList) {
+    t.deleted_at = nowIso;
+    t.updated_at = nowIso;
+  }
+  render();
+  try {
+    await pushTodosToServer(doneList);
+    showUndoToast(`${doneList.length} erledigte Aufgaben gelöscht.`, false);
+  } catch (err) {
+    for (const t of doneList) delete t.deleted_at;
+    render();
+    showError("Bereinigen fehlgeschlagen: " + err.message);
+  }
+}
+
+async function startTimerFromTodo(todoId) {
+  if (!DATA || !DATA.timetable_todos) return;
+  const todo = DATA.timetable_todos.find((t) => t.id === todoId);
+  if (!todo) return;
+  const ev = todo.event_sync_id ? active(DATA.timetable_events).find((e) => e.id === todo.event_sync_id) : null;
+  const actId = todo.activity_sync_id || (ev && ev.activity_sync_id) || "";
+  if (!actId) {
+    openTodoEditModal(todoId);
+    showUndoToast("Bitte verknüpfe eine Aktivität für den Timer-Start.", false);
+    return;
+  }
+  const comment = todo.text || (ev ? ev.name : "");
+  if (getPromptTagsForActivity(actId).length > 0) {
+    openTagPickerModal(actId, comment);
+  } else {
+    await startTimer(actId, { comment });
+    switchTab("tracking");
+  }
+}
+
+function renderTodosTab() {
+  const listEl = $("todosFullList");
+  const statsEl = $("todosStatsBar");
+  const badgeEl = $("todoTabBadge");
+  if (!DATA) return;
+
+  populateTodoFormSelects();
+  const todos = active(DATA.timetable_todos);
+  const events = active(DATA.timetable_events);
+  const activities = active(DATA.activities);
+  const evById = {};
+  for (const e of events) evById[e.id] = e;
+  const actById = {};
+  for (const a of activities) actById[a.id] = a;
+
+  const todayStr = localDateStr(new Date());
+  const openCount = todos.filter((t) => !t.done).length;
+  const overdueCount = todos.filter((t) => !t.done && t.date && t.date < todayStr).length;
+  const todayCount = todos.filter((t) => !t.done && t.date === todayStr).length;
+  const doneCount = todos.filter((t) => t.done).length;
+
+  if (badgeEl) {
+    if (openCount > 0) {
+      badgeEl.textContent = String(openCount);
+      badgeEl.classList.remove("hide");
+      if (badgeEl.style) {
+        badgeEl.style.background = overdueCount > 0 ? "rgba(196,139,139,0.28)" : "rgba(137,167,194,0.25)";
+        badgeEl.style.color = overdueCount > 0 ? "var(--red)" : "var(--text)";
+      }
+    } else {
+      badgeEl.classList.add("hide");
+    }
+  }
+
+  if (statsEl) {
+    statsEl.innerHTML = [
+      statCard(String(openCount), "Offene Aufgaben"),
+      statCard(String(overdueCount), "Überfällig"),
+      statCard(String(todayCount), "Heute fällig"),
+      statCard(String(doneCount), "Erledigt"),
+    ].join("");
+  }
+
+  const clearBtn = $("todoClearDoneBtn");
+  if (clearBtn && clearBtn.classList) {
+    clearBtn.classList.toggle("hide", doneCount === 0);
+  }
+
+  if (!listEl) return;
+
+  const query = ($("todoSearchInput") ? $("todoSearchInput").value.trim().toLowerCase() : "");
+  const sortMode = $("todoSortSelect") ? $("todoSortSelect").value : "due";
+
+  const filtered = todos.filter((t) => {
+    const d = t.date || "";
+    const matchFilter =
+      TODO_TAB_FILTER === "all" ? true :
+      TODO_TAB_FILTER === "open" ? !t.done :
+      TODO_TAB_FILTER === "today" ? (!t.done && d === todayStr) :
+      TODO_TAB_FILTER === "overdue" ? (!t.done && Boolean(d) && d < todayStr) :
+      TODO_TAB_FILTER === "uni" ? (!t.done && (Boolean(t.event_sync_id) || Number(t.type) !== 2)) :
+      TODO_TAB_FILTER === "done" ? Boolean(t.done) : true;
+    if (!matchFilter) return false;
+    if (!query) return true;
+    const ev = t.event_sync_id ? evById[t.event_sync_id] : null;
+    const act = actById[t.activity_sync_id || (ev && ev.activity_sync_id)];
+    return (t.text || "").toLowerCase().includes(query) ||
+      (t.notes || "").toLowerCase().includes(query) ||
+      (ev && ev.name.toLowerCase().includes(query)) ||
+      (act && act.name.toLowerCase().includes(query));
+  });
+
+  if (!filtered.length) {
+    listEl.innerHTML = "<div class='small muted' style='padding:16px;text-align:center'>Keine passenden Aufgaben gefunden.</div>";
+    return;
+  }
+
+  const cmp = (a, b) => {
+    if (sortMode === "priority") {
+      return ((Number(b.priority) || 0) - (Number(a.priority) || 0)) ||
+        (a.date || "9999-99-99").localeCompare(b.date || "9999-99-99");
+    }
+    if (sortMode === "title") {
+      return String(a.text || "").localeCompare(String(b.text || ""));
+    }
+    return (a.date || "9999-99-99").localeCompare(b.date || "9999-99-99") ||
+      ((Number(b.priority) || 0) - (Number(a.priority) || 0));
+  };
+
+  const renderCard = (todo) => {
+    const ev = todo.event_sync_id ? evById[todo.event_sync_id] : null;
+    const act = actById[todo.activity_sync_id || (ev && ev.activity_sync_id)];
+    const color = act ? activityColor(act) : "#89A7C2";
+    const typeLabel = TODO_LABEL[todo.type] || "Aufgabe";
+    const prio = Number(todo.priority) || 0;
+    const prioBadge = prio === 2
+      ? `<span class="tagBadge"><span class="tagBadgeDot" style="background:#C48B8B"></span>Dringend</span>`
+      : (prio === 1 ? `<span class="tagBadge"><span class="tagBadgeDot" style="background:#89A7C2"></span>Hoch</span>` : "");
+    const dateBadge = todo.date
+      ? `<span class="tagBadge"><span class="tagBadgeDot" style="background:${!todo.done && todo.date < todayStr ? "#C48B8B" : (todo.date === todayStr ? "#88ADA1" : "#9AA1B2")}"></span>${escapeHtml(todo.date)}</span>`
+      : "";
+    const metaParts = [];
+    if (ev) metaParts.push(ev.name);
+    else if (act) metaParts.push(act.name);
+    if (Number(todo.type) !== 2 || !metaParts.length) metaParts.push(typeLabel);
+
+    return `<div class="todayEntryRow" style="border-left:4px solid ${color};padding-left:10px;opacity:${todo.done ? "0.6" : "1"}">` +
+      `<div style="display:flex;align-items:flex-start;gap:10px;flex:1;min-width:0">` +
+      `<input type="checkbox" class="todoCheck" style="margin-top:3px" ${todo.done ? "checked" : ""} onchange="toggleTodo('${escapeHtml(todo.id)}')">` +
+      `<div style="min-width:0;flex:1">` +
+      `<div style="font-weight:700;${todo.done ? "text-decoration:line-through;" : ""}">${escapeHtml(todo.text || typeLabel)}${dateBadge}${prioBadge}</div>` +
+      `<div class="small muted">${escapeHtml(metaParts.join(" · "))}</div>` +
+      (todo.notes ? `<div class="small" style="margin-top:3px;color:var(--muted);word-break:break-word">${escapeHtml(todo.notes)}</div>` : "") +
+      `</div></div>` +
+      `<div style="display:flex;align-items:center;gap:6px;flex-shrink:0">` +
+      (!todo.done ? `<button type="button" class="themeBtn" style="padding:4px 9px;font-size:12px" onclick="startTimerFromTodo('${escapeHtml(todo.id)}')" title="Timer starten">▶</button>` : "") +
+      `<button type="button" class="themeBtn" style="padding:4px 8px;font-size:12px" onclick="openTodoEditModal('${escapeHtml(todo.id)}')" title="Bearbeiten">✎</button>` +
+      `<button type="button" class="themeBtn" style="padding:4px 8px;font-size:12px;color:var(--red)" onclick="deleteTodoById('${escapeHtml(todo.id)}')" title="Löschen">✕</button>` +
+      `</div></div>`;
+  };
+
+  let html = "";
+  if (TODO_TAB_FILTER === "done") {
+    const doneSorted = [...filtered].sort(cmp);
+    html += `<div class="small muted" style="font-weight:700;margin:8px 0 4px">Erledigt (${doneSorted.length})</div>`;
+    html += doneSorted.map(renderCard).join("");
+  } else {
+    const groups = [
+      { title: "Überfällig", items: filtered.filter((t) => !t.done && t.date && t.date < todayStr) },
+      { title: "Heute", items: filtered.filter((t) => !t.done && t.date === todayStr) },
+      { title: "Anstehend", items: filtered.filter((t) => !t.done && t.date && t.date > todayStr) },
+      { title: "Ohne Datum", items: filtered.filter((t) => !t.done && !t.date) },
+      { title: "Erledigt", items: TODO_TAB_FILTER === "all" ? filtered.filter((t) => t.done) : [] },
+    ];
+    for (const grp of groups) {
+      if (!grp.items.length) continue;
+      grp.items.sort(cmp);
+      html += `<div class="small muted" style="font-weight:700;margin:12px 0 6px">${grp.title} (${grp.items.length})</div>`;
+      html += grp.items.map(renderCard).join("");
+    }
+  }
+  listEl.innerHTML = html;
 }
 
 let dismissedConflictIds = new Set();
@@ -2662,13 +3260,16 @@ function renderDayCalendar(entries, actById) {
           const eTime = isRunning ? "jetzt" : (slot.isCrossEnd ? "24:00" : slot.segEnd.toLocaleTimeString("de-DE", {hour: "2-digit", minute: "2-digit"}));
           const durText = formatDuration(Math.max(0, (slot.segEnd - slot.segStart) / 1000));
           const glow = isRunning ? ";box-shadow:0 0 10px " + color + ";border:2px solid #fff" : "";
-          const hoverTitle = escapeHtml(act ? act.name : "Aktivität") + " (" + sTime + "–" + eTime + ", " + durText + ")" + (e.comment ? " · " + e.comment : "") + " — Klick zum Bearbeiten";
+          const tagNames = formatEntryTagNames(e);
+          const tagSuffix = tagNames.length ? " [" + tagNames.join(", ") + "]" : "";
+          const hoverTitle = (act ? act.name : "Aktivität") + tagSuffix + " (" + sTime + "–" + eTime + ", " + durText + ")" + (e.comment ? " · " + e.comment : "") + " — Klick zum Bearbeiten";
 
           const contrast = getContrastColor(color);
           html += "<div class='dayCalSlot" + compactClass + "' style='top:" + topPx.toFixed(1) + "px;height:" + boxHeight.toFixed(1) + "px;" + leftStyle + "background:" + color + glow + ";color:" + contrast.text + ";' onclick=\"openEditEntryModal('" + e.id + "')\" title=\"" + escapeHtml(hoverTitle) + "\">" +
             "<div style='font-weight:700;display:flex;align-items:center;gap:3px;color:" + contrast.text + ";overflow:hidden;text-overflow:ellipsis;white-space:nowrap'>" +
             "<span style='fill:" + contrast.text + ";display:inline-flex'>" + icon + "</span>" +
             "<span class='" + (isCompact ? "slotFullText" : "") + "'>" + escapeHtml(act ? act.name : "Aktivität") + "</span>" +
+            (tagNames.length ? "<span class='" + (isCompact ? "slotFullText" : "") + "' style='font-size:10px;opacity:0.9;font-weight:600'>· " + escapeHtml(tagNames.join(", ")) + "</span>" : "") +
             "</div>" +
             "<div class='dayCalSub " + (isCompact ? "slotFullText" : "") + "' style='color:" + contrast.sub + "'>" + sTime + "–" + eTime + "</div>" +
             "</div>";
@@ -2850,6 +3451,63 @@ function renderTodayTimeline() {
   renderDayCalendar(dayEntries, actById);
 }
 
+let EDIT_ENTRY_SELECTED_TAGS = new Set();
+let MANUAL_ATT_SELECTED_TAGS = new Set();
+
+function getModalTagList(actId, selectedSet) {
+  if (!DATA) return [];
+  const allActive = sortByManualOrder(active(DATA.tags).filter((t) => !t.archived));
+  const specific = actId ? getPromptTagsForActivity(actId) : [];
+  const specificIds = new Set(specific.map((t) => t.id));
+  const byId = {};
+  for (const t of active(DATA.tags)) byId[t.id] = t;
+
+  const ordered = [...specific];
+  for (const t of allActive) {
+    if (!specificIds.has(t.id)) ordered.push(t);
+  }
+  const seen = new Set(ordered.map((t) => t.id));
+  for (const id of selectedSet || []) {
+    if (!seen.has(id) && byId[id]) {
+      ordered.push(byId[id]);
+      seen.add(id);
+    }
+  }
+  return ordered;
+}
+
+function renderModalTagChips(mode) {
+  const containerId = mode === "editEntry" ? "editEntryTags" : "manualAttTags";
+  const selectId = mode === "editEntry" ? "editEntryActivitySelect" : "manualAttActivitySelect";
+  const selectedSet = mode === "editEntry" ? EDIT_ENTRY_SELECTED_TAGS : MANUAL_ATT_SELECTED_TAGS;
+  const container = $(containerId);
+  if (!container) return;
+  const actId = $(selectId) ? $(selectId).value : "";
+  const list = getModalTagList(actId, selectedSet);
+  if (!list.length) {
+    container.innerHTML = "<span class='small muted'>Keine Tags vorhanden.</span>";
+    return;
+  }
+  container.innerHTML = list.map((t) => {
+    const sel = selectedSet.has(t.id) ? " selected" : "";
+    const color = PALETTE[t.color_id] || safeCssColor(t.color);
+    return `<button type="button" class="tagPickerChip${sel}" data-tag-id="${escapeHtml(t.id)}" style="padding:5px 10px;font-size:12px">` +
+      `<span class="dot" style="background:${color}"></span>${escapeHtml(t.name)}</button>`;
+  }).join("");
+  container.onclick = (event) => {
+    const btn = event.target && event.target.closest ? event.target.closest(".tagPickerChip") : null;
+    if (!btn || !btn.dataset || !btn.dataset.tagId) return;
+    const tid = btn.dataset.tagId;
+    if (selectedSet.has(tid)) selectedSet.delete(tid);
+    else selectedSet.add(tid);
+    renderModalTagChips(mode);
+  };
+}
+
+function refreshModalTagPicker(mode) {
+  renderModalTagChips(mode);
+}
+
 function openEditEntryModal(entryId) {
   const modal = $("editEntryModal");
   if (!modal) return;
@@ -2874,6 +3532,8 @@ function openEditEntryModal(entryId) {
     const acts = sortActivitiesForTiles(active(DATA.activities));
     select.innerHTML = acts.map((a) => "<option value=\"" + a.id + "\"" + (a.id === entry.activity_id ? " selected" : "") + ">" + escapeHtml(a.name) + "</option>").join("");
   }
+  EDIT_ENTRY_SELECTED_TAGS = new Set(resolveEntryTags(entry).map((t) => t.id).filter((id) => !String(id).startsWith("name:")));
+  renderModalTagChips("editEntry");
   const errEl = $("editEntryError");
   if (errEl) errEl.classList.add("hide");
   modal.classList.remove("hide");
@@ -2900,6 +3560,11 @@ async function saveEditEntry() {
   }
   const startedAt = new Date(dateStr + "T" + sTime + ":00").toISOString();
   const endedAt = eTime ? new Date(dateStr + "T" + eTime + ":00").toISOString() : null;
+  const existing = DATA && DATA.time_entries ? DATA.time_entries.find((e) => e.id === id) : null;
+  const durationSeconds = endedAt
+    ? Math.max(0, Math.round((new Date(endedAt) - new Date(startedAt)) / 1000))
+    : 0;
+  const encodedTags = encodeTagIdsForSync(Array.from(EDIT_ENTRY_SELECTED_TAGS));
 
   try {
     const res = await fetch("/api/time-entries/" + id, {
@@ -2907,9 +3572,12 @@ async function saveEditEntry() {
       headers: {"Content-Type": "application/json", Authorization: "Bearer " + token},
       body: JSON.stringify({
         activity_id: actId,
+        parent_activity_ids: existing ? (existing.parent_activity_ids || "") : "",
         started_at: startedAt,
         ended_at: endedAt,
+        duration_seconds: durationSeconds,
         comment: comment,
+        tags: encodedTags,
       }),
     });
     if (!res.ok) throw new Error("Server antwortete mit Status " + res.status);
@@ -2919,7 +3587,9 @@ async function saveEditEntry() {
         DATA.time_entries[idx].activity_id = actId;
         DATA.time_entries[idx].started_at = startedAt;
         DATA.time_entries[idx].ended_at = endedAt;
+        DATA.time_entries[idx].duration_seconds = durationSeconds;
         DATA.time_entries[idx].comment = comment;
+        DATA.time_entries[idx].tags = encodedTags;
       }
     }
     closeEditEntryModal();
@@ -2981,10 +3651,10 @@ async function load() {
 
 const active = (list) => (list || []).filter((x) => {
   if (x.deleted_at) return false;
-  // Ignore finished time entries shorter than 1 minute (60s)
+  // Ignore finished time entries shorter than 1 minute (60s), always trusting timestamps over cached duration_seconds.
   if (x.started_at && x.ended_at) {
-    const durSec = x.duration_seconds != null ? x.duration_seconds :
-      ((new Date(x.ended_at) - new Date(x.started_at)) / 1000);
+    const tsDur = (new Date(x.ended_at) - new Date(x.started_at)) / 1000;
+    const durSec = Number.isFinite(tsDur) ? tsDur : (x.duration_seconds ?? 0);
     if (durSec < 60) return false;
   }
   return true;
@@ -3020,6 +3690,7 @@ function render() {
   const goals = active(DATA.subject_goals);
   const activities = active(DATA.activities).filter((a) => !a.archived);
   const allCategories = active(DATA.categories);
+  const allTags = active(DATA.tags).filter((t) => !t.archived);
   const categoriesById = {};
   for (const c of allCategories) categoriesById[c.id] = c;
   const categoriesOf = {};
@@ -3028,7 +3699,7 @@ function render() {
   }
   const activityName0 = {};
   for (const a of activities) activityName0[a.id] = a.name;
-  renderFilterChips(activities, allCategories, categoriesOf);
+  renderFilterChips(activities, allCategories, categoriesOf, allTags);
   populateTimerActivities(activities);
 
   // ---- window -------------------------------------------------------------
@@ -3058,6 +3729,7 @@ function render() {
       end: e.ended_at ? new Date(e.ended_at) : now,
       act: e.activity_id,
       dur: e.duration_seconds || 0,
+      tagIds: resolveEntryTags(e).map((t) => t.id),
       raw: e,
     }))
     .filter((e) => e.start < to && e.end > from);
@@ -3381,6 +4053,55 @@ function render() {
     $("weeks").innerHTML = html;
   }
 
+  // ---- hours per tag (respects active filters) ------------------------------
+  {
+    const tagsEl = $("tagsTable");
+    if (tagsEl) {
+      const tagMap = new Map();
+      let untaggedSecs = 0;
+      let untaggedCount = 0;
+      for (const e of filteredEntries) {
+        const secs = Math.max(0, (e.end - e.start) / 1000);
+        const resolved = resolveEntryTags(e.raw);
+        if (!resolved.length) {
+          untaggedSecs += secs;
+          untaggedCount++;
+        } else {
+          for (const t of resolved) {
+            const cur = tagMap.get(t.id) || { id: t.id, name: t.name, color: t.color, secs: 0, count: 0 };
+            cur.secs += secs;
+            cur.count++;
+            tagMap.set(t.id, cur);
+          }
+        }
+      }
+      const tagRows = [...tagMap.values()].sort((x, y) => y.secs - x.secs);
+      let html = "<tr><th>Tag</th><th style=min-width:180px>Anteil</th><th class=num>Einträge</th><th class=num>Stunden</th></tr>";
+      for (const t of tagRows) {
+        const share = totalTracked > 0 ? Math.round((t.secs / totalTracked) * 100) : 0;
+        const canFilter = !String(t.id).startsWith("name:");
+        const filterState = canFilter ? (FILTER.tags[t.id] || "") : "";
+        const stateTag = filterState === "inc" ? " <span class='tag' style='color:var(--green)'>nur dieser</span>" : (filterState === "exc" ? " <span class='tag' style='color:var(--red)'>ausgeblendet</span>" : "");
+        const clickAttr = canFilter ? ` data-tag-id="${escapeHtml(t.id)}" style="cursor:pointer"` : "";
+        html += `<tr class="tagSummaryRow"${clickAttr}><td class=name><span style="display:inline-block;width:12px;height:12px;border-radius:50%;background:${t.color};margin-right:8px;vertical-align:middle"></span>${escapeHtml(t.name)}${stateTag}</td>` +
+          `<td><div class=bar><i style=width:${share}%></i></div><div class=small>${share} %</div></td>` +
+          `<td class=num>${t.count}</td><td class=num>${fmtHours(t.secs)}</td></tr>`;
+      }
+      if (untaggedCount > 0 && tagRows.length > 0) {
+        const uShare = totalTracked > 0 ? Math.round((untaggedSecs / totalTracked) * 100) : 0;
+        html += `<tr><td class="name muted">Ohne Tag</td><td><div class=bar><i style="width:${uShare}%;background:var(--gray)"></i></div><div class=small>${uShare} %</div></td><td class=num>${untaggedCount}</td><td class=num>${fmtHours(untaggedSecs)}</td></tr>`;
+      }
+      if (!tagRows.length) {
+        html += "<tr><td colspan=4 class=small>Keine getrackten Tags im Zeitraum.</td></tr>";
+      }
+      tagsEl.innerHTML = html;
+      tagsEl.onclick = (event) => {
+        const row = event.target && event.target.closest ? event.target.closest(".tagSummaryRow[data-tag-id]") : null;
+        if (row && row.dataset && row.dataset.tagId) cycleFilter(FILTER.tags, row.dataset.tagId);
+      };
+    }
+  }
+
 
   // ---- todos -------------------------------------------------------------------
   function getTodoEventLabel(todo) {
@@ -3431,6 +4152,7 @@ function render() {
   $("todos").innerHTML = t;
   if ($("mealChart")) $("mealChart").innerHTML = "";
   renderTodayTimeline();
+  renderTodosTab();
   renderNotesExplorer();
   renderHistoryAccordion();
 }
@@ -3441,8 +4163,8 @@ function sortByManualOrder(items) {
   );
 }
 
-/** Renders the category and activity filter chips. */
-function renderFilterChips(activities, categories, categoriesOf) {
+/** Renders the category, activity, and tag filter chips. */
+function renderFilterChips(activities, categories, categoriesOf, tags) {
   $("filterCard").classList.remove("hide");
   const usedCatIds = new Set();
   for (const a of activities) for (const c of categoriesOf[a.id] || []) usedCatIds.add(c);
@@ -3451,7 +4173,7 @@ function renderFilterChips(activities, categories, categoriesOf) {
       const state = FILTER.cats[c.id] || "";
       const color = PALETTE[c.color_id] || FALLBACK_COLOR;
       return "<button class='chip " + (state === "inc" ? "inc" : state === "exc" ? "exc" : "") +
-        "' data-kind=cat data-id='" + c.id + "'><span class=dot style='background:" + color + "'></span>" +
+        "' data-kind=cat data-id='" + escapeHtml(c.id) + "'><span class=dot style='background:" + color + "'></span>" +
         escapeHtml(c.name) + "</button>";
     }).join("");
   $("filterCats").innerHTML = catChips || "";
@@ -3459,21 +4181,32 @@ function renderFilterChips(activities, categories, categoriesOf) {
     .map((a) => {
       const state = FILTER.acts[a.id] || "";
       return "<button class='chip " + (state === "inc" ? "inc" : state === "exc" ? "exc" : "") +
-        "' data-kind=act data-id='" + a.id + "'><span class=dot style='background:" + activityColor(a) + "'></span>" +
+        "' data-kind=act data-id='" + escapeHtml(a.id) + "'><span class=dot style='background:" + activityColor(a) + "'></span>" +
         escapeHtml(a.name) + "</button>";
     }).join("");
   $("filterActs").innerHTML = actChips;
+  const tagChips = sortByManualOrder(tags || [])
+    .map((t) => {
+      const state = FILTER.tags[t.id] || "";
+      const color = PALETTE[t.color_id] || safeCssColor(t.color);
+      return "<button class='chip " + (state === "inc" ? "inc" : state === "exc" ? "exc" : "") +
+        "' data-kind=tag data-id='" + escapeHtml(t.id) + "'><span class=dot style='background:" + color + "'></span>#" +
+        escapeHtml(t.name) + "</button>";
+    }).join("");
+  if ($("filterTags")) $("filterTags").innerHTML = tagChips;
   $("filterHint").textContent = filterActive()
     ? "Filter aktiv."
     : "";
   const handler = (event) => {
-    const btn = event.target.closest(".chip");
+    const btn = event.target && event.target.closest ? event.target.closest(".chip") : null;
     if (!btn) return;
     if (btn.dataset.kind === "cat") cycleFilter(FILTER.cats, btn.dataset.id);
+    else if (btn.dataset.kind === "tag") cycleFilter(FILTER.tags, btn.dataset.id);
     else cycleFilter(FILTER.acts, btn.dataset.id);
   };
   $("filterCats").onclick = handler;
   $("filterActs").onclick = handler;
+  if ($("filterTags")) $("filterTags").onclick = handler;
 }
 
 /** Small colored legend of the activities of the last chart render. */
@@ -3542,10 +4275,26 @@ function renderDonutInspector(activitiesById) {
   if (!filteredEntries.length) {
     html += "<div class='small muted'>Keine Zeiteinträge für diese Aktivität im Zeitraum gefunden.</div>";
   } else {
-    html += "<table><tr><th>Datum & Wochentag</th><th>Uhrzeit</th><th class=num>Dauer</th><th style='text-align:right'>Aktion</th></tr>";
+    const tagTotals = new Map();
+    for (const e of filteredEntries) {
+      const secs = Math.max(0, (e.end - e.start) / 1000);
+      for (const t of resolveEntryTags(e.raw)) {
+        const cur = tagTotals.get(t.id) || { name: t.name, color: t.color, secs: 0 };
+        cur.secs += secs;
+        tagTotals.set(t.id, cur);
+      }
+    }
+    if (tagTotals.size > 0) {
+      const summaryBadges = [...tagTotals.values()]
+        .sort((x, y) => y.secs - x.secs)
+        .map((t) => `<span class="tagBadge" style="margin-left:0"><span class="tagBadgeDot" style="background:${t.color}"></span>${escapeHtml(t.name)}: ${fmtHours(t.secs)}</span>`)
+        .join("");
+      html += `<div class="donutInspectorTagBar">${summaryBadges}</div>`;
+    }
+    html += "<table><tr><th>Datum & Wochentag</th><th>Uhrzeit & Details</th><th class=num>Dauer</th><th style='text-align:right'>Aktion</th></tr>";
     const rawEntries = DATA ? active(DATA.time_entries) : [];
     for (const e of filteredEntries) {
-      const orig = rawEntries.find((re) => {
+      const orig = e.raw || rawEntries.find((re) => {
         const sTime = new Date(re.started_at).getTime();
         return re.activity_id === e.act && Math.abs(sTime - e.start.getTime()) < 1000;
       });
@@ -3556,11 +4305,12 @@ function renderDonutInspector(activitiesById) {
       const dateStr = s.toLocaleDateString("de-DE", { weekday: "short", day: "2-digit", month: "2-digit", year: "numeric" });
       const timeStr = s.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }) + " – " +
         (isRunning ? "<span style='color:var(--green);font-weight:700'>läuft</span>" : end.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }));
+      const tagBadges = orig ? renderTagBadgesHtml(orig) : "";
       const commentStr = orig && orig.comment ? "<div class='small muted' style='margin-top:2px'>" + escapeHtml(orig.comment) + "</div>" : "";
       const editBtn = orig ? "<button class='themeBtn' style='padding:3px 8px;font-size:11px' onclick=\"openEditEntryModal('" + orig.id + "')\">✏️ Bearbeiten</button>" : "";
 
       html += "<tr><td class=muted>" + dateStr + "</td>" +
-        "<td>" + timeStr + commentStr + "</td>" +
+        "<td>" + timeStr + tagBadges + commentStr + "</td>" +
         "<td class=num style='font-weight:600'>" + fmtHours(durSecs) + "</td>" +
         "<td style='text-align:right'>" + editBtn + "</td></tr>";
     }
@@ -3889,14 +4639,16 @@ let currentTab = "tracking";
 function switchTab(tabId) {
   currentTab = tabId;
   try { localStorage.setItem("tt_active_tab", tabId); } catch (e) {}
-  const tabs = ["tracking", "analytics", "uni", "notes"];
+  const tabs = ["tracking", "analytics", "uni", "todos", "notes"];
   for (const t of tabs) {
     const btn = $("tabBtn" + t.charAt(0).toUpperCase() + t.slice(1));
     const pane = $("tabPane" + t.charAt(0).toUpperCase() + t.slice(1));
     if (btn) btn.classList.toggle("active", t === tabId);
     if (pane) pane.classList.toggle("active", t === tabId);
   }
-  if (tabId === "notes") {
+  if (tabId === "todos") {
+    renderTodosTab();
+  } else if (tabId === "notes") {
     renderNotesExplorer();
     renderHistoryAccordion();
   }
@@ -3944,6 +4696,27 @@ function resetDismissedConflicts() {
   if (statusEl) statusEl.textContent = "Bereinigte Konflikte wurden zurückgesetzt.";
 }
 
+async function deduplicateServerEntries() {
+  const token = $("token") ? $("token").value.trim() : "";
+  if (!token) { showError("Bitte API-Token eintragen."); return; }
+  const statusEl = $("settingsConflictStatus");
+  if (statusEl) statusEl.textContent = "Bereinige Duplikate auf dem Server…";
+  try {
+    const res = await fetch("/api/sync/deduplicate", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + token },
+    });
+    if (!res.ok) throw new Error("Server: " + res.status);
+    const result = await res.json();
+    const msg = `${result.deduplicated || 0} Duplikate bereinigt, ${result.repaired_durations || 0} Dauern repariert.`;
+    if (statusEl) statusEl.textContent = msg;
+    showUndoToast(msg, false);
+    await load();
+  } catch (err) {
+    showError("Duplikate-Bereinigung fehlgeschlagen: " + err.message);
+  }
+}
+
 /* Quick Date Ranges */
 function setQuickRange(daysOrMode) {
   const now = new Date();
@@ -3982,6 +4755,8 @@ function openManualAttendanceModal(actId, date, startTime, endTime, comment) {
   if (endInput) endInput.value = endTime || "09:45";
   const commentInput = $("manualAttCommentInput");
   if (commentInput) commentInput.value = comment !== undefined ? comment : "Nachgearbeitet";
+  MANUAL_ATT_SELECTED_TAGS = new Set();
+  renderModalTagChips("manualAtt");
   const errEl = $("manualAttError");
   if (errEl) errEl.classList.add("hide");
 }
@@ -4023,6 +4798,7 @@ async function submitManualAttendance() {
     ended_at: endedAt,
     duration_seconds: dur,
     comment: comment,
+    tags: encodeTagIdsForSync(Array.from(MANUAL_ATT_SELECTED_TAGS)),
   };
 
   try {
@@ -4070,7 +4846,11 @@ function renderNotesExplorer() {
   const allEntries = active(DATA.time_entries).sort((a, b) => new Date(b.started_at) - new Date(a.started_at));
   const entriesWithNotes = allEntries.filter((e) => e.comment && e.comment.trim());
   const filtered = query
-    ? entriesWithNotes.filter((e) => e.comment.toLowerCase().includes(query) || (actById[e.activity_id] && actById[e.activity_id].name.toLowerCase().includes(query)))
+    ? entriesWithNotes.filter((e) =>
+        e.comment.toLowerCase().includes(query) ||
+        (actById[e.activity_id] && actById[e.activity_id].name.toLowerCase().includes(query)) ||
+        formatEntryTagNames(e).join(" ").toLowerCase().includes(query)
+      )
     : entriesWithNotes;
 
   if (statsEl) {
@@ -4098,9 +4878,10 @@ function renderNotesExplorer() {
 
     html += `<div class="noteCard" style="border-left-color:${color}">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;flex-wrap:wrap;gap:8px">
-        <div style="display:flex;align-items:center;gap:8px">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
           <span style="font-size:16px">${icon}</span>
           <strong>${escapeHtml(actName)}</strong>
+          ${renderTagBadgesHtml(e)}
           <span class="muted" style="font-size:12px">${dateStr} (${timeStr})</span>
         </div>
         <span style="font-size:12px;font-weight:600;font-variant-numeric:tabular-nums">${formatDuration(dur)}</span>
@@ -4179,14 +4960,16 @@ function renderHistoryAccordion() {
         const eTime = e.ended_at ? end.toLocaleTimeString("de-DE", {hour: "2-digit", minute: "2-digit"}) : "läuft…";
 
         html += `<div class="todayEntryRow">
-          <div style="display:flex;align-items:center;gap:10px">
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
             <span style="border-left:4px solid ${color};padding-left:6px;font-size:16px">${icon}</span>
             <strong>${escapeHtml(actName)}</strong>
+            ${renderTagBadgesHtml(e)}
             <span class="muted" style="font-size:13px">${sTime} – ${eTime}</span>
             ${e.comment ? `<span class="tag">${escapeHtml(e.comment)}</span>` : ""}
           </div>
-          <div style="display:flex;align-items:center;gap:12px">
+          <div style="display:flex;align-items:center;gap:10px">
             <span style="font-weight:600;font-variant-numeric:tabular-nums">${formatDuration(dur)}</span>
+            <button style="background:transparent;color:var(--muted);border:0;padding:2px 6px;cursor:pointer;font-size:13px" onclick="openEditEntryModal('${e.id}')" title="Bearbeiten">✏️</button>
             ${e.ended_at ? `<button style="background:transparent;color:var(--muted);border:0;padding:2px 6px;cursor:pointer;font-size:14px" onclick="deleteTimeEntry('${e.id}')" title="Löschen">✕</button>` : ""}
           </div>
         </div>`;

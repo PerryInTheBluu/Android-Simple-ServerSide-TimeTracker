@@ -313,15 +313,21 @@ def restore_activity(activity_id: str, db: Session = Depends(get_db), user_id: s
 class TimeEntryIn(BaseModel):
     id: Optional[str] = None
     activity_id: str
-    parent_activity_ids: str = ""
+    parent_activity_ids: Optional[str] = None
     started_at: str
     ended_at: Optional[str] = None
-    duration_seconds: int = 0
+    duration_seconds: Optional[int] = None
     comment: str = ""
-    tags: str = ""
+    tags: Optional[str] = None
     created_at: Optional[str] = None
     updated_at: Optional[str] = None
     deleted_at: Optional[str] = None
+
+
+def _compute_duration_seconds(started_at: datetime, ended_at: Optional[datetime], provided: int = 0) -> int:
+    if ended_at is not None:
+        return max(0, int((_aware(ended_at) - _aware(started_at)).total_seconds()))
+    return max(0, int(provided or 0))
 
 
 def entry_out(e: TimeEntry) -> dict:
@@ -358,7 +364,9 @@ def list_time_entries(
 
 @api_router.post("/time-entries")
 def create_time_entry(body: TimeEntryIn, db: Session = Depends(get_db), user_id: str = Depends(require_user)):
+    started = parse_dt(body.started_at)
     ended = parse_dt(body.ended_at) if body.ended_at else None
+    computed_dur = _compute_duration_seconds(started, ended, body.duration_seconds or 0)
     if body.id:
         existing = db.query(TimeEntry).filter(TimeEntry.id == body.id, TimeEntry.user_id == user_id).first()
         if existing is not None:
@@ -366,12 +374,14 @@ def create_time_entry(body: TimeEntryIn, db: Session = Depends(get_db), user_id:
                 # Restore previously deleted entry (e.g. Undo action)
                 existing.deleted_at = None
                 existing.activity_id = body.activity_id
-                existing.parent_activity_ids = body.parent_activity_ids or ""
-                existing.started_at = parse_dt(body.started_at)
+                if body.parent_activity_ids is not None:
+                    existing.parent_activity_ids = body.parent_activity_ids
+                existing.started_at = started
                 existing.ended_at = ended
-                existing.duration_seconds = body.duration_seconds or 0
+                existing.duration_seconds = computed_dur
                 existing.comment = body.comment
-                existing.tags = body.tags or ""
+                if body.tags is not None:
+                    existing.tags = body.tags
                 existing.updated_at = utcnow()
                 existing.sync_status = "synced"
                 db.commit()
@@ -384,9 +394,9 @@ def create_time_entry(body: TimeEntryIn, db: Session = Depends(get_db), user_id:
         user_id=user_id,
         activity_id=body.activity_id,
         parent_activity_ids=body.parent_activity_ids or "",
-        started_at=parse_dt(body.started_at),
+        started_at=started,
         ended_at=ended,
-        duration_seconds=body.duration_seconds or 0,
+        duration_seconds=computed_dur,
         comment=body.comment,
         tags=body.tags or "",
         created_at=parse_dt(body.created_at) if body.created_at else utcnow(),
@@ -417,13 +427,17 @@ def update_time_entry(entry_id: str, body: TimeEntryIn, db: Session = Depends(ge
         )
         db.commit()
         return entry_out(entry)
+    started = parse_dt(body.started_at)
+    ended = parse_dt(body.ended_at) if body.ended_at else None
     entry.activity_id = body.activity_id
-    entry.parent_activity_ids = body.parent_activity_ids
-    entry.started_at = parse_dt(body.started_at)
-    entry.ended_at = parse_dt(body.ended_at) if body.ended_at else None
-    entry.duration_seconds = body.duration_seconds
+    if body.parent_activity_ids is not None:
+        entry.parent_activity_ids = body.parent_activity_ids
+    entry.started_at = started
+    entry.ended_at = ended
+    entry.duration_seconds = _compute_duration_seconds(started, ended, body.duration_seconds or 0)
     entry.comment = body.comment
-    entry.tags = body.tags
+    if body.tags is not None:
+        entry.tags = body.tags
     entry.updated_at = incoming_updated
     entry.sync_status = "synced"
     db.commit()
@@ -1114,6 +1128,26 @@ def sync_push(body: SyncPushRequest, db: Session = Depends(get_db), user_id: str
     tags_map = {t.id: t for t in db.query(SyncTag).filter(SyncTag.id.in_(tag_ids)).all()} if tag_ids else {}
     timetable_map = {(t.id, t.entity_type): t for t in db.query(SyncTimetable).filter(SyncTimetable.id.in_(timetable_ids)).all()} if timetable_ids else {}
 
+    push_entry_act_ids = {
+        item.data["activity_id"]
+        for item in body.items
+        if item.entity_type == "time_entry" and item.data.get("activity_id") and item.data.get("ended_at")
+    }
+    active_finished_by_act: dict[str, list[TimeEntry]] = {}
+    if push_entry_act_ids:
+        existing_act_rows = (
+            db.query(TimeEntry)
+            .filter(
+                TimeEntry.user_id == user_id,
+                TimeEntry.activity_id.in_(push_entry_act_ids),
+                TimeEntry.deleted_at.is_(None),
+                TimeEntry.ended_at.is_not(None),
+            )
+            .all()
+        )
+        for row in existing_act_rows:
+            active_finished_by_act.setdefault(row.activity_id, []).append(row)
+
     for item in body.items:
         data = item.data
         entity_type = item.entity_type
@@ -1181,14 +1215,49 @@ def sync_push(body: SyncPushRequest, db: Session = Depends(get_db), user_id: str
                 if not data.get("activity_id") or not data.get("started_at"):
                     conflicts.append({"entity_type": entity_type, "id": data["id"], "resolution": "invalid"})
                     continue
+                incoming_started = parse_dt(data["started_at"])
+                incoming_ended = parse_dt(data["ended_at"]) if data.get("ended_at") else None
+                computed_dur = _compute_duration_seconds(incoming_started, incoming_ended, data.get("duration_seconds", 0))
+                twin = None
+                if incoming_ended is not None:
+                    for cand in active_finished_by_act.get(data["activity_id"], []):
+                        if cand.deleted_at is not None or cand.ended_at is None:
+                            continue
+                        if (
+                            abs((_aware(cand.started_at) - _aware(incoming_started)).total_seconds()) <= 5
+                            and abs((_aware(cand.ended_at) - _aware(incoming_ended)).total_seconds()) <= 5
+                        ):
+                            twin = cand
+                            break
+                if twin is not None:
+                    tomb_now = utcnow()
+                    tomb_entry = TimeEntry(
+                        id=data["id"],
+                        user_id=user_id,
+                        activity_id=data["activity_id"],
+                        parent_activity_ids=data.get("parent_activity_ids", ""),
+                        started_at=incoming_started,
+                        ended_at=incoming_ended,
+                        duration_seconds=computed_dur,
+                        comment=data.get("comment", ""),
+                        tags=data.get("tags", ""),
+                        created_at=parse_dt(data["created_at"]) if data.get("created_at") else tomb_now,
+                        updated_at=tomb_now,
+                        deleted_at=tomb_now,
+                        sync_status="synced",
+                    )
+                    db.add(tomb_entry)
+                    entries_map[data["id"]] = tomb_entry
+                    conflicts.append({"entity_type": entity_type, "id": data["id"], "resolution": "tombstone_kept"})
+                    continue
                 new_entry = TimeEntry(
                     id=data["id"],
                     user_id=user_id,
                     activity_id=data["activity_id"],
                     parent_activity_ids=data.get("parent_activity_ids", ""),
-                    started_at=parse_dt(data["started_at"]),
-                    ended_at=parse_dt(data["ended_at"]) if data.get("ended_at") else None,
-                    duration_seconds=data.get("duration_seconds", 0),
+                    started_at=incoming_started,
+                    ended_at=incoming_ended,
+                    duration_seconds=computed_dur,
                     comment=data.get("comment", ""),
                     tags=data.get("tags", ""),
                     created_at=parse_dt(data["created_at"]) if data.get("created_at") else utcnow(),
@@ -1197,6 +1266,8 @@ def sync_push(body: SyncPushRequest, db: Session = Depends(get_db), user_id: str
                 )
                 db.add(new_entry)
                 entries_map[data["id"]] = new_entry
+                if incoming_ended is not None:
+                    active_finished_by_act.setdefault(data["activity_id"], []).append(new_entry)
                 applied += 1
             elif incoming_deleted is not None:
                 # Tombstone for a known entry: mark deleted, keep content.
@@ -1210,11 +1281,13 @@ def sync_push(body: SyncPushRequest, db: Session = Depends(get_db), user_id: str
             elif is_resurrection(existing, incoming_deleted):
                 conflicts.append({"entity_type": entity_type, "id": data["id"], "resolution": "tombstone_kept"})
             elif incoming_updated >= _aware(existing.updated_at):
+                upd_started = parse_dt(data["started_at"])
+                upd_ended = parse_dt(data["ended_at"]) if data.get("ended_at") else None
                 existing.activity_id = data["activity_id"]
                 existing.parent_activity_ids = data.get("parent_activity_ids", "")
-                existing.started_at = parse_dt(data["started_at"])
-                existing.ended_at = parse_dt(data["ended_at"]) if data.get("ended_at") else None
-                existing.duration_seconds = data.get("duration_seconds", 0)
+                existing.started_at = upd_started
+                existing.ended_at = upd_ended
+                existing.duration_seconds = _compute_duration_seconds(upd_started, upd_ended, data.get("duration_seconds", 0))
                 existing.comment = data.get("comment", "")
                 existing.tags = data.get("tags", "")
                 existing.deleted_at = incoming_deleted
@@ -1386,6 +1459,73 @@ def sync_conflicts(db: Session = Depends(get_db), user_id: str = Depends(require
         }
         for r in rows
     ]
+
+
+@api_router.post("/sync/deduplicate")
+def sync_deduplicate(db: Session = Depends(get_db), user_id: str = Depends(require_user)):
+    """Soft-delete exact-duplicate finished time entries and repair stale duration_seconds."""
+    now = utcnow()
+    active_finished = (
+        db.query(TimeEntry)
+        .filter(
+            TimeEntry.user_id == user_id,
+            TimeEntry.deleted_at.is_(None),
+            TimeEntry.ended_at.is_not(None),
+        )
+        .order_by(TimeEntry.activity_id, TimeEntry.started_at, TimeEntry.ended_at, TimeEntry.created_at, TimeEntry.id)
+        .all()
+    )
+
+    repaired_durations = 0
+    deduplicated = 0
+    kept_by_act: dict[str, list[TimeEntry]] = {}
+
+    for entry in active_finished:
+        computed = _compute_duration_seconds(entry.started_at, entry.ended_at)
+        if entry.duration_seconds != computed:
+            entry.duration_seconds = computed
+            entry.updated_at = now
+            entry.sync_status = "synced"
+            repaired_durations += 1
+
+        bucket = kept_by_act.setdefault(entry.activity_id, [])
+        match_idx = None
+        for idx in range(len(bucket) - 1, -1, -1):
+            kept = bucket[idx]
+            if (
+                abs((_aware(kept.started_at) - _aware(entry.started_at)).total_seconds()) <= 5
+                and abs((_aware(kept.ended_at) - _aware(entry.ended_at)).total_seconds()) <= 5
+            ):
+                match_idx = idx
+                break
+            if (_aware(entry.started_at) - _aware(kept.started_at)).total_seconds() > 5:
+                break
+
+        if match_idx is None:
+            bucket.append(entry)
+        else:
+            kept = bucket[match_idx]
+            entry_score = (bool((entry.tags or "").strip()), bool((entry.comment or "").strip()))
+            kept_score = (bool((kept.tags or "").strip()), bool((kept.comment or "").strip()))
+            if entry_score > kept_score:
+                kept.deleted_at = now
+                kept.updated_at = now
+                kept.sync_status = "synced"
+                bucket[match_idx] = entry
+            else:
+                entry.deleted_at = now
+                entry.updated_at = now
+                entry.sync_status = "synced"
+            deduplicated += 1
+
+    if repaired_durations > 0 or deduplicated > 0:
+        db.commit()
+        manager.broadcast_sync(
+            user_id,
+            {"event": "sync_completed", "data": {"deduplicated": deduplicated, "repaired_durations": repaired_durations}},
+        )
+
+    return {"deduplicated": deduplicated, "repaired_durations": repaired_durations}
 
 
 # ---------------------------------------------------------------------------

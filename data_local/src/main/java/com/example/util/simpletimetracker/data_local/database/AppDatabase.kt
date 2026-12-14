@@ -96,7 +96,7 @@ import com.example.util.simpletimetracker.data_local.timetable.TimetableTodoDao
         TimetableTodoDBO::class,
         SubjectGoalDBO::class,
     ],
-    version = 41,
+    version = 42,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {

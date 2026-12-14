@@ -772,3 +772,198 @@ def test_bulk_sync_push_and_pull():
     assert len(pull_data["timetable_events"]) >= 5
 
 
+def test_patch_preserves_tags_and_recomputes_duration():
+    ensure_seed_user()
+    client = TestClient(app)
+    token = login(client)
+
+    act = client.post(
+        "/api/activities",
+        json={"name": "Vorlesung PatchTest", "color": "", "color_id": 4, "icon": "diploma"},
+        headers=auth_headers(token),
+    ).json()
+
+    created = client.post(
+        "/api/time-entries",
+        json={
+            "activity_id": act["id"],
+            "started_at": "2026-12-14T10:00:00+00:00",
+            "ended_at": "2026-12-14T11:30:00+00:00",
+            "duration_seconds": 0,
+            "tags": '[{"id":"tag-1","value":null}]',
+            "comment": "Teil 1",
+        },
+        headers=auth_headers(token),
+    ).json()
+    assert created["duration_seconds"] == 5400
+
+    patched = client.patch(
+        f"/api/time-entries/{created['id']}",
+        json={
+            "activity_id": act["id"],
+            "started_at": "2026-12-14T10:00:00+00:00",
+            "ended_at": "2026-12-14T12:00:00+00:00",
+            "comment": "Teil 1 aktualisiert",
+        },
+        headers=auth_headers(token),
+    )
+    assert patched.status_code == 200, patched.text
+    p_data = patched.json()
+    assert p_data["duration_seconds"] == 7200
+    assert p_data["tags"] == '[{"id":"tag-1","value":null}]'
+    assert p_data["comment"] == "Teil 1 aktualisiert"
+
+
+def test_sync_push_tombstones_exact_duplicate_and_deduplicate_endpoint():
+    ensure_seed_user()
+    client = TestClient(app)
+    token = login(client)
+
+    act = client.post(
+        "/api/activities",
+        json={"name": "Vorlesung DedupTest", "color": "", "color_id": 5, "icon": "diploma"},
+        headers=auth_headers(token),
+    ).json()
+
+    # Push first canonical entry
+    first = push_item(
+        client,
+        token,
+        "time_entry",
+        {
+            "id": "dedup-entry-1",
+            "activity_id": act["id"],
+            "started_at": "2026-12-14T08:00:00+00:00",
+            "ended_at": "2026-12-14T09:30:00+00:00",
+            "duration_seconds": 5400,
+            "comment": "Original",
+            "updated_at": "2026-12-14T09:31:00+00:00",
+        },
+    )
+    assert first["applied"] == 1
+    assert first["conflicts"] == []
+
+    # Second push with a different UUID within 2s must be rejected with tombstone_kept
+    dup_push = push_item(
+        client,
+        token,
+        "time_entry",
+        {
+            "id": "dedup-entry-2",
+            "activity_id": act["id"],
+            "started_at": "2026-12-14T08:00:02+00:00",
+            "ended_at": "2026-12-14T09:30:01+00:00",
+            "duration_seconds": 5400,
+            "comment": "Kopie",
+            "updated_at": "2026-12-14T09:32:00+00:00",
+        },
+    )
+    assert dup_push["conflicts"] == [
+        {"entity_type": "time_entry", "id": "dedup-entry-2", "resolution": "tombstone_kept"}
+    ]
+
+    active_entries = [
+        e for e in client.get("/api/time-entries", headers=auth_headers(token)).json()
+        if e["activity_id"] == act["id"]
+    ]
+    assert len(active_entries) == 1
+    assert active_entries[0]["id"] == "dedup-entry-1"
+
+    # Insert legacy duplicate and stale duration_seconds=0 directly in DB, then run /api/sync/deduplicate
+    from app.db import TimeEntry
+    from app.api import parse_dt, utcnow
+    db = SessionLocal()
+    try:
+        uid = active_entries[0]["id"] and db.query(TimeEntry).filter(TimeEntry.id == "dedup-entry-1").first().user_id
+        legacy_orig = db.query(TimeEntry).filter(TimeEntry.id == "dedup-entry-1").first()
+        legacy_orig.duration_seconds = 0
+        db.add(
+            TimeEntry(
+                id="dedup-entry-legacy-dup",
+                user_id=uid,
+                activity_id=act["id"],
+                started_at=parse_dt("2026-12-14T08:00:00+00:00"),
+                ended_at=parse_dt("2026-12-14T09:30:00+00:00"),
+                duration_seconds=5400,
+                comment="Original + Zusatz",
+                tags='[{"id":"tag-rich","value":null}]',
+                created_at=utcnow(),
+                updated_at=utcnow(),
+                sync_status="synced",
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
+
+    dedup_res = client.post("/api/sync/deduplicate", headers=auth_headers(token))
+    assert dedup_res.status_code == 200, dedup_res.text
+    dedup_data = dedup_res.json()
+    assert dedup_data["deduplicated"] >= 1
+    assert dedup_data["repaired_durations"] >= 1
+
+    remaining = [
+        e for e in client.get("/api/time-entries", headers=auth_headers(token)).json()
+        if e["activity_id"] == act["id"]
+    ]
+    assert len(remaining) == 1
+    assert remaining[0]["id"] == "dedup-entry-legacy-dup"
+    assert remaining[0]["duration_seconds"] == 5400
+
+
+def test_general_and_extended_todo_sync_fields():
+    ensure_seed_user()
+    client = TestClient(app)
+    token = login(client)
+
+    res = push_item(
+        client,
+        token,
+        "timetable_todo",
+        {
+            "id": "todo-gen-1",
+            "event_sync_id": None,
+            "activity_sync_id": "act-learn",
+            "date": "2026-12-20",
+            "text": "Formelsammlung drucken",
+            "notes": "Kapitel 1 bis 4 pruefen",
+            "priority": 2,
+            "done": False,
+            "type": 2,
+            "updated_at": "2026-12-14T10:00:00+00:00",
+        },
+    )
+    assert res["applied"] == 1
+
+    # Update notes, priority, and done state
+    upd = push_item(
+        client,
+        token,
+        "timetable_todo",
+        {
+            "id": "todo-gen-1",
+            "event_sync_id": None,
+            "activity_sync_id": "act-learn",
+            "date": "2026-12-21",
+            "text": "Formelsammlung drucken (Aktualisiert)",
+            "notes": "Erledigt im Copyshop",
+            "priority": 1,
+            "done": True,
+            "type": 2,
+            "updated_at": "2026-12-14T11:00:00+00:00",
+        },
+    )
+    assert upd["applied"] == 1
+
+    pulled = client.get("/api/sync/pull", headers=auth_headers(token)).json()
+    todo = next(t for t in pulled["timetable_todos"] if t["id"] == "todo-gen-1")
+    assert todo["event_sync_id"] is None
+    assert todo["activity_sync_id"] == "act-learn"
+    assert todo["priority"] == 1
+    assert todo["notes"] == "Erledigt im Copyshop"
+    assert todo["done"] is True
+    assert todo["deleted_at"] is None
+
+
+
+

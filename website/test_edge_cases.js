@@ -252,8 +252,131 @@ async function runEdgeCaseTests() {
     console.log("  ✓ Test 8 Passed: Tag picker modal, JSON tag encoding, and tag display work cleanly.");
   }
 
+  // TEST 9: Full Dashboard Tag Integration (Filters, Analytics Table, Donut Inspector, Week, History, Notes)
+  console.log("\n[Test 9] Full Dashboard Tag Integration...");
+  {
+    const learnAct = DATA.activities.find((a) => !a.archived) || DATA.activities[0];
+    const origTags = DATA.tags;
+    const origEntries = DATA.time_entries;
+    const sampleDay = "2026-10-02";
+    DATA.tags = [
+      { id: "tag-math", name: "Mathematik", color_id: 6, archived: false, sort_order: 0, activity_ids: [learnAct.id] },
+      { id: "tag-inf", name: "Informatik", color_id: 10, archived: false, sort_order: 1, activity_ids: [learnAct.id] },
+    ];
+    DATA.time_entries = [
+      ...origEntries,
+      {
+        id: "tag-test-1",
+        activity_id: learnAct.id,
+        started_at: sampleDay + "T09:00:00+00:00",
+        ended_at: sampleDay + "T10:30:00+00:00",
+        duration_seconds: 5400,
+        comment: "Lineare Algebra Blatt",
+        tags: '[{"id":"tag-math","value":null}]',
+      },
+      {
+        id: "tag-test-2",
+        activity_id: learnAct.id,
+        started_at: sampleDay + "T11:00:00+00:00",
+        ended_at: sampleDay + "T12:00:00+00:00",
+        duration_seconds: 3600,
+        comment: "Algorithmen Vorlesung",
+        tags: "Informatik",
+      },
+    ];
+    makeEl("from").value = sampleDay;
+    makeEl("to").value = sampleDay;
+    render();
+
+    assert(makeEl("filterTags").innerHTML.includes("#Mathematik"), "Filter bar must show #Mathematik chip");
+    assert(makeEl("tagsTable").innerHTML.includes("Mathematik"), "Zeit pro Tag table must list Mathematik");
+    assert(makeEl("tagsTable").innerHTML.includes("Informatik"), "Zeit pro Tag table must list Informatik");
+
+    // Donut Inspector tag summary & badges
+    selectDonutActivity(learnAct.id);
+    const inspHtml = makeEl("donutActivityInspector").innerHTML;
+    assert(inspHtml.includes("Mathematik:") && inspHtml.includes("Informatik:"), "Donut inspector must show per-tag summary");
+    assert(inspHtml.includes("tagBadge"), "Donut inspector rows must show tag badges");
+    selectDonutActivity(null);
+
+    // Filter by tag
+    cycleFilter(FILTER.tags, "tag-math");
+    assert.strictEqual(LAST.filteredEntries.length, 1, "Filtering by tag-math must leave only 1 entry");
+    assert.strictEqual(LAST.filteredEntries[0].raw.id, "tag-test-1");
+    FILTER.tags = {};
+    saveFilter();
+    render();
+
+    // Week view
+    CALENDAR_DATE = new Date(sampleDay + "T12:00:00");
+    CALENDAR_VIEW_MODE = "week";
+    renderDayCalendar([], { [learnAct.id]: learnAct });
+    assert(makeEl("dayCalInner").innerHTML.includes("Mathematik"), "Week view must render entry tags");
+    CALENDAR_VIEW_MODE = "day";
+
+    // Notes explorer search by tag name & badge display
+    makeEl("notesSearchInput").value = "Mathematik";
+    renderNotesExplorer();
+    const notesHtml = makeEl("notesExplorerList").innerHTML;
+    assert(notesHtml.includes("Lineare Algebra Blatt") && notesHtml.includes("Mathematik"), "Notes explorer must search and render tags");
+    makeEl("notesSearchInput").value = "";
+
+    // History accordion tag badges & edit modal button
+    openHistoryDays.add(sampleDay);
+    renderHistoryAccordion();
+    const histHtml = makeEl("historyAccordionList").innerHTML;
+    assert(histHtml.includes("Mathematik") && histHtml.includes("openEditEntryModal('tag-test-1')"), "History accordion must show tags and edit button");
+    openHistoryDays.delete(sampleDay);
+
+    DATA.tags = origTags;
+    DATA.time_entries = origEntries;
+    render();
+    console.log("  ✓ Test 9 Passed: Filters, tagsTable, Donut Inspector, Week, Notes, and History support tags.");
+  }
+
+  // TEST 10: Dedicated Todos Tab (Sections, Filters, Search, Priority, Sync Payload)
+  console.log("\n[Test 10] Dedicated Todos Tab & Extended Todo Sync Payload...");
+  {
+    const origTodos = DATA.timetable_todos;
+    const todayIso = localDateStr(new Date());
+    const pastIso = "2025-01-10";
+    const learnAct = DATA.activities.find((a) => !a.archived) || DATA.activities[0];
+    DATA.timetable_todos = [
+      { id: "td-overdue", event_sync_id: null, activity_sync_id: learnAct.id, date: pastIso, text: "Altklausur rechnen", notes: "Aufgabe 1-3", priority: 2, done: false, type: 2 },
+      { id: "td-today", event_sync_id: null, activity_sync_id: learnAct.id, date: todayIso, text: "Skript lesen", notes: "", priority: 1, done: false, type: 0 },
+      { id: "td-done", event_sync_id: null, activity_sync_id: learnAct.id, date: todayIso, text: "Abgegeben", notes: "", priority: 0, done: true, type: 2 },
+    ];
+    switchTab("todos");
+    const htmlOpen = makeEl("todosFullList").innerHTML;
+    assert(htmlOpen.includes("Überfällig (1)") && htmlOpen.includes("Heute (1)"), "Todos tab must group Overdue and Today sections");
+    assert(htmlOpen.includes("Dringend") && htmlOpen.includes("Altklausur rechnen"), "Todos tab must render priority and title");
+    assert(!htmlOpen.includes("Abgegeben"), "Open filter must hide completed todos");
+
+    setTodoTabFilter("overdue");
+    assert(makeEl("todosFullList").innerHTML.includes("Altklausur rechnen") && !makeEl("todosFullList").innerHTML.includes("Skript lesen"), "Overdue filter must isolate overdue todos");
+
+    setTodoTabFilter("done");
+    assert(makeEl("todosFullList").innerHTML.includes("Abgegeben"), "Done filter must show completed todos");
+
+    setTodoTabFilter("open");
+    makeEl("todoSearchInput").value = "Aufgabe 1-3";
+    renderTodosTab();
+    assert(makeEl("todosFullList").innerHTML.includes("Altklausur rechnen") && !makeEl("todosFullList").innerHTML.includes("Skript lesen"), "Search must match todo notes");
+    makeEl("todoSearchInput").value = "";
+
+    const syncPayload = buildTodoSyncPayload(DATA.timetable_todos[0]);
+    assert.strictEqual(syncPayload.priority, 2);
+    assert.strictEqual(syncPayload.notes, "Aufgabe 1-3");
+    assert.strictEqual(syncPayload.activity_sync_id, learnAct.id);
+
+    DATA.timetable_todos = origTodos;
+    switchTab("tracking");
+    render();
+    console.log("  ✓ Test 10 Passed: Dedicated Todos tab filters, groups, searches, and serializes sync payloads.");
+  }
+
   console.log("\n=================================================");
-  console.log("ALL 8 EDGE CASE TESTS PASSED SUCCESSFULLY!");
+  console.log("ALL 10 EDGE CASE TESTS PASSED SUCCESSFULLY!");
   console.log("=================================================");
 }
 

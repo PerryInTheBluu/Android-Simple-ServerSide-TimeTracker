@@ -2,17 +2,19 @@ package com.example.util.simpletimetracker.feature_base_adapter.timetableTodo
 
 import com.example.util.simpletimetracker.feature_base_adapter.ViewHolderType
 
-/**
- * A timetable todo row on the todos tab: preparation and follow-up
- * questions per date with a checkmark to mark them done.
- */
 data class TimetableTodoViewData(
     val id: Long,
-    val name: String,
+    val title: String,
+    val subtitle: String,
+    val notesPreview: String,
     val dateText: String,
-    // PREPARATION, FOLLOW_UP or GENERAL.
-    val typeLabel: String,
+    val isOverdue: Boolean,
+    val isDueToday: Boolean,
+    val priority: Int,
+    val priorityLabel: String,
+    val accentColor: Int,
     val done: Boolean,
+    val startTimerContentDescription: String,
 ) : ViewHolderType {
 
     override fun getUniqueId(): Long = id

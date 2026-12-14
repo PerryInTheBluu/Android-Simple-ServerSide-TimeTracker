@@ -35,6 +35,9 @@
 html, body {
   margin: 0;
   padding: 0;
+  width: 520px;
+  min-width: 520px;
+  overflow-x: hidden;
   background: var(--bg);
   color: var(--text);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -43,12 +46,20 @@ html, body {
 }
 
 .app {
-  width: min(520px, 100vw);
+  width: 520px;
   max-height: 580px;
   display: flex;
   flex-direction: column;
   padding: 12px;
   gap: 10px;
+}
+
+@media (pointer: coarse) {
+  html, body, .app {
+    width: 100%;
+    min-width: 0;
+    max-width: 100vw;
+  }
 }
 
 .hidden {
