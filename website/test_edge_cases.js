@@ -548,8 +548,106 @@ async function runEdgeCaseTests() {
     console.log("  ✓ Test 13 Passed: Retroactive tag edit modal and future-ending fixed entry visibility verified.");
   }
 
+  // TEST 14: Strict Activity-Specific & General Tag Filtering (matching Android FilterSelectableTagsInteractor)
+  console.log("\n[Test 14] Strict activity-specific & general tag filtering...");
+  {
+    const origActs = DATA.activities;
+    const origTags = DATA.tags;
+    const origEntries = DATA.time_entries;
+
+    const actLunch = { id: "act-lunch", name: "lunch", color_id: 1, sort_order: 0, archived: false };
+    const actExercise = { id: "act-exercise", name: "exercise", color_id: 2, sort_order: 1, archived: false };
+    const actLernen = { id: "act-lernen", name: "Lernen", color_id: 3, sort_order: 2, archived: false };
+    const actPause = { id: "act-pause", name: "Pause", color_id: 4, sort_order: 3, archived: false };
+    DATA.activities = [actLunch, actExercise, actLernen, actPause];
+
+    DATA.tags = [
+      { id: "t-eat-yt", name: "Eat&Yt", color_id: 1, archived: false, sort_order: 0, activity_ids: [actLunch.id] },
+      { id: "t-eat-no", name: "Eat&Nothing", color_id: 1, archived: false, sort_order: 1, activity_ids: [actLunch.id] },
+      { id: "t-stretch", name: "stretch", color_id: 2, archived: false, sort_order: 2, activity_ids: [actExercise.id] },
+      { id: "t-lifting", name: "lifting", color_id: 2, archived: false, sort_order: 3, activity_ids: [actExercise.id] },
+      { id: "t-jogging", name: "jogging", color_id: 2, archived: false, sort_order: 4, activity_ids: [actExercise.id] },
+      { id: "t-crt", name: "CRT", color_id: 3, archived: false, sort_order: 5, activity_ids: [actLernen.id] },
+      { id: "t-thermo-arch", name: "Thermo", color_id: 5, archived: true, sort_order: 6, activity_ids: [] },
+    ];
+
+    const pauseEntry = {
+      id: "entry-pause-1",
+      activity_id: actPause.id,
+      started_at: "2026-10-04T12:00:00+00:00",
+      ended_at: "2026-10-04T12:15:00+00:00",
+      duration_seconds: 900,
+      comment: "",
+      tags: "",
+    };
+    const exEntry = {
+      id: "entry-ex-1",
+      activity_id: actExercise.id,
+      started_at: "2026-10-04T13:00:00+00:00",
+      ended_at: "2026-10-04T13:45:00+00:00",
+      duration_seconds: 2700,
+      comment: "",
+      tags: '[{"id":"t-lifting","value":null}]',
+    };
+    DATA.time_entries = [...origEntries, pauseEntry, exEntry];
+
+    assert.deepStrictEqual(
+      getPromptTagsForActivity(actLunch.id).map((t) => t.name),
+      ["Eat&Yt", "Eat&Nothing"],
+      "lunch must only expose Eat&* tags"
+    );
+    assert.deepStrictEqual(
+      getPromptTagsForActivity(actExercise.id).map((t) => t.name),
+      ["stretch", "lifting", "jogging"],
+      "exercise must only expose stretch, lifting, jogging"
+    );
+    assert.deepStrictEqual(
+      getPromptTagsForActivity(actLernen.id).map((t) => t.name),
+      ["CRT"],
+      "Lernen must only expose CRT"
+    );
+    assert.deepStrictEqual(
+      getPromptTagsForActivity(actPause.id),
+      [],
+      "Pause must return no tags (archived general tags excluded)"
+    );
+
+    openEditEntryModal("entry-pause-1");
+    assert.strictEqual(makeEl("editEntryTags").innerHTML, "", "Pause edit modal must render 0 tag chips");
+    assert(makeEl("editEntryTagsRow").classList.contains("hide"), "Pause edit modal must hide tag section row");
+    closeEditEntryModal();
+
+    openEditEntryModal("entry-ex-1");
+    assert(!makeEl("editEntryTagsRow").classList.contains("hide"), "Exercise edit modal must show tag section row");
+    const exHtml = makeEl("editEntryTags").innerHTML;
+    assert(exHtml.includes("stretch") && exHtml.includes("lifting") && exHtml.includes("jogging"), "Exercise edit modal must show exercise tags");
+    assert(!exHtml.includes("Eat&amp;Yt") && !exHtml.includes("CRT"), "Exercise edit modal must not leak Eat or Lernen tags");
+    assert(EDIT_ENTRY_SELECTED_TAGS.has("t-lifting"), "Exercise entry must preselect lifting");
+
+    makeEl("editEntryActivitySelect").value = actPause.id;
+    refreshModalTagPicker("editEntry");
+    assert(!EDIT_ENTRY_SELECTED_TAGS.has("t-lifting"), "Switching to Pause must prune incompatible selected tags");
+    assert.strictEqual(makeEl("editEntryTags").innerHTML, "", "Switching to Pause must clear modal tag chips");
+    assert(makeEl("editEntryTagsRow").classList.contains("hide"), "Switching to Pause must hide modal tag row");
+    closeEditEntryModal();
+
+    // Active general tag (activity_ids: []) must appear for Pause too, matching Android FilterSelectableTagsInteractor
+    DATA.tags.push({ id: "t-gen", name: "Allgemein", color_id: 7, archived: false, sort_order: 7, activity_ids: [] });
+    assert(getPromptTagsForActivity(actPause.id).some((t) => t.name === "Allgemein"), "Active general tag must be selectable for Pause");
+    openEditEntryModal("entry-pause-1");
+    assert(!makeEl("editEntryTagsRow").classList.contains("hide"), "Pause edit modal must show tag row when active general tag exists");
+    assert(makeEl("editEntryTags").innerHTML.includes("Allgemein"), "Pause edit modal must render active general tag");
+    closeEditEntryModal();
+
+    DATA.activities = origActs;
+    DATA.tags = origTags;
+    DATA.time_entries = origEntries;
+    render();
+    console.log("  ✓ Test 14 Passed: Strict activity-specific & general tag filtering matches Android.");
+  }
+
   console.log("\n=================================================");
-  console.log("ALL 13 EDGE CASE TESTS PASSED SUCCESSFULLY!");
+  console.log("ALL 14 EDGE CASE TESTS PASSED SUCCESSFULLY!");
   console.log("=================================================");
 }
 

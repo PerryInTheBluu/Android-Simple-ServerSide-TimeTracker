@@ -756,7 +756,7 @@ tr:last-child td { border-bottom: 0; }
         <label>Veranstaltung / Aktivität:</label>
         <select id="manualAttActivitySelect" style="width:100%" onchange="refreshModalTagPicker('manualAtt')"></select>
       </div>
-      <div>
+      <div id="manualAttTagsRow">
         <label>Tags (optional):</label>
         <div id="manualAttTags" class="tagPickerGrid"></div>
       </div>
@@ -800,7 +800,7 @@ tr:last-child td { border-bottom: 0; }
         <label>Aktivität:</label>
         <select id="editEntryActivitySelect" style="width:100%" onchange="refreshModalTagPicker('editEntry')"></select>
       </div>
-      <div>
+      <div id="editEntryTagsRow">
         <label>Tags (optional):</label>
         <div id="editEntryTags" class="tagPickerGrid"></div>
       </div>
@@ -1617,31 +1617,18 @@ function renderTagBadgesHtml(entry) {
   ).join("");
 }
 
-function getPromptTagsForActivity(actId) {
+function getSelectableTagsForActivity(actId) {
   if (!DATA || !actId) return [];
   const allTags = sortByManualOrder(active(DATA.tags).filter((t) => !t.archived));
   if (!allTags.length) return [];
-
-  const historicalTagIds = new Set();
-  for (const e of active(DATA.time_entries)) {
-    if (e.activity_id !== actId || !e.tags) continue;
-    for (const tid of parseEntryTagIds(e.tags)) historicalTagIds.add(tid);
-  }
-
-  const specific = allTags.filter((t) => {
-    const explicit = Array.isArray(t.activity_ids) && t.activity_ids.includes(actId);
-    const used = Array.isArray(t.used_activity_ids) && t.used_activity_ids.includes(actId);
-    return explicit || used || historicalTagIds.has(t.id);
+  return allTags.filter((t) => {
+    const assigned = Array.isArray(t.activity_ids) ? t.activity_ids : [];
+    return assigned.length === 0 || assigned.includes(actId);
   });
-  if (specific.length > 0) return specific;
+}
 
-  // Fallback for "Lernen" / study activities if explicit links haven't synced from Android yet.
-  const act = findActivity(actId);
-  const nameLower = String((act && act.name) || "").trim().toLowerCase();
-  if (nameLower === "lernen" || nameLower.includes("lern") || nameLower === "studium") {
-    return allTags;
-  }
-  return [];
+function getPromptTagsForActivity(actId) {
+  return getSelectableTagsForActivity(actId);
 }
 
 function closeDashboardTab() {
@@ -3647,16 +3634,10 @@ let MANUAL_ATT_SELECTED_TAGS = new Set();
 
 function getModalTagList(actId, selectedSet) {
   if (!DATA) return [];
-  const allActive = sortByManualOrder(active(DATA.tags).filter((t) => !t.archived));
-  const specific = actId ? getPromptTagsForActivity(actId) : [];
-  const specificIds = new Set(specific.map((t) => t.id));
   const byId = {};
   for (const t of active(DATA.tags)) byId[t.id] = t;
 
-  const ordered = [...specific];
-  for (const t of allActive) {
-    if (!specificIds.has(t.id)) ordered.push(t);
-  }
+  const ordered = actId ? [...getSelectableTagsForActivity(actId)] : [];
   const seen = new Set(ordered.map((t) => t.id));
   for (const id of selectedSet || []) {
     if (!seen.has(id) && byId[id]) {
@@ -3669,16 +3650,20 @@ function getModalTagList(actId, selectedSet) {
 
 function renderModalTagChips(mode) {
   const containerId = mode === "editEntry" ? "editEntryTags" : "manualAttTags";
+  const rowId = mode === "editEntry" ? "editEntryTagsRow" : "manualAttTagsRow";
   const selectId = mode === "editEntry" ? "editEntryActivitySelect" : "manualAttActivitySelect";
   const selectedSet = mode === "editEntry" ? EDIT_ENTRY_SELECTED_TAGS : MANUAL_ATT_SELECTED_TAGS;
   const container = $(containerId);
+  const row = $(rowId);
   if (!container) return;
   const actId = $(selectId) ? $(selectId).value : "";
   const list = getModalTagList(actId, selectedSet);
   if (!list.length) {
-    container.innerHTML = "<span class='small muted'>Keine Tags vorhanden.</span>";
+    container.innerHTML = "";
+    if (row) row.classList.add("hide");
     return;
   }
+  if (row) row.classList.remove("hide");
   container.innerHTML = list.map((t) => {
     const sel = selectedSet.has(t.id) ? " selected" : "";
     const color = PALETTE[t.color_id] || safeCssColor(t.color);
@@ -3696,6 +3681,13 @@ function renderModalTagChips(mode) {
 }
 
 function refreshModalTagPicker(mode) {
+  const selectId = mode === "editEntry" ? "editEntryActivitySelect" : "manualAttActivitySelect";
+  const selectedSet = mode === "editEntry" ? EDIT_ENTRY_SELECTED_TAGS : MANUAL_ATT_SELECTED_TAGS;
+  const actId = $(selectId) ? $(selectId).value : "";
+  const allowed = new Set(getSelectableTagsForActivity(actId).map((t) => t.id));
+  for (const tid of [...selectedSet]) {
+    if (!allowed.has(tid)) selectedSet.delete(tid);
+  }
   renderModalTagChips(mode);
 }
 
@@ -3728,6 +3720,7 @@ function openEditEntryModal(entryId) {
   if (select && DATA && DATA.activities) {
     const acts = sortActivitiesForTiles(active(DATA.activities));
     select.innerHTML = acts.map((a) => "<option value=\"" + a.id + "\"" + (a.id === entry.activity_id ? " selected" : "") + ">" + escapeHtml(a.name) + "</option>").join("");
+    select.value = entry.activity_id || "";
   }
   EDIT_ENTRY_SELECTED_TAGS = new Set(resolveEntryTags(entry).map((t) => t.id).filter((id) => !String(id).startsWith("name:")));
   renderModalTagChips("editEntry");

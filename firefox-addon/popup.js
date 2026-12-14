@@ -460,18 +460,10 @@ function getPromptTagsForActivity(act) {
     .sort((a, b) => ((a.sort_order ?? 0) - (b.sort_order ?? 0)) || String(a.name || "").localeCompare(String(b.name || "")));
   if (!activeTags.length) return [];
 
-  const specific = activeTags.filter((t) => {
-    const explicit = Array.isArray(t.activity_ids) && t.activity_ids.includes(act.id);
-    const used = Array.isArray(t.used_activity_ids) && t.used_activity_ids.includes(act.id);
-    return explicit || used;
+  return activeTags.filter((t) => {
+    const assigned = Array.isArray(t.activity_ids) ? t.activity_ids : [];
+    return assigned.length === 0 || assigned.includes(act.id);
   });
-  if (specific.length > 0) return specific;
-
-  const nameLower = String(act.name || "").trim().toLowerCase();
-  if (nameLower === "lernen" || nameLower.includes("lern") || nameLower === "studium") {
-    return activeTags;
-  }
-  return [];
 }
 
 function closeTagPicker() {
