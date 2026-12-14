@@ -1269,7 +1269,7 @@ def start_timer(body: TimerStartIn, db: Session = Depends(get_db), user_id: str 
         activity = db.query(Activity).filter(Activity.id == body.activity_id, Activity.user_id == user_id).first()
     elif body.activity_name:
         name_clean = body.activity_name.strip()
-        # 1. Exact match (case-insensitive)
+        # 1. Exact match (case-insensitive), preferring active (non-archived) activities
         activity = (
             db.query(Activity)
             .filter(
@@ -1277,6 +1277,7 @@ def start_timer(body: TimerStartIn, db: Session = Depends(get_db), user_id: str 
                 Activity.deleted_at.is_(None),
                 func.lower(Activity.name) == name_clean.lower(),
             )
+            .order_by(Activity.archived.asc(), Activity.sort_order.asc())
             .first()
         )
         if not activity:

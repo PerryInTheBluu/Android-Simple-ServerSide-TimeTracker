@@ -144,7 +144,7 @@ function isYoutubeActivity(currentTimer, configuredName) {
     ""
   ).trim().toLowerCase();
   if (!actName) return false;
-  return actName === target || actName.includes(target) || target.includes(actName);
+  return actName === target || actName.includes(target) || (target === "youtube" && (actName === "yt" || /\byt\b/.test(actName)));
 }
 
 function getCurrentActivityName(currentTimer) {
@@ -237,7 +237,8 @@ async function refreshBadge() {
       await browser.browserAction.setBadgeText({ text: badge });
       await browser.browserAction.setTitle({ title: `Läuft: ${actName} (${badge})` });
       if (isYoutubeActivity(data, cfg.ytActivityName)) {
-        await browser.storage.local.set({ ytUntrackedSession: null });
+        lastPromptSentMs = 0;
+        await browser.storage.local.set({ ytUntrackedSession: null, ytLastPromptSentMs: 0 });
         await broadcastToYoutubeTabs({ type: "yt.hidePrompt" });
       }
     } else {
@@ -470,6 +471,7 @@ async function handleYoutubeTick(msg, sender) {
     "ytPendingMs",
     "ytSnoozeUntilMs",
     "ytUntrackedSession",
+    "ytLastPromptSentMs",
   ]);
 
   // High-water-mark deduplication across multiple YouTube tabs (inspired by tt4b).
@@ -516,8 +518,9 @@ async function handleYoutubeTick(msg, sender) {
   }
 
   if (isYoutubeActivity(currentTimer, cfg.ytActivityName)) {
-    if (stored.ytUntrackedSession) {
-      await browser.storage.local.set({ ytUntrackedSession: null });
+    lastPromptSentMs = 0;
+    if (stored.ytUntrackedSession || stored.ytLastPromptSentMs) {
+      await browser.storage.local.set({ ytUntrackedSession: null, ytLastPromptSentMs: 0 });
     }
     return { ok: true, tracked: true };
   }
@@ -543,8 +546,9 @@ async function handleYoutubeTick(msg, sender) {
   session.lastTickMs = endMs;
   await browser.storage.local.set({ ytUntrackedSession: session });
 
+  const effectiveLastPromptMs = Math.max(lastPromptSentMs, Number(stored.ytLastPromptSentMs) || 0);
   const thresholdMs = cfg.ytPromptMinutes * 60 * 1000;
-  if (session.accumMs >= thresholdMs && now - lastPromptSentMs >= PROMPT_RESEND_COOLDOWN_MS) {
+  if (session.accumMs >= thresholdMs && now - effectiveLastPromptMs >= PROMPT_RESEND_COOLDOWN_MS) {
     // Re-check live server timer before prompting (in case user started YouTube on phone).
     try {
       currentTimer = await fetchCurrentTimer(true);
@@ -552,11 +556,11 @@ async function handleYoutubeTick(msg, sender) {
       // Proceed with cached timer if refresh fails
     }
     if (isYoutubeActivity(currentTimer, cfg.ytActivityName)) {
-      await browser.storage.local.set({ ytUntrackedSession: null });
+      lastPromptSentMs = 0;
+      await browser.storage.local.set({ ytUntrackedSession: null, ytLastPromptSentMs: 0 });
       return { ok: true, tracked: true };
     }
 
-    lastPromptSentMs = now;
     const minAllowedStart = now - Math.max(thresholdMs * 2, 15 * 60 * 1000);
     const startedAtMs = Math.max(minAllowedStart, session.startMs);
     const todayUsage = await getSiteUsageTodayCombined("youtube", null, false);
@@ -572,7 +576,13 @@ async function handleYoutubeTick(msg, sender) {
     };
 
     if (tab.id != null) {
-      browser.tabs.sendMessage(tab.id, { type: "yt.showPrompt", payload }).catch(() => {});
+      try {
+        await browser.tabs.sendMessage(tab.id, { type: "yt.showPrompt", payload });
+        lastPromptSentMs = now;
+        await browser.storage.local.set({ ytLastPromptSentMs: now });
+      } catch (e) {
+        // Tab was not ready or closed; allow immediate retry on next tick.
+      }
     }
   }
 
@@ -588,7 +598,6 @@ async function handlePromptAction(msg) {
     const fallbackStart = now - cfg.ytPromptMinutes * 60 * 1000;
     const requestedMs = msg.startedAtIso ? Date.parse(msg.startedAtIso) : fallbackStart;
     if (!Number.isFinite(requestedMs) || requestedMs > now + 60 * 1000 || now - requestedMs > MAX_BACKDATE_ACCEPT_MS) {
-      await broadcastToYoutubeTabs({ type: "yt.hidePrompt" });
       return {
         ok: false,
         error: "Die Rückfrage ist abgelaufen (> 20 Min alt). Bitte Timer manuell starten.",
@@ -607,6 +616,7 @@ async function handlePromptAction(msg) {
     await browser.storage.local.set({
       ytUntrackedSession: null,
       ytSnoozeUntilMs: 0,
+      ytLastPromptSentMs: 0,
       ytCachedTimer: { data: res, fetchedAtMs: Date.now() },
     });
     await broadcastToYoutubeTabs({ type: "yt.hidePrompt" });
@@ -621,6 +631,7 @@ async function handlePromptAction(msg) {
     await browser.storage.local.set({
       ytSnoozeUntilMs: snoozeUntilMs,
       ytUntrackedSession: null,
+      ytLastPromptSentMs: 0,
     });
     await broadcastToYoutubeTabs({ type: "yt.hidePrompt" });
     return { ok: true, snoozeUntilMs };
@@ -763,7 +774,11 @@ browser.runtime.onMessage.addListener((msg, sender) => {
   if (msg.type === "yt.clearSnooze") {
     return enqueue(async () => {
       lastPromptSentMs = 0;
-      await browser.storage.local.set({ ytSnoozeUntilMs: 0, ytUntrackedSession: null });
+      await browser.storage.local.set({
+        ytSnoozeUntilMs: 0,
+        ytUntrackedSession: null,
+        ytLastPromptSentMs: 0,
+      });
       return { ok: true };
     });
   }

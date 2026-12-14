@@ -14,9 +14,11 @@
   let pendingSite = null;
   let lastUrl = window.location.href;
   let promptState = null;
+  let promptNodes = null;
+  let keyGuardInstalled = false;
 
   function classifyYoutubeSite(pathname) {
-    if (pathname && pathname.startsWith("/shorts/")) {
+    if (pathname && (pathname === "/shorts" || pathname.startsWith("/shorts/"))) {
       return "youtube_shorts";
     }
     return "youtube_video";
@@ -26,6 +28,7 @@
     if (!pathname) return false;
     return (
       pathname.startsWith("/watch") ||
+      pathname === "/shorts" ||
       pathname.startsWith("/shorts/") ||
       pathname.startsWith("/live/") ||
       pathname.startsWith("/embed/")
@@ -123,15 +126,81 @@
     return `${m}m`;
   }
 
+  function getPromptMountTarget() {
+    return document.fullscreenElement || document.webkitFullscreenElement || document.body || document.documentElement;
+  }
+
+  function syncPromptMount() {
+    const host = document.getElementById(HOST_ID);
+    if (!host) return;
+    const target = getPromptMountTarget();
+    if (target && host.parentNode !== target) {
+      target.appendChild(host);
+    }
+  }
+
+  function handlePromptKeyGuard(event) {
+    if (!promptState) return;
+    const host = document.getElementById(HOST_ID);
+    if (!host) return;
+    const path = typeof event.composedPath === "function" ? event.composedPath() : [];
+    const target = event.target;
+    const insidePrompt = path.includes(host) || (target && (target === host || (host.shadowRoot && host.shadowRoot.contains(target))));
+    if (!insidePrompt) {
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+      if (event.type === "keydown") {
+        event.preventDefault();
+      }
+    }
+  }
+
+  function installKeyGuard() {
+    if (keyGuardInstalled) return;
+    keyGuardInstalled = true;
+    window.addEventListener("keydown", handlePromptKeyGuard, true);
+    window.addEventListener("keypress", handlePromptKeyGuard, true);
+    window.addEventListener("keyup", handlePromptKeyGuard, true);
+    document.addEventListener("fullscreenchange", syncPromptMount);
+    document.addEventListener("webkitfullscreenchange", syncPromptMount);
+  }
+
   function removePrompt() {
     promptState = null;
+    promptNodes = null;
     const existing = document.getElementById(HOST_ID);
     if (existing) existing.remove();
   }
 
+  function formatBadgeText(data) {
+    const totalStr = formatShortDuration(data.todayTotalSeconds);
+    const shortsStr = formatShortDuration(data.todayShortsSeconds);
+    return data.todayShortsSeconds > 0
+      ? `Heute: ${totalStr} (Shorts ${shortsStr})`
+      : `Heute: ${totalStr}`;
+  }
+
   function renderPrompt(data) {
-    promptState = data;
+    installKeyGuard();
     let host = document.getElementById(HOST_ID);
+    if (host && promptNodes && promptState) {
+      // Preserve existing confirmBox/error/busy state + original startedAtIso when refreshed live.
+      const merged = Object.assign({}, data, {
+        startedAtIso: promptState.startedAtIso || data.startedAtIso,
+        startedAtLabel: promptState.startedAtLabel || data.startedAtLabel,
+      });
+      promptState = merged;
+      const mins = Math.max(1, Number(merged.elapsedMinutes) || 5);
+      promptNodes.title.textContent = `YouTube läuft seit ${mins} Min`;
+      promptNodes.badge.textContent = formatBadgeText(merged);
+      promptNodes.meta.textContent = merged.currentActivityName
+        ? `Aktuell getrackt: ${merged.currentActivityName}`
+        : "Aktuell läuft kein Time-Tracker-Timer";
+      syncPromptMount();
+      return;
+    }
+
+    promptState = data;
     if (!host) {
       host = document.createElement("div");
       host.id = HOST_ID;
@@ -141,7 +210,10 @@
       host.style.width = "100vw";
       host.style.height = "100vh";
       host.style.zIndex = "2147483647";
-      (document.body || document.documentElement).appendChild(host);
+      const target = getPromptMountTarget();
+      if (target) target.appendChild(host);
+    } else {
+      syncPromptMount();
     }
 
     const shadow = host.shadowRoot || host.attachShadow({ mode: "open" });
@@ -158,7 +230,7 @@
         inset: 0;
         width: 100vw;
         height: 100vh;
-        background: rgba(0, 0, 0, 0.68);
+        background: rgba(0, 0, 0, 0.72);
         backdrop-filter: blur(3px);
         display: flex;
         align-items: center;
@@ -172,7 +244,6 @@
         background: #181a1f;
         color: #e8ecf1;
         border: 1px solid #353b47;
-        border-left: 4px solid #d4a84f;
         border-radius: 12px;
         box-shadow: 0 18px 48px rgba(0, 0, 0, 0.72);
         padding: 16px 18px;
@@ -195,9 +266,9 @@
       .badge {
         font-size: 11px;
         font-weight: 600;
-        color: #d4a84f;
-        background: rgba(212, 168, 79, 0.14);
-        border: 1px solid rgba(212, 168, 79, 0.35);
+        color: #9AA1B2;
+        background: rgba(154, 161, 178, 0.14);
+        border: 1px solid rgba(154, 161, 178, 0.3);
         border-radius: 999px;
         padding: 2px 8px;
         white-space: nowrap;
@@ -213,9 +284,9 @@
       }
       .error {
         display: none;
-        background: rgba(224, 108, 117, 0.16);
-        border: 1px solid rgba(224, 108, 117, 0.45);
-        color: #ff9aa2;
+        background: rgba(196, 139, 139, 0.16);
+        border: 1px solid rgba(196, 139, 139, 0.45);
+        color: #f3b8b8;
         border-radius: 8px;
         padding: 6px 8px;
         font-size: 12px;
@@ -256,22 +327,27 @@
         cursor: wait;
       }
       .btnAccept {
-        background: #4d8a35;
-        border-color: #5ca240;
-        color: #ffffff;
+        background: rgba(136, 173, 161, 0.24);
+        border-color: rgba(136, 173, 161, 0.52);
+        color: #edf5f2;
       }
       .btnAccept:hover:not(:disabled) {
-        background: #5b9f40;
-        border-color: #72ba55;
+        background: rgba(136, 173, 161, 0.36);
+        border-color: #88ADA1;
+      }
+      .btnNeutral {
+        background: rgba(154, 161, 178, 0.14);
+        border-color: rgba(154, 161, 178, 0.34);
+        color: #e2e6ef;
       }
       .btnWarn {
-        background: rgba(212, 168, 79, 0.14);
-        border-color: rgba(212, 168, 79, 0.45);
-        color: #ecc470;
+        background: rgba(196, 139, 139, 0.18);
+        border-color: rgba(196, 139, 139, 0.42);
+        color: #f0d0d0;
       }
       .btnWarn:hover:not(:disabled) {
-        background: rgba(212, 168, 79, 0.24);
-        border-color: #d4a84f;
+        background: rgba(196, 139, 139, 0.28);
+        border-color: #C48B8B;
       }
       .confirmBox {
         display: none;
@@ -279,14 +355,14 @@
         padding: 10px;
         border-radius: 8px;
         background: #20242d;
-        border: 1px solid rgba(212, 168, 79, 0.45);
+        border: 1px solid rgba(154, 161, 178, 0.35);
       }
       .confirmBox.visible {
         display: block;
       }
       .confirmText {
         font-size: 12px;
-        color: #f0d79c;
+        color: #e8ecf1;
         margin: 0 0 8px 0;
       }
     `;
@@ -304,11 +380,7 @@
 
     const badge = document.createElement("div");
     badge.className = "badge";
-    const totalStr = formatShortDuration(data.todayTotalSeconds);
-    const shortsStr = formatShortDuration(data.todayShortsSeconds);
-    badge.textContent = data.todayShortsSeconds > 0
-      ? `Heute: ${totalStr} (Shorts ${shortsStr})`
-      : `Heute: ${totalStr}`;
+    badge.textContent = formatBadgeText(data);
 
     header.append(title, badge);
 
@@ -339,6 +411,7 @@
     secondaryRow.className = "row";
 
     const snooze30Btn = document.createElement("button");
+    snooze30Btn.className = "btnNeutral";
     snooze30Btn.textContent = data.currentActivityName
       ? `Weiter ${data.currentActivityName} (30m)`
       : "Nein (30 Min Ruhe)";
@@ -365,6 +438,7 @@
     confirmYesBtn.textContent = "Ja, sicher (1 Std.)";
 
     const confirmCancelBtn = document.createElement("button");
+    confirmCancelBtn.className = "btnNeutral";
     confirmCancelBtn.textContent = "Abbrechen";
 
     confirmRow.append(confirmYesBtn, confirmCancelBtn);
@@ -390,7 +464,7 @@
         const res = await browser.runtime.sendMessage({
           type: "yt.promptAction",
           action,
-          startedAtIso: data.startedAtIso,
+          startedAtIso: (promptState && promptState.startedAtIso) || data.startedAtIso,
         });
         if (res && res.ok === false) {
           showError(res.error || "Aktion fehlgeschlagen");
@@ -419,6 +493,15 @@
     card.append(header, meta, question, errorEl, actions, confirmBox);
     backdrop.append(card);
     shadow.append(style, backdrop);
+
+    promptNodes = {
+      title,
+      badge,
+      meta,
+      confirmBox,
+      errorEl,
+      acceptBtn,
+    };
   }
 
   browser.runtime.onMessage.addListener((msg) => {

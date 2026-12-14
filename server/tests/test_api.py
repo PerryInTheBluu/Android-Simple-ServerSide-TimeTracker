@@ -1758,5 +1758,75 @@ def test_patch_running_entry_to_future_end_and_update_tags():
     assert curr["fixed_entry"]["tags"] == '[{"id":"tag-thermo","value":null}]'
 
 
+def test_youtube_popup_backdate_switch_from_lernen_and_site_usage():
+    from datetime import timedelta
+    from app.api import utcnow
+
+    client = TestClient(app)
+    token = create_isolated_user("yt-popup-e2e-user")
+
+    lernen = client.post(
+        "/api/activities",
+        json={"name": "Lernen", "color": "", "color_id": 1, "icon": "book"},
+        headers=auth_headers(token),
+    ).json()
+    # Archived duplicate "YouTube" must NOT beat the active "YouTube" activity
+    client.post(
+        "/api/activities",
+        json={"name": "YouTube", "color": "", "color_id": 0, "icon": "tv", "archived": True},
+        headers=auth_headers(token),
+    )
+    yt_active = client.post(
+        "/api/activities",
+        json={"name": "YouTube", "color": "", "color_id": 14, "icon": "tv", "archived": False},
+        headers=auth_headers(token),
+    ).json()
+
+    now = utcnow()
+    t_learn_start = (now - timedelta(minutes=60)).isoformat()
+    t_yt_switch = (now - timedelta(minutes=5)).isoformat()
+
+    start_lernen = client.post(
+        "/api/timer/start",
+        json={"activity_id": lernen["id"], "started_at": t_learn_start},
+        headers=auth_headers(token),
+    )
+    assert start_lernen.status_code == 200, start_lernen.text
+
+    # Log YouTube Video + YouTube Shorts usage heartbeats
+    today_str = now.date().isoformat()
+    hb = client.post(
+        "/api/site-usage/heartbeat",
+        json={
+            "items": [
+                {"site": "youtube_video", "usage_date": today_str, "device_id": "laptop-ff", "delta_seconds": 210},
+                {"site": "youtube_shorts", "usage_date": today_str, "device_id": "laptop-ff", "delta_seconds": 90},
+            ]
+        },
+        headers=auth_headers(token),
+    )
+    assert hb.status_code == 200, hb.text
+    usage = client.get(f"/api/site-usage/today?site=youtube&date={today_str}", headers=auth_headers(token)).json()
+    assert usage["total_seconds"] == 300
+    assert usage["breakdown"]["youtube_video"] == 210
+    assert usage["breakdown"]["youtube_shorts"] == 90
+
+    # Accept YT popup at -5m -> Lernen stops at -5m (55m) & active YouTube starts at -5m
+    sw = client.post(
+        "/api/timer/start",
+        json={"activity_name": "YouTube", "started_at": t_yt_switch},
+        headers=auth_headers(token),
+    )
+    assert sw.status_code == 200, sw.text
+    sw_data = sw.json()
+    assert sw_data["running"] is True
+    assert sw_data["entry"]["activity_id"] == yt_active["id"]
+
+    entries = client.get("/api/time-entries", headers=auth_headers(token)).json()
+    stopped_lernen = next(e for e in entries if e["activity_id"] == lernen["id"])
+    assert stopped_lernen["ended_at"] is not None
+    assert 3295 <= stopped_lernen["duration_seconds"] <= 3305
+
+
 
 
