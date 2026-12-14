@@ -1696,6 +1696,66 @@ def test_current_timer_reports_active_fixed_duration_entry():
     assert curr_active["running"] is False
     assert curr_active["has_active_fixed_entry"] is True
     assert curr_active["active_fixed_entry_ends_at"] is not None
+    assert curr_active["fixed_entry"]["id"] == "fixed-active-1"
+
+
+def test_patch_running_entry_to_future_end_and_update_tags():
+    from datetime import timedelta
+    from app.api import utcnow
+
+    client = TestClient(app)
+    token = create_isolated_user("dashboard-future-edit-user")
+
+    act = client.post(
+        "/api/activities",
+        json={"name": "Vorlesung Dashboard", "color": "", "color_id": 4, "icon": "diploma"},
+        headers=auth_headers(token),
+    ).json()
+
+    now = utcnow()
+    # Push a running entry whose updated_at is 10s ahead of server utcnow() (simulating device clock skew)
+    push_res = push_item(
+        client,
+        token,
+        "time_entry",
+        {
+            "id": "dash-run-1",
+            "activity_id": act["id"],
+            "started_at": (now - timedelta(minutes=20)).isoformat(),
+            "ended_at": None,
+            "duration_seconds": 0,
+            "comment": "Thermo",
+            "tags": "",
+            "updated_at": (now + timedelta(seconds=10)).isoformat(),
+        },
+    )
+    assert push_res["applied"] == 1
+
+    # Dashboard edits running entry without updated_at -> sets future end + retroactive tag
+    future_end = now + timedelta(minutes=70)
+    patch_res = client.patch(
+        "/api/time-entries/dash-run-1",
+        json={
+            "activity_id": act["id"],
+            "started_at": (now - timedelta(minutes=20)).isoformat(),
+            "ended_at": future_end.isoformat(),
+            "duration_seconds": 5400,
+            "comment": "Thermo Vorlesung",
+            "tags": '[{"id":"tag-thermo","value":null}]',
+        },
+        headers=auth_headers(token),
+    )
+    assert patch_res.status_code == 200, patch_res.text
+    patched = patch_res.json()
+    assert patched["ended_at"] is not None
+    assert patched["duration_seconds"] >= 5398
+    assert patched["tags"] == '[{"id":"tag-thermo","value":null}]'
+
+    curr = client.get("/api/timer/current", headers=auth_headers(token)).json()
+    assert curr["running"] is False
+    assert curr["has_active_fixed_entry"] is True
+    assert curr["fixed_entry"]["id"] == "dash-run-1"
+    assert curr["fixed_entry"]["tags"] == '[{"id":"tag-thermo","value":null}]'
 
 
 

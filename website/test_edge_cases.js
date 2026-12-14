@@ -469,8 +469,87 @@ async function runEdgeCaseTests() {
     console.log("  ✓ Test 12 Passed: Dedicated Todos tab filters, groups, searches, and serializes sync payloads.");
   }
 
+  // TEST 13: Dashboard Retroactive Tag Edit & Future-Ending Fixed Activity Visibility
+  console.log("\n[Test 13] Retroactive tag edit modal & future-ending fixed activity...");
+  {
+    const origEntries = DATA.time_entries;
+    const origTags = DATA.tags;
+    const origDate = CALENDAR_DATE;
+    const origTimer = CURRENT_TIMER;
+    const act = DATA.activities.find((a) => !a.archived) || DATA.activities[0];
+    const now = new Date();
+    const startDt = new Date(now.getTime() - 20 * 60 * 1000);
+    const futureEndDt = new Date(now.getTime() + 70 * 60 * 1000);
+
+    DATA.tags = [
+      { id: "tag-retro", name: "Nachgepflegt", color_id: 2, archived: false, sort_order: 0, activity_ids: [act.id] },
+    ];
+    const futureEntry = {
+      id: "future-fixed-1",
+      activity_id: act.id,
+      started_at: startDt.toISOString(),
+      ended_at: futureEndDt.toISOString(),
+      duration_seconds: 5400,
+      comment: "Vorlesung fest",
+      tags: '[{"id":"tag-retro","value":null}]',
+    };
+    DATA.time_entries = [...origEntries, futureEntry];
+
+    // Visible in Day View & Week View & Timer Banner
+    CALENDAR_DATE = new Date(now);
+    CALENDAR_VIEW_MODE = "day";
+    renderTodayTimeline();
+    assert(makeEl("dayCalInner").innerHTML.includes("future-fixed-1") && makeEl("dayCalInner").innerHTML.includes("Nachgepflegt"), "Future-ending entry and tag must render in Day view");
+
+    CALENDAR_VIEW_MODE = "week";
+    renderDayCalendar([], { [act.id]: act });
+    assert(makeEl("dayCalInner").innerHTML.includes("future-fixed-1"), "Future-ending entry must render in Week view");
+    CALENDAR_VIEW_MODE = "day";
+
+    renderTimerState({ running: false, entry: null });
+    assert(!makeEl("runningTimerBar").classList.contains("hide"), "Top banner must stay visible for active fixed-duration entry");
+    assert(makeEl("timerStatusLabel").textContent.includes("Läuft bis"), "Status label must display Läuft bis ...");
+    assert(makeEl("timerActivityDisplay").innerHTML.includes("Tags / Bearbeiten"), "Top banner must expose Tags / Bearbeiten button");
+
+    // openEditEntryModal finds CURRENT_TIMER.entry even if not yet in DATA.time_entries
+    const liveRun = {
+      id: "live-only-1",
+      activity_id: act.id,
+      started_at: startDt.toISOString(),
+      ended_at: null,
+      duration_seconds: 0,
+      comment: "Live",
+      tags: '[{"id":"tag-retro","value":null}]',
+    };
+    CURRENT_TIMER = { running: true, entry: liveRun };
+    openEditEntryModal("live-only-1");
+    assert.strictEqual(makeEl("editEntryId").value, "live-only-1");
+    assert(makeEl("editEntryTags").innerHTML.includes("Nachgepflegt"), "Edit modal must populate tag chips for live entry");
+
+    // Reject < 60s / inverted end time in saveEditEntry without calling fetch
+    let fetchCalled = false;
+    const origFetch = global.fetch;
+    global.fetch = async () => { fetchCalled = true; return { ok: true, json: async () => ({}) }; };
+    makeEl("token").value = "tok";
+    makeEl("editEntryDate").value = localDateStr(startDt);
+    makeEl("editEntryStartTime").value = "10:00";
+    makeEl("editEntryEndTime").value = "09:50";
+    await saveEditEntry();
+    assert(!fetchCalled, "Invalid end time must not call fetch");
+    assert(!makeEl("editEntryError").classList.contains("hide"), "Invalid end time must show error banner");
+    closeEditEntryModal();
+    global.fetch = origFetch;
+
+    DATA.time_entries = origEntries;
+    DATA.tags = origTags;
+    CALENDAR_DATE = origDate;
+    CURRENT_TIMER = origTimer;
+    render();
+    console.log("  ✓ Test 13 Passed: Retroactive tag edit modal and future-ending fixed entry visibility verified.");
+  }
+
   console.log("\n=================================================");
-  console.log("ALL 12 EDGE CASE TESTS PASSED SUCCESSFULLY!");
+  console.log("ALL 13 EDGE CASE TESTS PASSED SUCCESSFULLY!");
   console.log("=================================================");
 }
 

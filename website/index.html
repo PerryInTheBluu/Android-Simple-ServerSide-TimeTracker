@@ -317,7 +317,7 @@ tr:last-child td { border-bottom: 0; }
           <div id="timerLiveClock" class="timerClock">00:00:00</div>
         </div>
 
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <div id="runningTimerLiveControls" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
           <div title="Startzeit nachträglich korrigieren (Offset)">
             <span style="font-size:12px;color:var(--muted);margin-right:2px">Start:</span>
             <button class="offsetBtn" id="adjMinus15" title="Start 15 Min früher (-15m)">-15m</button>
@@ -326,6 +326,7 @@ tr:last-child td { border-bottom: 0; }
           </div>
           <input type="text" id="runningCommentInput" placeholder="Notiz ändern…" style="width:140px;padding:6px 10px;font-size:13px">
           <button id="saveRunningCommentBtn" class="offsetBtn" title="Notiz auf laufendem Eintrag speichern">Speichern</button>
+          <button id="editRunningEntryBtn" class="offsetBtn" title="Tags, Aktivität oder Zeiten bearbeiten">Tags / Bearbeiten</button>
           <button id="timerStopBtn" title="Timer stoppen" style="background:var(--red);color:#fff;padding:8px 16px;border-radius:8px;font-weight:700;font-size:16px;line-height:1">⏹</button>
         </div>
       </div>
@@ -813,8 +814,11 @@ tr:last-child td { border-bottom: 0; }
           <input type="time" id="editEntryStartTime" style="width:100%">
         </div>
         <div style="flex:1">
-          <label>Bis (Uhrzeit):</label>
-          <input type="time" id="editEntryEndTime" style="width:100%">
+          <label>Bis (Uhrzeit, leer = läuft):</label>
+          <div style="display:flex;gap:6px;align-items:center">
+            <input type="time" id="editEntryEndTime" style="width:100%">
+            <button type="button" class="themeBtn" style="padding:6px 8px;font-size:11px;white-space:nowrap" onclick="if($('editEntryEndTime'))$('editEntryEndTime').value=''">Leeren</button>
+          </div>
         </div>
       </div>
       <div>
@@ -1793,6 +1797,31 @@ function populateTimerActivities(activities) {
   if (currentVal) select.value = currentVal;
 }
 
+function findActiveFixedEntry(state) {
+  const nowMs = Date.now();
+  if (state && state.fixed_entry) {
+    const e = state.fixed_entry;
+    if (e.ended_at && !e.deleted_at) {
+      const sMs = new Date(e.started_at).getTime();
+      const eMs = new Date(e.ended_at).getTime();
+      if (sMs <= nowMs && eMs > nowMs) return e;
+    }
+  }
+  const entries = DATA && DATA.time_entries ? active(DATA.time_entries) : [];
+  let best = null;
+  let bestEnd = 0;
+  for (const e of entries) {
+    if (!e.ended_at) continue;
+    const sMs = new Date(e.started_at).getTime();
+    const eMs = new Date(e.ended_at).getTime();
+    if (sMs <= nowMs && eMs > nowMs && eMs >= bestEnd) {
+      best = e;
+      bestEnd = eMs;
+    }
+  }
+  return best;
+}
+
 function renderTimerState(state) {
   CURRENT_TIMER = state;
   const dot = $("timerDot");
@@ -1800,6 +1829,7 @@ function renderTimerState(state) {
   const statusLabel = $("timerStatusLabel");
   const clock = $("timerLiveClock");
   const runningBar = $("runningTimerBar");
+  const liveControls = $("runningTimerLiveControls");
   const commentInput = $("runningCommentInput");
   const card = $("timerCard");
 
@@ -1830,6 +1860,7 @@ function renderTimerState(state) {
         (state.entry.comment ? ` <span class="muted" style="font-size:14px;font-weight:400">(${escapeHtml(state.entry.comment)})</span>` : "");
     }
     if (runningBar && runningBar.classList) runningBar.classList.remove("hide");
+    if (liveControls && liveControls.classList) liveControls.classList.remove("hide");
     if (clock && clock.classList) clock.classList.remove("hide");
     if (commentInput) commentInput.value = state.entry.comment || "";
 
@@ -1838,16 +1869,48 @@ function renderTimerState(state) {
       timerTickInterval = setInterval(updateTimerClock, 1000);
     }
   } else {
-    if (dot) {
-      dot.className = "timerDot";
-      if (dot.style) {
-        dot.style.background = "var(--gray)";
-        dot.style.boxShadow = "none";
+    const fixedEntry = findActiveFixedEntry(state);
+    if (fixedEntry) {
+      let act = fixedEntry.activity || findActivity(fixedEntry.activity_id);
+      const color = act ? (PALETTE[act.color_id] || safeCssColor(act.color)) : "var(--accent)";
+      const icon = act ? getActivityIcon(act) : "📘";
+      const actName = act ? act.name : "Feste Dauer";
+      const endTimeStr = new Date(fixedEntry.ended_at).toLocaleTimeString("de-DE", {hour: "2-digit", minute: "2-digit"});
+      const safeId = escapeHtml(String(fixedEntry.id)).replace(/'/g, "\\'");
+
+      if (dot) {
+        dot.className = "timerDot";
+        if (dot.style) {
+          dot.style.background = color;
+          dot.style.boxShadow = "0 0 8px " + color;
+        }
       }
+      if (card && card.style) card.style.borderLeftColor = color;
+      if (statusLabel) statusLabel.textContent = "Läuft bis " + endTimeStr + " (feste Dauer)";
+      if (display) {
+        const tagNames = formatEntryTagNames(fixedEntry);
+        const tagHtml = tagNames.map((n) => `<span class="tagBadge">${escapeHtml(n)}</span>`).join("");
+        display.innerHTML = `<span style="font-size:18px;line-height:1">${icon}</span> <span style="font-weight:700">${escapeHtml(actName)}</span>${tagHtml}` +
+          (fixedEntry.comment ? ` <span class="muted" style="font-size:14px;font-weight:400">(${escapeHtml(fixedEntry.comment)})</span>` : "") +
+          ` <button type="button" class="offsetBtn" style="margin-left:8px;font-size:12px" onclick="openEditEntryModal('${safeId}')">Tags / Bearbeiten</button>`;
+      }
+      if (runningBar && runningBar.classList) runningBar.classList.remove("hide");
+      if (clock && clock.classList) clock.classList.add("hide");
+      if (liveControls && liveControls.classList) liveControls.classList.add("hide");
+    } else {
+      if (dot) {
+        dot.className = "timerDot";
+        if (dot.style) {
+          dot.style.background = "var(--gray)";
+          dot.style.boxShadow = "none";
+        }
+      }
+      if (card && card.style) card.style.borderLeftColor = "var(--accent)";
+      if (statusLabel) statusLabel.textContent = "Status";
+      if (display) display.innerHTML = "<span>Kein Timer aktiv</span>";
+      if (runningBar && runningBar.classList) runningBar.classList.add("hide");
+      if (liveControls && liveControls.classList) liveControls.classList.remove("hide");
     }
-    if (card && card.style) card.style.borderLeftColor = "var(--accent)";
-    if (display) display.innerHTML = "<span>Kein Timer aktiv</span>";
-    if (runningBar && runningBar.classList) runningBar.classList.add("hide");
   }
 
   renderActivityTiles(DATA ? active(DATA.activities) : []);
@@ -3289,28 +3352,25 @@ function renderDayCalendar(entries, actById) {
         const segEnd = new Date(Math.min(eEnd.getTime(), colDayEnd.getTime()));
         if (segStart < segEnd) {
           const { sMinutes, eMinutes } = calendarSlotMinutes(segStart, segEnd, colDayStart, colDayEnd, !e.ended_at);
-          // In week view: Show tracked content for past days or today up to now
-          if (isPastDay || (isCur && sMinutes <= nowMinutes)) {
-            if (eMinutes > startMin && sMinutes < endMin) {
-              const sClamped = Math.max(startMin, sMinutes);
-              const eClamped = Math.min(endMin, eMinutes);
-              const topPx = (sClamped - startMin) * ppm;
-              const exactHeight = (eClamped - sClamped) * ppm;
-              const boxHeight = Math.max(14, exactHeight);
-              rawWeekSlots.push({
-                type: "track",
-                entry: e,
-                segStart,
-                segEnd,
-                sMinutes,
-                eMinutes,
-                isCrossStart: eStart.getTime() < colDayStart.getTime(),
-                isCrossEnd: eEnd.getTime() > colDayEnd.getTime(),
-                topPx,
-                heightPx: exactHeight,
-                boxHeightPx: boxHeight,
-              });
-            }
+          if (eMinutes > startMin && sMinutes < endMin) {
+            const sClamped = Math.max(startMin, sMinutes);
+            const eClamped = Math.min(endMin, eMinutes);
+            const topPx = (sClamped - startMin) * ppm;
+            const exactHeight = (eClamped - sClamped) * ppm;
+            const boxHeight = Math.max(14, exactHeight);
+            rawWeekSlots.push({
+              type: "track",
+              entry: e,
+              segStart,
+              segEnd,
+              sMinutes,
+              eMinutes,
+              isCrossStart: eStart.getTime() < colDayStart.getTime(),
+              isCrossEnd: eEnd.getTime() > colDayEnd.getTime(),
+              topPx,
+              heightPx: exactHeight,
+              boxHeightPx: boxHeight,
+            });
           }
         }
       }
@@ -3643,7 +3703,13 @@ function openEditEntryModal(entryId) {
   const modal = $("editEntryModal");
   if (!modal) return;
   const entries = DATA ? active(DATA.time_entries) : [];
-  const entry = entries.find((e) => e.id === entryId);
+  let entry = entries.find((e) => e.id === entryId);
+  if (!entry && CURRENT_TIMER && CURRENT_TIMER.entry && CURRENT_TIMER.entry.id === entryId) {
+    entry = CURRENT_TIMER.entry;
+  }
+  if (!entry && CURRENT_TIMER && CURRENT_TIMER.fixed_entry && CURRENT_TIMER.fixed_entry.id === entryId) {
+    entry = CURRENT_TIMER.fixed_entry;
+  }
   if (!entry) return;
 
   $("editEntryId").value = entry.id;
@@ -3679,8 +3745,8 @@ async function saveEditEntry() {
   const id = $("editEntryId").value;
   const token = $("token").value.trim();
   const dateStr = $("editEntryDate").value;
-  const sTime = $("editEntryStartTime").value;
-  const eTime = $("editEntryEndTime").value;
+  const sTime = ($("editEntryStartTime").value || "").trim();
+  const eTime = ($("editEntryEndTime").value || "").trim();
   const actId = $("editEntryActivitySelect").value;
   const comment = $("editEntryComment").value.trim();
   const errEl = $("editEntryError");
@@ -3689,12 +3755,31 @@ async function saveEditEntry() {
     if (errEl) { errEl.textContent = "Bitte Datum und Startzeit angeben."; errEl.classList.remove("hide"); }
     return;
   }
-  const startedAt = new Date(dateStr + "T" + sTime + ":00").toISOString();
-  const endedAt = eTime ? new Date(dateStr + "T" + eTime + ":00").toISOString() : null;
-  const existing = DATA && DATA.time_entries ? DATA.time_entries.find((e) => e.id === id) : null;
-  const durationSeconds = endedAt
-    ? Math.max(0, Math.round((new Date(endedAt) - new Date(startedAt)) / 1000))
-    : 0;
+  const normTime = (t) => (t.length === 5 ? t + ":00" : t);
+  const startDate = new Date(dateStr + "T" + normTime(sTime));
+  if (isNaN(startDate.getTime())) {
+    if (errEl) { errEl.textContent = "Ungültige Startzeit."; errEl.classList.remove("hide"); }
+    return;
+  }
+  const startedAt = startDate.toISOString();
+  let endedAt = null;
+  let durationSeconds = 0;
+  if (eTime) {
+    const endDate = new Date(dateStr + "T" + normTime(eTime));
+    if (isNaN(endDate.getTime()) || (endDate.getTime() - startDate.getTime()) < 60000) {
+      if (errEl) {
+        errEl.textContent = "Endzeit muss mindestens 1 Minute nach der Startzeit liegen (oder leer lassen für laufenden Timer).";
+        errEl.classList.remove("hide");
+      }
+      return;
+    }
+    endedAt = endDate.toISOString();
+    durationSeconds = Math.round((endDate.getTime() - startDate.getTime()) / 1000);
+  }
+  let existing = DATA && DATA.time_entries ? DATA.time_entries.find((e) => e.id === id) : null;
+  if (!existing && CURRENT_TIMER && CURRENT_TIMER.entry && CURRENT_TIMER.entry.id === id) {
+    existing = CURRENT_TIMER.entry;
+  }
   const encodedTags = encodeTagIdsForSync(Array.from(EDIT_ENTRY_SELECTED_TAGS));
 
   try {
@@ -3712,15 +3797,20 @@ async function saveEditEntry() {
       }),
     });
     if (!res.ok) throw new Error("Server antwortete mit Status " + res.status);
+    const saved = await res.json();
     if (DATA && DATA.time_entries) {
       const idx = DATA.time_entries.findIndex((e) => e.id === id);
       if (idx !== -1) {
-        DATA.time_entries[idx].activity_id = actId;
-        DATA.time_entries[idx].started_at = startedAt;
-        DATA.time_entries[idx].ended_at = endedAt;
-        DATA.time_entries[idx].duration_seconds = durationSeconds;
-        DATA.time_entries[idx].comment = comment;
-        DATA.time_entries[idx].tags = encodedTags;
+        DATA.time_entries[idx] = Object.assign({}, DATA.time_entries[idx], saved);
+      } else {
+        DATA.time_entries.push(saved);
+      }
+    }
+    if (CURRENT_TIMER && CURRENT_TIMER.entry && CURRENT_TIMER.entry.id === id) {
+      if (saved.ended_at) {
+        CURRENT_TIMER = { running: false, entry: null, fixed_entry: saved };
+      } else {
+        CURRENT_TIMER.entry = Object.assign({}, CURRENT_TIMER.entry, saved);
       }
     }
     closeEditEntryModal();
@@ -5095,7 +5185,10 @@ function renderNotesExplorer() {
           ${renderTagBadgesHtml(e)}
           <span class="muted" style="font-size:12px">${dateStr} (${timeStr})</span>
         </div>
-        <span style="font-size:12px;font-weight:600;font-variant-numeric:tabular-nums">${formatDuration(dur)}</span>
+        <div style="display:flex;align-items:center;gap:8px">
+          <span style="font-size:12px;font-weight:600;font-variant-numeric:tabular-nums">${formatDuration(dur)}</span>
+          <button style="background:transparent;color:var(--muted);border:0;padding:2px 6px;cursor:pointer;font-size:13px" onclick="openEditEntryModal('${escapeHtml(String(e.id)).replace(/'/g, "\\'")}')" title="Tags oder Zeiten bearbeiten">✏️</button>
+        </div>
       </div>
       <div style="font-size:14px;color:var(--text);background:var(--card);padding:8px 12px;border-radius:6px;border:1px solid var(--line)">
         ${escapeHtml(e.comment)}
@@ -5246,6 +5339,11 @@ on("adjMinus15", "click", () => adjustRunningOffset(-15));
 on("adjMinus5", "click", () => adjustRunningOffset(-5));
 on("adjPlus5", "click", () => adjustRunningOffset(5));
 on("saveRunningCommentBtn", "click", saveRunningComment);
+on("editRunningEntryBtn", "click", () => {
+  if (CURRENT_TIMER && CURRENT_TIMER.entry && CURRENT_TIMER.entry.id) {
+    openEditEntryModal(CURRENT_TIMER.entry.id);
+  }
+});
 on("runningCommentInput", "keydown", (e) => { if (e.key === "Enter") saveRunningComment(); });
 on("off0", "click", () => setStartOffset(0));
 on("off5", "click", () => setStartOffset(5));

@@ -414,20 +414,23 @@ def update_time_entry(entry_id: str, body: TimeEntryIn, db: Session = Depends(ge
     entry = db.query(TimeEntry).filter(TimeEntry.id == entry_id, TimeEntry.user_id == user_id).first()
     if entry is None:
         raise HTTPException(status_code=404, detail="Time entry not found")
-    incoming_updated = parse_dt(body.updated_at) if body.updated_at else utcnow()
-    if incoming_updated < _aware(entry.updated_at):
-        db.add(
-            ConflictLog(
-                id=new_id(),
-                user_id=user_id,
-                entity_type="time_entry",
-                entity_id=entry_id,
-                resolution="server_kept_newer",
-                detail=f"server_updated_at={iso(entry.updated_at)} incoming_updated_at={body.updated_at}",
-            ),
-        )
-        db.commit()
-        return entry_out(entry)
+    if body.updated_at:
+        incoming_updated = parse_dt(body.updated_at)
+        if incoming_updated < _aware(entry.updated_at):
+            db.add(
+                ConflictLog(
+                    id=new_id(),
+                    user_id=user_id,
+                    entity_type="time_entry",
+                    entity_id=entry_id,
+                    resolution="server_kept_newer",
+                    detail=f"server_updated_at={iso(entry.updated_at)} incoming_updated_at={body.updated_at}",
+                ),
+            )
+            db.commit()
+            return entry_out(entry)
+    else:
+        incoming_updated = max(utcnow(), _aware(entry.updated_at) + timedelta(milliseconds=1))
     started = parse_dt(body.started_at)
     ended = parse_dt(body.ended_at) if body.ended_at else None
     entry.activity_id = body.activity_id
@@ -1207,18 +1210,28 @@ def get_current_timer(db: Session = Depends(get_db), user_id: str = Depends(requ
             key=lambda e: _aware(e.ended_at),
             default=None,
         )
+        fixed_data = None
+        if active_fixed is not None:
+            fixed_act = (
+                db.query(Activity)
+                .filter(Activity.id == active_fixed.activity_id, Activity.user_id == user_id)
+                .first()
+            )
+            fixed_data = entry_out(active_fixed)
+            fixed_data["activity"] = activity_out(fixed_act) if fixed_act else None
         return {
             "running": False,
             "entry": None,
             "has_active_fixed_entry": active_fixed is not None,
             "active_fixed_entry_ends_at": iso(active_fixed.ended_at) if active_fixed else None,
+            "fixed_entry": fixed_data,
         }
     activity = db.query(Activity).filter(Activity.id == running.activity_id, Activity.user_id == user_id).first()
     data = entry_out(running)
     data["activity"] = activity_out(activity) if activity else None
     started = _aware(running.started_at)
     data["duration_seconds"] = max(0, int((now - started).total_seconds()))
-    return {"running": True, "entry": data, "has_active_fixed_entry": False}
+    return {"running": True, "entry": data, "has_active_fixed_entry": False, "fixed_entry": None}
 
 
 def get_tracking_status(db: Session, user_id: str) -> dict:
