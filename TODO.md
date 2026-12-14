@@ -29,3 +29,9 @@
 
 - [x] **10. Login in der Release-App (Obtainium) prüfen**
   - Anmeldung in der per Obtainium installierten Release-App funktioniert jetzt (nach dem R8-/Moshi-Fix in `app/proguard-rules.pro`).
+
+- [ ] **11. Firefox Developer Edition Setup für Add-on-Debugging**
+  - Firefox Developer Edition für schnelles lokales Add-on-Testing und Debugging einrichten (z. B. Laden unsignierter Add-ons / `web-ext` oder `about:debugging`).
+
+- [ ] **12. Dezenten Versions- und Update-Hinweis im Firefox-Add-on (und Dashboard) einbauen**
+  - Ganz unten beim Herunterscrollen im Firefox-Add-on einen sehr dezenten grauen Hinweis anzeigen, der Version und Zeitpunkt des letzten Dashboard-Updates anzeigt (analog auch für das Web-Dashboard und zukünftige Oberflächen).
