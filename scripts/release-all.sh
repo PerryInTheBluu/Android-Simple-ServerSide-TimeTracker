@@ -302,7 +302,7 @@ elif (( ! NO_COMMIT )); then
     COMMIT_MSG="chore(release): ${PROJECT_NAME:-$PROJECT_SLUG} — ${PARTS_JOINED}"
     echo "==> Committing bumped version file(s): ${COMMIT_FILES[*]}"
     # Commit ONLY the bumped version files so unrelated local edits can never leak into the release commit.
-    git commit --only -- "${COMMIT_FILES[@]}" -m "$COMMIT_MSG"
+    git commit --only -m "$COMMIT_MSG" -- "${COMMIT_FILES[@]}"
     if (( ! NO_PUSH )); then
       echo "==> Pushing HEAD to $UPSTREAM_REMOTE/$UPSTREAM_BRANCH"
       git push "$UPSTREAM_REMOTE" "HEAD:$UPSTREAM_BRANCH"
