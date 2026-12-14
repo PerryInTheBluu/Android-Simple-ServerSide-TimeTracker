@@ -5,6 +5,13 @@
  */
 import com.example.util.simpletimetracker.Base
 import com.example.util.simpletimetracker.applyAndroidWearLibrary
+import java.util.Properties
+
+val versionProps = Properties().apply {
+    rootProject.file("version.properties").inputStream().use { load(it) }
+}
+val appVersionCode = versionProps.getProperty("versionCode").trim().toInt()
+val appVersionName = versionProps.getProperty("versionName").trim()
 
 plugins {
     alias(libs.plugins.gradleApplication)
@@ -20,8 +27,8 @@ android {
 
     defaultConfig {
         applicationId = Base.applicationId
-        versionCode = Base.versionCodeWear
-        versionName = Base.versionNameWear
+        versionCode = appVersionCode + 1
+        versionName = "${appVersionName}w"
 
         buildConfigField("String", "WEAR_API_VERSION", "\"${Base.wearApiVersion}\"")
     }

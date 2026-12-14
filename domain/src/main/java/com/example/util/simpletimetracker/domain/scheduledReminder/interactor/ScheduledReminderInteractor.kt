@@ -1,5 +1,6 @@
 package com.example.util.simpletimetracker.domain.scheduledReminder.interactor
 
+import com.example.util.simpletimetracker.domain.notifications.interactor.LocalDataChangedBus
 import com.example.util.simpletimetracker.domain.notifications.interactor.ScheduledReminderNotificationInteractor
 import com.example.util.simpletimetracker.domain.scheduledReminder.model.ScheduledReminder
 import com.example.util.simpletimetracker.domain.scheduledReminder.repo.ScheduledReminderRepo
@@ -22,6 +23,7 @@ class ScheduledReminderInteractor @Inject constructor(
         data.id.takeIf { it != 0L }?.let(notificationInteractor::cancel)
         val saved = repo.add(data)
         if (data.enabled) notificationInteractor.schedule(saved)
+        LocalDataChangedBus.publish()
         return saved
     }
 
@@ -29,6 +31,7 @@ class ScheduledReminderInteractor @Inject constructor(
         notificationInteractor.cancel(id)
         repo.setEnabled(id, enabled)
         if (enabled) notificationInteractor.schedule(id)
+        LocalDataChangedBus.publish()
     }
 
     suspend fun disableByTypeId(activityId: Long) {
@@ -46,6 +49,7 @@ class ScheduledReminderInteractor @Inject constructor(
     suspend fun remove(id: Long) {
         notificationInteractor.cancel(id)
         repo.remove(id)
+        LocalDataChangedBus.publish()
     }
 
     private suspend fun disableByTarget(

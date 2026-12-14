@@ -8,6 +8,7 @@ import com.example.util.simpletimetracker.domain.widget.model.StatisticsWidgetDa
 import com.example.util.simpletimetracker.domain.statistics.model.ChartFilterType
 import com.example.util.simpletimetracker.domain.widget.model.QuickSettingsWidgetType
 import com.example.util.simpletimetracker.domain.statistics.model.RangeLength
+import com.example.util.simpletimetracker.domain.notifications.interactor.LocalDataChangedBus
 import com.example.util.simpletimetracker.domain.prefs.repo.PrefsRepo
 import java.util.Calendar
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -33,6 +34,22 @@ class PrefsRepoImpl @Inject constructor(
     private val daysInCalendarDefault: Int by lazy {
         val isTablet = context.resources.configuration.smallestScreenWidthDp >= TABLET_SMALLEST_WIDTH_DP
         if (isTablet) DAYS_IN_CALENDAR_WEEK else DAYS_IN_CALENDAR_DEFAULT
+    }
+
+    // Strong reference prevents SharedPreferences WeakHashMap from GC'ing the listener.
+    private val prefChangeListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key != null && !isTransientOrWidgetKey(key)) {
+            LocalDataChangedBus.publish()
+        }
+    }
+
+    init {
+        prefs.registerOnSharedPreferenceChangeListener(prefChangeListener)
+    }
+
+    private fun isTransientOrWidgetKey(key: String): Boolean {
+        if (key in TRANSIENT_KEYS) return true
+        return WIDGET_KEY_PREFIXES.any { key.startsWith(it) }
     }
 
     override var recordTypesFilteredOnList: Set<String> by prefs.delegate(
@@ -195,6 +212,22 @@ class PrefsRepoImpl @Inject constructor(
 
     override var calendarSubscriptions: String by prefs.delegate(
         KEY_CALENDAR_SUBSCRIPTIONS, "",
+    )
+
+    override var studyBtAudioAttenuationEnabled: Boolean by prefs.delegate(
+        KEY_STUDY_BT_AUDIO_ATTENUATION_ENABLED, true,
+    )
+
+    override var studyAudioGainDb: Int by prefs.delegate(
+        KEY_STUDY_AUDIO_GAIN_DB, DEFAULT_STUDY_AUDIO_GAIN_DB,
+    )
+
+    override var studyAudioFadeDurationSec: Int by prefs.delegate(
+        KEY_STUDY_AUDIO_FADE_DURATION_SEC, DEFAULT_STUDY_AUDIO_FADE_DURATION_SEC,
+    )
+
+    override var studyAudioBluetoothOnly: Boolean by prefs.delegate(
+        KEY_STUDY_AUDIO_BLUETOOTH_ONLY, true,
     )
 
     override var showUntrackedInRecords: Boolean by prefs.delegate(
@@ -811,6 +844,12 @@ class PrefsRepoImpl @Inject constructor(
         const val KEY_VACATION_MODE = "vacationMode"
         const val KEY_VACATION_PERIODS = "vacationPeriods"
         const val KEY_CALENDAR_SUBSCRIPTIONS = "calendarSubscriptions"
+        const val KEY_STUDY_BT_AUDIO_ATTENUATION_ENABLED = "studyBtAudioAttenuationEnabled"
+        const val KEY_STUDY_AUDIO_GAIN_DB = "studyAudioGainDb"
+        const val KEY_STUDY_AUDIO_FADE_DURATION_SEC = "studyAudioFadeDurationSec"
+        const val KEY_STUDY_AUDIO_BLUETOOTH_ONLY = "studyAudioBluetoothOnly"
+        private const val DEFAULT_STUDY_AUDIO_GAIN_DB = -20
+        private const val DEFAULT_STUDY_AUDIO_FADE_DURATION_SEC = 3
         const val KEY_SHOW_UNTRACKED_IN_RECORDS = "showUntrackedInRecords"
         const val KEY_SHOW_UNTRACKED_IN_STATISTICS = "showUntrackedInStatistics"
         const val KEY_SHOW_RECORDS_CALENDAR = "showRecordsCalendar"
@@ -926,5 +965,33 @@ class PrefsRepoImpl @Inject constructor(
         private const val KEY_SHOW_CALENDAR_BUTTON_ON_RECORDS_TAB = "showCalendarButtonOnRecordsTab" // Boolean
         private const val KEY_USE_PROPORTIONAL_MINUTES = "useProportionalMinutes" // Boolean
         private const val KEY_IS_COMMENT_SELECTION_SUGGESTIONS_ENABLED = "isCommentSelectionSuggestionsEnabled"
+
+        private val TRANSIENT_KEYS = setOf(
+            KEY_AUTOMATIC_BACKUP_URI,
+            KEY_AUTOMATIC_BACKUP_ERROR,
+            KEY_AUTOMATIC_BACKUP_LAST_SAVE_TIME,
+            KEY_AUTOMATIC_BACKUP_TRIGGER_TIME,
+            KEY_AUTOMATIC_EXPORT_URI,
+            KEY_AUTOMATIC_EXPORT_ERROR,
+            KEY_AUTOMATIC_EXPORT_LAST_SAVE_TIME,
+            KEY_AUTOMATIC_EXPORT_TRIGGER_TIME,
+            KEY_POMODORO_MODE_STARTED_TIMESTAMP,
+            KEY_POMODORO_MODE_PAUSED_TIMESTAMP,
+        )
+
+        private val WIDGET_KEY_PREFIXES = listOf(
+            KEY_WIDGET,
+            KEY_STATISTICS_WIDGET_FILTERED_TYPES,
+            KEY_STATISTICS_WIDGET_FILTERED_CATEGORIES,
+            KEY_STATISTICS_WIDGET_FILTERED_TAGS,
+            KEY_STATISTICS_WIDGET_FILTER_TYPE,
+            KEY_STATISTICS_WIDGET_RANGE,
+            KEY_STATISTICS_WIDGET_RANGE_LAST_DAYS,
+            KEY_STATISTICS_WIDGET_FILTERING_TYPE,
+            KEY_QUICK_SETTINGS_WIDGET_TYPE,
+            KEY_GRID_WIDGET_PAGE,
+            KEY_GRID_WIDGET_FILTERED_TYPES,
+            KEY_GRID_WIDGET_FILTERING_TYPE,
+        )
     }
 }

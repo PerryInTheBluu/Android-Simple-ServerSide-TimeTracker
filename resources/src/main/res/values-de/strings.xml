@@ -759,11 +759,11 @@ Beispiel:<br/>
     <string name="timetable_todo_follow_up">Nachbereitung</string>
     <string name="timetable_todo_general">Aufgabe</string>
     <string name="settings_timetable_prep_lead">Vorbereitungs-Vorlauf</string>
-    <string name="settings_vacation_mode">Urlaub (Stundenplan pausieren)</string>
+    <string name="settings_vacation_mode">Urlaub (Stundenplan &amp; alle Benachrichtigungen pausieren)</string>
     <string name="settings_vacation_periods">Urlaubszeitraum</string>
-    <string name="settings_vacation_periods_hint">Pausiert den Stundenplan zwischen den beiden Daten.</string>
+    <string name="settings_vacation_periods_hint">Pausiert den Stundenplan und alle Benachrichtigungen zwischen den beiden Daten.</string>
     <string name="settings_vacation_periods_remove">Urlaubszeitraum entfernen</string>
-    <string name="settings_vacation_periods_remove_dialog">Urlaubszeitraum entfernen? Der Stundenplan läuft danach wieder normal.</string>
+    <string name="settings_vacation_periods_remove_dialog">Urlaubszeitraum entfernen? Stundenplan und Benachrichtigungen laufen danach wieder normal.</string>
     <string name="settings_timetable_prep_lead_hint">Wie lange vor einem Stundenplan-Termin die Vorbereitung angefragt wird.</string>
     <string name="settings_timetable_prep_lead_hint_value">Die Vorbereitung wird %s vorher angefragt; deaktiviert heißt zum Terminbeginn.</string>
     <string name="subject_goals_title">Stunden pro Fach</string>
@@ -812,6 +812,28 @@ Beispiel:<br/>
     <string name="todos_start_timer_desc">Timer starten</string>
     <string name="todos_pick_activity_title">Aktivität für Timer wählen</string>
     <string name="todos_timer_started">Timer gestartet: %s</string>
+    <string name="todos_removed">Todo gelöscht</string>
+    <string name="todos_general_option">Allgemein (ohne Fach)</string>
+    <string name="todos_general_label">Allgemein</string>
+    <string name="todos_select_all">Alle</string>
+    <string name="todos_select_none">Keine</string>
+    <string name="todos_delete_selected">Löschen (%1$d)</string>
+    <string name="todos_cancel_selection">Abbrechen</string>
+    <string name="todos_removed_multiple">%1$d Todos gelöscht</string>
+    <string name="settings_study_bt_audio_attenuation">Uni-Tab: Lautstärke-Button</string>
+    <string name="settings_study_bt_audio_attenuation_hint">Zeigt im Uni-Tab einen Button zum manuellen Absenken der Medienlautstärke.</string>
+    <string name="settings_study_audio_gain_db">Absenkung</string>
+    <string name="settings_study_audio_fade_duration">Fade-Dauer</string>
+    <string name="settings_study_audio_bluetooth_only">Nur bei Bluetooth-Audio</string>
+    <string name="settings_study_audio_bluetooth_only_hint">Absenkung nur erlauben, wenn ein Bluetooth-Audiogerät verbunden ist; schaltet beim Trennen automatisch ab.</string>
+    <string name="running_records_study_audio">Audio %1$d dB</string>
+    <string name="study_audio_no_bluetooth">Kein Bluetooth-Audiogerät verbunden</string>
+    <string name="study_audio_unsupported">Lautstärke-Absenkung erfordert mindestens Android 9</string>
+    <string name="study_audio_attenuation_channel_name">Lautstärke-Absenkung</string>
+    <string name="study_audio_attenuation_notification_title">Lautstärke-Absenkung aktiv (%1$d dB)</string>
+    <string name="study_audio_attenuation_notification_text">Medienlautstärke wird um %1$d dB abgesenkt.</string>
+    <string name="settings_search_hint">Einstellungen durchsuchen…</string>
+    <string name="settings_search_empty">Keine passenden Einstellungen gefunden</string>
     <string name="timetable_action_cancel">Fällt an diesem Datum aus</string>
     <string name="timetable_action_restore">Ausnahme für dieses Datum aufheben</string>
     <string name="timetable_action_restore_slot">%1$s an diesem Datum wiederherstellen</string>
@@ -876,5 +898,11 @@ Beispiel:<br/>
     <string name="settings_calendar_subscription_delete">Löschen</string>
     <string name="settings_calendar_subscription_invalid_url">Ungültige URL (muss mit http, https oder webcal beginnen)</string>
     <string name="semester_ects_summary">Semester-Fortschritt: %1$s / %2$s ECTS (%3$d%%) • %4$s / %5$s</string>
+    <string name="card_order_hint_with_select">Ziehen zum Neuordnen · Tippen zum Auswählen</string>
+    <string name="card_order_select_hint">Aktivitäten antippen zum Archivieren oder Löschen</string>
+    <string name="card_order_archive_action">Archivieren (%d)</string>
+    <string name="card_order_delete_action">Löschen (%d)</string>
+    <string name="card_order_delete_confirm_title">%d Aktivitäten löschen?</string>
+    <string name="card_order_delete_confirm_message">Ausgewählte Aktivitäten und zugehörige Zeiteinträge werden dauerhaft gelöscht.</string>
 
 </resources>

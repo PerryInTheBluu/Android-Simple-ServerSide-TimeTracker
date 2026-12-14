@@ -26,19 +26,23 @@ class TimetableNotificationInteractorImpl @Inject constructor(
 ) : TimetableNotificationInteractor {
 
     override suspend fun rescheduleAll() {
+        val now = System.currentTimeMillis()
+        val prepLead = prefsInteractor.getTimetablePrepLead()
         val events = timetableRepo.getAllEvents()
-        if (events.isEmpty()) return
+        if (events.isEmpty()) {
+            scheduleVacationBoundaryAlarms(now = now, prepLead = prepLead, hasEvents = false)
+            return
+        }
         // Vacation mode pauses the timetable: cancel everything, also
         // inexact alarms that are still queued from before.
         if (prefsInteractor.getVacationMode()) {
             alarmScheduler.cancelAll(events = events, days = SCHEDULE_DAYS.toInt())
+            scheduleVacationBoundaryAlarms(now = now, prepLead = prepLead, hasEvents = true)
             return
         }
         val freeDays = timetableRepo.getDays().filter { it.freeDay }.map { it.date }.toSet()
         val zone = ZoneId.systemDefault()
-        val now = System.currentTimeMillis()
         val today = LocalDate.now(zone)
-        val prepLead = prefsInteractor.getTimetablePrepLead()
 
         // Alarms for days inside a planned vacation period that were
         // scheduled earlier have to be cancelled explicitly.
@@ -92,25 +96,31 @@ class TimetableNotificationInteractorImpl @Inject constructor(
                     }
                 }
         }
-        scheduleVacationResumeAlarms(now = now, prepLead = prepLead)
+        scheduleVacationBoundaryAlarms(now = now, prepLead = prepLead, hasEvents = true)
     }
 
-    // Keeps a single alarm that re-schedules the regular timetable
-    // shortly before the first day after a vacation period. Without
-    // it the alarms for the days after the vacation would be missing
-    // if the app was not opened during the vacation.
-    private suspend fun scheduleVacationResumeAlarms(
+    // Schedules a single wake-up alarm at the next vacation start (00:00) or end+1 (00:00),
+    // plus an optional timetable prep-lead wake-up when events exist, so planned vacation
+    // periods pause and resume both timetable and all app notifications automatically.
+    private suspend fun scheduleVacationBoundaryAlarms(
         now: Long,
         prepLead: Long,
+        hasEvents: Boolean,
     ) {
         alarmScheduler.cancelVacationResume()
         val zone = ZoneId.systemDefault()
         prefsInteractor.getVacationPeriods()
-            .mapNotNull { period ->
-                val firstDayAfter = period.end.plusDays(1)
-                val trigger = firstDayAfter.atStartOfDay(zone).toInstant().toEpochMilli() - prepLead
-                if (trigger > now) trigger else null
+            .flatMap { period ->
+                val startMillis = period.start.atStartOfDay(zone).toInstant().toEpochMilli()
+                val endResumeMillis = period.end.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+                val prepResumeMillis = if (hasEvents && prepLead > 0L) {
+                    endResumeMillis - prepLead
+                } else {
+                    null
+                }
+                listOfNotNull(startMillis, endResumeMillis, prepResumeMillis)
             }
+            .filter { it > now }
             .minOrNull()
             ?.let(alarmScheduler::scheduleVacationResume)
     }

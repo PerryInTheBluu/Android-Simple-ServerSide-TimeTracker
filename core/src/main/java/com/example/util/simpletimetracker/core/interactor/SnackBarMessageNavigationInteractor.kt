@@ -37,4 +37,20 @@ class SnackBarMessageNavigationInteractor @Inject constructor(
         )
         router.show(params)
     }
+
+    fun showDeleteUndoMessage(
+        message: String,
+        onUndo: () -> Unit,
+        onDismiss: () -> Unit,
+    ) {
+        val params = SnackBarParams(
+            message = message,
+            duration = SnackBarParams.Duration.Normal,
+            marginBottomDp = resourceRepo.getDimenInDp(R.dimen.button_height),
+            actionText = resourceRepo.getString(R.string.record_removed_undo),
+            actionListener = { onUndo() },
+            dismissedListener = { onDismiss() },
+        )
+        router.show(params)
+    }
 }

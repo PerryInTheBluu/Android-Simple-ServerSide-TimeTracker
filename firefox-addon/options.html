@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Simple Time Tracker – Einstellungen</title>
+  <link rel="stylesheet" href="popup.css">
+  <style>
+    html, body {
+      width: 100%;
+      min-width: 0;
+      min-height: 0;
+      margin: 0 auto;
+      max-width: 540px;
+    }
+
+    .app {
+      padding: 12px;
+      gap: 10px;
+    }
+
+    .statusBanner {
+      background: rgba(123, 182, 97, 0.14);
+      border: 1px solid rgba(123, 182, 97, 0.45);
+      color: var(--green);
+      padding: 8px 10px;
+      border-radius: 8px;
+      font-size: 12px;
+    }
+
+    .hintText {
+      font-size: 11px;
+      color: var(--muted);
+      line-height: 1.4;
+    }
+
+    @media (max-width: 460px) {
+      .row2 {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header class="header">
+      <div class="brand">
+        <span class="brandTitle">Simple Time Tracker – Einstellungen</span>
+      </div>
+    </header>
+
+    <div id="platformHint" class="hintText">
+      Konfiguration für Server-Verbindung, YouTube-Tracking (inkl. Shorts &amp; 5-Minuten-Rückfrage) und externe Add-ons.
+    </div>
+
+    <div id="errorBanner" class="errorBanner hidden"></div>
+    <div id="statusBanner" class="statusBanner hidden"></div>
+
+    <section class="card settingsPanel">
+      <div class="sectionTitle">Verbindung</div>
+      <label class="fieldLabel" for="serverUrlInput">Server-URL</label>
+      <input type="text" id="serverUrlInput" placeholder="https://time.ts.piusdischinger.com">
+
+      <div class="dividerText">Anmelden (holt Token automatisch)</div>
+      <div class="row2">
+        <input type="text" id="usernameInput" placeholder="Benutzername" autocomplete="username">
+        <input type="password" id="passwordInput" placeholder="Passwort" autocomplete="current-password">
+      </div>
+      <button id="loginBtn" class="btn btnAccent fullWidth">Anmelden &amp; Token speichern</button>
+
+      <div class="dividerText">oder Bearer-Token direkt einfügen</div>
+      <div class="rowToken">
+        <input type="password" id="tokenInput" placeholder="API-Token…">
+        <button id="saveTokenBtn" class="btn">Speichern</button>
+      </div>
+    </section>
+
+    <section class="card settingsPanel">
+      <div class="sectionTitle">YouTube-Tracking</div>
+      <label class="fieldLabel" for="deviceIdInput">Gerätename für Sync</label>
+      <div class="rowToken">
+        <input type="text" id="deviceIdInput" placeholder="z. B. handy-firefox">
+        <button id="saveDeviceBtn" class="btn">Speichern</button>
+      </div>
+
+      <div id="ytUsageCard" class="ytUsageCard hidden">
+        <div class="ytUsageRow">
+          <span class="ytLabel">YouTube heute</span>
+          <span id="ytUsageText" class="ytValue">0m</span>
+        </div>
+        <div id="ytSnoozeRow" class="ytSnoozeRow hidden">
+          <span id="ytSnoozeText" class="muted"></span>
+          <button id="clearSnoozeBtn" class="btn btnMini">Aufheben</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="card settingsPanel">
+      <div class="sectionTitle">Externe Add-ons</div>
+      <label class="fieldLabel" for="allowedAddonsInput">Erlaubte Add-on-IDs (kommagetrennt, * = alle)</label>
+      <div class="rowToken">
+        <input type="text" id="allowedAddonsInput" placeholder="z. B. yt-counter@example.com">
+        <button id="saveAllowedAddonsBtn" class="btn">Speichern</button>
+      </div>
+    </section>
+  </div>
+  <script src="options.js"></script>
+</body>
+</html>

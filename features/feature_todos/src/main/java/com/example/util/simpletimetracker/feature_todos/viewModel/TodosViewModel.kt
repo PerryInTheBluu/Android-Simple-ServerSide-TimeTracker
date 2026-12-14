@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.util.simpletimetracker.core.R
 import com.example.util.simpletimetracker.core.base.SingleLiveEvent
 import com.example.util.simpletimetracker.core.extension.set
+import com.example.util.simpletimetracker.core.interactor.SnackBarMessageNavigationInteractor
 import com.example.util.simpletimetracker.core.repo.ResourceRepo
 import com.example.util.simpletimetracker.domain.notifications.interactor.LocalDataChangedBus
 import com.example.util.simpletimetracker.domain.record.interactor.AddRunningRecordMediator
@@ -32,6 +33,7 @@ class TodosViewModel @Inject constructor(
     private val recordTypeInteractor: RecordTypeInteractor,
     private val addRunningRecordMediator: AddRunningRecordMediator,
     private val resourceRepo: ResourceRepo,
+    private val snackBarMessageNavigationInteractor: SnackBarMessageNavigationInteractor,
 ) : ViewModel() {
 
     data class EditorPayload(
@@ -44,6 +46,12 @@ class TodosViewModel @Inject constructor(
         val todoId: Long,
         val comment: String,
         val activities: List<RecordType>,
+    )
+
+    data class SelectionState(
+        val isSelectionMode: Boolean = false,
+        val selectedCount: Int = 0,
+        val allSelected: Boolean = false,
     )
 
     val todos: LiveData<List<ViewHolderType>> by lazy {
@@ -70,9 +78,16 @@ class TodosViewModel @Inject constructor(
         SingleLiveEvent()
     }
 
+    val selectionState: LiveData<SelectionState> by lazy {
+        MutableLiveData(SelectionState())
+    }
+
     private var activeFilter: TodoFilter = TodoFilter.OPEN
     private var searchQuery: String = ""
     private var isVisible: Boolean = false
+    private var selectionMode: Boolean = false
+    private val selectedIds: MutableSet<Long> = mutableSetOf()
+    private var visibleTodoIds: List<Long> = emptyList()
 
     init {
         viewModelScope.launch {
@@ -89,6 +104,11 @@ class TodosViewModel @Inject constructor(
 
     fun onHidden() {
         isVisible = false
+        if (selectionMode || selectedIds.isNotEmpty()) {
+            selectionMode = false
+            selectedIds.clear()
+            selectionState.set(SelectionState())
+        }
     }
 
     fun onFilterSelected(filter: TodoFilter) {
@@ -105,6 +125,10 @@ class TodosViewModel @Inject constructor(
     }
 
     fun onTodoCheckClick(item: TimetableTodoViewData) {
+        if (selectionMode) {
+            toggleSelection(item.id)
+            return
+        }
         viewModelScope.launch {
             todosViewDataInteractor.setDone(item.id, !item.done)
             if (isVisible) update()
@@ -112,6 +136,10 @@ class TodosViewModel @Inject constructor(
     }
 
     fun onTodoEditClick(item: TimetableTodoViewData) {
+        if (selectionMode) {
+            toggleSelection(item.id)
+            return
+        }
         viewModelScope.launch {
             val todo = todosViewDataInteractor.getTodo(item.id) ?: return@launch
             val events = loadDistinctEvents()
@@ -126,7 +154,7 @@ class TodosViewModel @Inject constructor(
             val activities = loadActiveActivities()
             val draft = TimetableTodo(
                 id = 0L,
-                eventId = 0L,
+                eventId = TimetableTodo.NO_EVENT_ID,
                 date = LocalDate.now().toString(),
                 text = "",
                 done = false,
@@ -164,7 +192,7 @@ class TodosViewModel @Inject constructor(
     fun onStartTimerClick(item: TimetableTodoViewData) {
         viewModelScope.launch {
             val todo = todosViewDataInteractor.getTodo(item.id) ?: return@launch
-            val event = if (todo.eventId != 0L) {
+            val event = if (todo.eventId != TimetableTodo.NO_EVENT_ID) {
                 timetableRepo.getAllEvents().firstOrNull { it.id == todo.eventId }
             } else {
                 null
@@ -211,6 +239,63 @@ class TodosViewModel @Inject constructor(
             .sortedBy { it.name }
     }
 
+    private fun toggleSelection(id: Long) {
+        if (!selectedIds.add(id)) {
+            selectedIds.remove(id)
+        }
+        if (isVisible) update()
+    }
+
+    fun onTodoLongClick(item: TimetableTodoViewData) {
+        selectionMode = true
+        selectedIds.add(item.id)
+        if (isVisible) update()
+    }
+
+    fun onSelectAllToggleClick() {
+        if (!selectionMode || visibleTodoIds.isEmpty()) return
+        if (selectedIds.containsAll(visibleTodoIds)) {
+            selectedIds.clear()
+        } else {
+            selectedIds.clear()
+            selectedIds.addAll(visibleTodoIds)
+        }
+        if (isVisible) update()
+    }
+
+    fun onCancelSelectionClick() {
+        selectionMode = false
+        selectedIds.clear()
+        if (isVisible) update()
+    }
+
+    fun onDeleteSelectedClick() {
+        val ids = selectedIds.toList()
+        if (ids.isEmpty()) return
+        selectionMode = false
+        selectedIds.clear()
+        viewModelScope.launch {
+            val removed = todosViewDataInteractor.removeTodos(ids)
+            if (isVisible) update()
+            if (removed.isEmpty()) return@launch
+            val message = if (removed.size == 1) {
+                resourceRepo.getString(R.string.todos_removed)
+            } else {
+                resourceRepo.getString(R.string.todos_removed_multiple, removed.size)
+            }
+            snackBarMessageNavigationInteractor.showDeleteUndoMessage(
+                message = message,
+                onUndo = {
+                    viewModelScope.launch {
+                        todosViewDataInteractor.restoreTodos(removed)
+                        if (isVisible) update()
+                    }
+                },
+                onDismiss = {},
+            )
+        }
+    }
+
     private suspend fun loadActiveActivities(): List<RecordType> {
         return recordTypeInteractor.getAll()
             .filter { !it.hidden }
@@ -219,9 +304,40 @@ class TodosViewModel @Inject constructor(
 
     private fun update() {
         viewModelScope.launch {
-            val result = todosViewDataInteractor.getViewData(activeFilter, searchQuery)
-            todos.set(result.items)
+            val result = todosViewDataInteractor.getViewData(
+                filter = activeFilter,
+                query = searchQuery,
+                selectionMode = selectionMode,
+                selectedIds = selectedIds,
+            )
+            visibleTodoIds = result.items.filterIsInstance<TimetableTodoViewData>().map { it.id }
+            selectedIds.retainAll(visibleTodoIds.toSet())
+            if (visibleTodoIds.isEmpty()) {
+                selectionMode = false
+            }
+            val finalItems = if (selectionMode) {
+                result.items.map { viewHolder ->
+                    if (viewHolder is TimetableTodoViewData) {
+                        viewHolder.copy(
+                            selectionMode = true,
+                            isSelected = viewHolder.id in selectedIds,
+                        )
+                    } else {
+                        viewHolder
+                    }
+                }
+            } else {
+                result.items
+            }
+            todos.set(finalItems)
             clearDoneVisible.set(activeFilter == TodoFilter.DONE && result.hasCompletedTodos)
+            selectionState.set(
+                SelectionState(
+                    isSelectionMode = selectionMode,
+                    selectedCount = selectedIds.size,
+                    allSelected = visibleTodoIds.isNotEmpty() && selectedIds.containsAll(visibleTodoIds),
+                ),
+            )
         }
     }
 }

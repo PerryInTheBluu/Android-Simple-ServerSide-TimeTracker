@@ -1,5 +1,6 @@
 package com.example.util.simpletimetracker.domain.notifications.interactor
 
+import com.example.util.simpletimetracker.domain.audio.interactor.StudyAudioAttenuationInteractor
 import com.example.util.simpletimetracker.domain.category.interactor.RecordTypeCategoryInteractor
 import com.example.util.simpletimetracker.domain.timetable.notification.TimetableNotificationInteractor
 import com.example.util.simpletimetracker.domain.wear.WearInteractor
@@ -26,6 +27,7 @@ class UpdateExternalViewsInteractor @Inject constructor(
     private val widgetInteractor: WidgetInteractor,
     private val wearInteractor: WearInteractor,
     private val prefsInteractor: PrefsInteractor,
+    private val studyAudioAttenuationInteractor: StudyAudioAttenuationInteractor,
 ) {
 
     // Also removes running records and records.
@@ -57,6 +59,7 @@ class UpdateExternalViewsInteractor @Inject constructor(
     }
 
     suspend fun onTypeArchive() {
+        LocalDataChangedBus.publish()
         runUpdates(
             Update.NotificationTypes,
             Update.NotificationWithControls,
@@ -71,6 +74,7 @@ class UpdateExternalViewsInteractor @Inject constructor(
         removedCategories: Set<Long>,
         removedGoalIds: List<Long>,
     ) {
+        LocalDataChangedBus.publish()
         val remainingTypeIds = removedCategories
             .flatMap { recordTypeCategoryInteractor.getTypes(it) }
 
@@ -103,6 +107,7 @@ class UpdateExternalViewsInteractor @Inject constructor(
         categoryId: Long,
         removedGoalIds: List<Long>,
     ) {
+        LocalDataChangedBus.publish()
         runUpdates(
             Update.GoalCancelByIds(removedGoalIds),
             Update.GoalCancelByOwners(listOf(RecordTypeGoal.IdData.Category(categoryId))),
@@ -115,6 +120,7 @@ class UpdateExternalViewsInteractor @Inject constructor(
         typeIds: List<Long>,
         removedGoalIds: List<Long>,
     ) {
+        LocalDataChangedBus.publish()
         runUpdates(
             Update.GoalCancelByIds(removedGoalIds),
             Update.GoalCancelByOwners(listOf(RecordTypeGoal.IdData.Category(categoryId))),
@@ -192,6 +198,7 @@ class UpdateExternalViewsInteractor @Inject constructor(
         typeIds: List<Long>,
         tagIds: List<Long>,
     ) {
+        LocalDataChangedBus.publish()
         runUpdates(
             Update.NotificationType(typeIds),
             Update.NotificationWithControls,
@@ -275,6 +282,7 @@ class UpdateExternalViewsInteractor @Inject constructor(
         fromArchive: Boolean,
         removedGoalIds: List<Long>,
     ) {
+        LocalDataChangedBus.publish()
         runUpdates(
             Update.NotificationTypes.takeIf { !fromArchive },
             Update.NotificationWithControls.takeIf { !fromArchive },
@@ -288,6 +296,7 @@ class UpdateExternalViewsInteractor @Inject constructor(
         tagId: Long,
         removedGoalIds: List<Long>,
     ) {
+        LocalDataChangedBus.publish()
         runUpdates(
             Update.NotificationTypes,
             Update.NotificationWithControls,
@@ -299,6 +308,7 @@ class UpdateExternalViewsInteractor @Inject constructor(
     }
 
     suspend fun onTagArchive() {
+        LocalDataChangedBus.publish()
         runUpdates(
             Update.NotificationTypes,
             Update.NotificationWithControls,
@@ -307,6 +317,7 @@ class UpdateExternalViewsInteractor @Inject constructor(
     }
 
     suspend fun onActivitySuggestionsChanged() {
+        LocalDataChangedBus.publish()
         runUpdates(
             Update.NotificationTypes,
             Update.NotificationWithControls,
@@ -357,6 +368,22 @@ class UpdateExternalViewsInteractor @Inject constructor(
 
     suspend fun onTimetablePrepLeadChange() {
         runUpdates(
+            Update.TimetableReschedule,
+        )
+    }
+
+    suspend fun onVacationStateChanged() {
+        runUpdates(
+            Update.NotificationTypes,
+            Update.NotificationWithControls,
+            Update.InactivityReminderCancel,
+            Update.InactivityReminderReschedule,
+            Update.ActivityReminderCancelAll,
+            Update.ActivityReminderRescheduleDefault,
+            Update.ActivityReminderRescheduleRecurrent,
+            Update.GoalReschedule(),
+            Update.GoalTagReschedule(),
+            Update.ScheduledReminderReschedule,
             Update.TimetableReschedule,
         )
     }
@@ -473,6 +500,12 @@ class UpdateExternalViewsInteractor @Inject constructor(
         )
     }
 
+    suspend fun onStudyBtAudioAttenuationChange() {
+        runUpdates(
+            Update.StudyAudioAttenuation,
+        )
+    }
+
     // Update everything.
     suspend fun onBackupRestore() {
         runUpdates(
@@ -504,6 +537,7 @@ class UpdateExternalViewsInteractor @Inject constructor(
     }
 
     suspend fun onRestoreFromArchive() {
+        LocalDataChangedBus.publish()
         runUpdates(
             Update.NotificationTypes,
             Update.NotificationWithControls,
@@ -597,6 +631,12 @@ class UpdateExternalViewsInteractor @Inject constructor(
             is Update.ActivityReminderRescheduleDefault -> {
                 notificationActivityInteractor.rescheduleDefault()
             }
+            is Update.ActivityReminderCancelAll -> {
+                notificationActivityInteractor.cancelAll()
+            }
+            is Update.ActivityReminderRescheduleRecurrent -> {
+                notificationActivityInteractor.rescheduleRecurrent()
+            }
             is Update.InactivityReminderCancel -> {
                 notificationInactivityInteractor.cancel()
             }
@@ -608,6 +648,9 @@ class UpdateExternalViewsInteractor @Inject constructor(
             }
             is Update.TimetableReschedule -> {
                 timetableNotificationInteractor.rescheduleAll()
+            }
+            is Update.StudyAudioAttenuation -> {
+                studyAudioAttenuationInteractor.refresh()
             }
             is Update.ScheduledReminderLifecycleEvent -> {
                 scheduledReminderNotificationInteractor.onActivityLifecycleEvent(
@@ -638,10 +681,13 @@ class UpdateExternalViewsInteractor @Inject constructor(
         data class ActivityReminderStarted(val activityId: Long) : Update
         data class ActivityReminderStopped(val activityId: Long) : Update
         data object ActivityReminderRescheduleDefault : Update
+        data object ActivityReminderCancelAll : Update
+        data object ActivityReminderRescheduleRecurrent : Update
         data object InactivityReminderCancel : Update
         data object InactivityReminderReschedule : Update
         data object ScheduledReminderReschedule : Update
         data object TimetableReschedule : Update
+        data object StudyAudioAttenuation : Update
         data class ScheduledReminderLifecycleEvent(
             val typeId: Long,
             val tagIds: List<Long>,

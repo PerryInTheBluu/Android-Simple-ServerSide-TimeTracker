@@ -48,6 +48,8 @@ class TodosViewDataInteractor @Inject constructor(
     suspend fun getViewData(
         filter: TodoFilter,
         query: String,
+        selectionMode: Boolean = false,
+        selectedIds: Set<Long> = emptySet(),
     ): ViewResult {
         val todos = timetableRepo.getAllTodos()
         val hasCompletedTodos = todos.any { it.done }
@@ -99,7 +101,19 @@ class TodosViewDataInteractor @Inject constructor(
                     count = sorted.size,
                 ),
             )
-            sorted.forEach { items.add(mapTodoItem(it, events, activities, today, isDarkTheme)) }
+            sorted.forEach {
+                items.add(
+                    mapTodoItem(
+                        todo = it,
+                        events = events,
+                        activities = activities,
+                        today = today,
+                        isDarkTheme = isDarkTheme,
+                        selectionMode = selectionMode,
+                        selectedIds = selectedIds,
+                    ),
+                )
+            }
         } else {
             val overdue = mutableListOf<TimetableTodo>()
             val dueToday = mutableListOf<TimetableTodo>()
@@ -115,11 +129,54 @@ class TodosViewDataInteractor @Inject constructor(
                     else -> upcoming.add(todo)
                 }
             }
-
-            appendSection(items, "overdue", R.string.todos_section_overdue, overdue, events, activities, today, isDarkTheme)
-            appendSection(items, "today", R.string.todos_section_today, dueToday, events, activities, today, isDarkTheme)
-            appendSection(items, "upcoming", R.string.todos_section_upcoming, upcoming, events, activities, today, isDarkTheme)
-            appendSection(items, "undated", R.string.todos_section_undated, undated, events, activities, today, isDarkTheme)
+            appendSection(
+                out = items,
+                sectionKey = "overdue",
+                titleRes = R.string.todos_section_overdue,
+                list = overdue,
+                events = events,
+                activities = activities,
+                today = today,
+                isDarkTheme = isDarkTheme,
+                selectionMode = selectionMode,
+                selectedIds = selectedIds,
+            )
+            appendSection(
+                out = items,
+                sectionKey = "today",
+                titleRes = R.string.todos_section_today,
+                list = dueToday,
+                events = events,
+                activities = activities,
+                today = today,
+                isDarkTheme = isDarkTheme,
+                selectionMode = selectionMode,
+                selectedIds = selectedIds,
+            )
+            appendSection(
+                out = items,
+                sectionKey = "upcoming",
+                titleRes = R.string.todos_section_upcoming,
+                list = upcoming,
+                events = events,
+                activities = activities,
+                today = today,
+                isDarkTheme = isDarkTheme,
+                selectionMode = selectionMode,
+                selectedIds = selectedIds,
+            )
+            appendSection(
+                out = items,
+                sectionKey = "undated",
+                titleRes = R.string.todos_section_undated,
+                list = undated,
+                events = events,
+                activities = activities,
+                today = today,
+                isDarkTheme = isDarkTheme,
+                selectionMode = selectionMode,
+                selectedIds = selectedIds,
+            )
         }
 
         return ViewResult(
@@ -149,6 +206,34 @@ class TodosViewDataInteractor @Inject constructor(
         return id
     }
 
+    suspend fun removeTodo(todoId: Long): TimetableTodo? {
+        val existing = timetableRepo.getAllTodos().firstOrNull { it.id == todoId } ?: return null
+        timetableRepo.removeTodo(todoId)
+        LocalDataChangedBus.publish()
+        return existing
+    }
+
+    suspend fun removeTodos(todoIds: Collection<Long>): List<TimetableTodo> {
+        val idSet = todoIds.toSet()
+        if (idSet.isEmpty()) return emptyList()
+        val removed = timetableRepo.getAllTodos().filter { it.id in idSet }
+        if (removed.isEmpty()) return emptyList()
+        removed.forEach { timetableRepo.removeTodo(it.id) }
+        LocalDataChangedBus.publish()
+        return removed
+    }
+
+    suspend fun restoreTodo(todo: TimetableTodo) {
+        timetableRepo.addTodo(todo.copy(id = 0))
+        LocalDataChangedBus.publish()
+    }
+
+    suspend fun restoreTodos(todos: List<TimetableTodo>) {
+        if (todos.isEmpty()) return
+        todos.forEach { timetableRepo.addTodo(it.copy(id = 0)) }
+        LocalDataChangedBus.publish()
+    }
+
     suspend fun deleteTodo(todoId: Long) {
         timetableRepo.removeTodo(todoId)
         LocalDataChangedBus.publish()
@@ -170,6 +255,8 @@ class TodosViewDataInteractor @Inject constructor(
         activities: Map<Long, RecordType>,
         today: LocalDate,
         isDarkTheme: Boolean,
+        selectionMode: Boolean,
+        selectedIds: Set<Long>,
     ) {
         if (list.isEmpty()) return
         val sorted = list.sortedWith(todoComparator())
@@ -180,7 +267,19 @@ class TodosViewDataInteractor @Inject constructor(
                 count = sorted.size,
             ),
         )
-        sorted.forEach { out.add(mapTodoItem(it, events, activities, today, isDarkTheme)) }
+        sorted.forEach {
+            out.add(
+                mapTodoItem(
+                    todo = it,
+                    events = events,
+                    activities = activities,
+                    today = today,
+                    isDarkTheme = isDarkTheme,
+                    selectionMode = selectionMode,
+                    selectedIds = selectedIds,
+                ),
+            )
+        }
     }
 
     private fun todoComparator(): Comparator<TimetableTodo> {
@@ -205,6 +304,8 @@ class TodosViewDataInteractor @Inject constructor(
         activities: Map<Long, RecordType>,
         today: LocalDate,
         isDarkTheme: Boolean,
+        selectionMode: Boolean,
+        selectedIds: Set<Long>,
     ): TimetableTodoViewData {
         val event = events[todo.eventId]
         val activity = resolveActivity(todo, events, activities)
@@ -244,6 +345,8 @@ class TodosViewDataInteractor @Inject constructor(
             accentColor = accentColor,
             done = todo.done,
             startTimerContentDescription = resourceRepo.getString(R.string.todos_start_timer_desc),
+            selectionMode = selectionMode,
+            isSelected = todo.id in selectedIds,
         )
     }
 

@@ -12,6 +12,15 @@ import com.example.util.simpletimetracker.data_local.prefs.PrefsRepoImpl.Compani
 import com.example.util.simpletimetracker.data_local.prefs.PrefsRepoImpl.Companion.KEY_AUTOMATED_TRACKING_SEND_EVENTS
 import com.example.util.simpletimetracker.data_local.prefs.PrefsRepoImpl.Companion.KEY_AUTOSTART_POMODORO_ACTIVITIES
 import com.example.util.simpletimetracker.data_local.prefs.PrefsRepoImpl.Companion.KEY_CARD_ORDER
+import com.example.util.simpletimetracker.data_local.prefs.PrefsRepoImpl.Companion.KEY_TIMETABLE_PREP_LEAD
+import com.example.util.simpletimetracker.data_local.prefs.PrefsRepoImpl.Companion.KEY_VACATION_MODE
+import com.example.util.simpletimetracker.data_local.prefs.PrefsRepoImpl.Companion.KEY_VACATION_PERIODS
+import com.example.util.simpletimetracker.data_local.prefs.PrefsRepoImpl.Companion.KEY_CALENDAR_SUBSCRIPTIONS
+import com.example.util.simpletimetracker.data_local.prefs.PrefsRepoImpl.Companion.KEY_STUDY_BT_AUDIO_ATTENUATION_ENABLED
+import com.example.util.simpletimetracker.data_local.prefs.PrefsRepoImpl.Companion.KEY_STUDY_AUDIO_GAIN_DB
+import com.example.util.simpletimetracker.data_local.prefs.PrefsRepoImpl.Companion.KEY_STUDY_AUDIO_FADE_DURATION_SEC
+import com.example.util.simpletimetracker.data_local.prefs.PrefsRepoImpl.Companion.KEY_STUDY_AUDIO_BLUETOOTH_ONLY
+import com.example.util.simpletimetracker.data_local.prefs.PrefsRepoImpl.Companion.KEY_RETROACTIVE_MULTITASKING_HINT_WAS_HIDDEN
 import com.example.util.simpletimetracker.data_local.prefs.PrefsRepoImpl.Companion.KEY_CARD_ORDER_MANUAL
 import com.example.util.simpletimetracker.data_local.prefs.PrefsRepoImpl.Companion.KEY_CATEGORIES_TYPES_FILTERED_ON_CHART
 import com.example.util.simpletimetracker.data_local.prefs.PrefsRepoImpl.Companion.KEY_CATEGORIES_TYPES_FILTERED_ON_LIST
@@ -110,6 +119,7 @@ import com.example.util.simpletimetracker.data_local.prefs.PrefsRepoImpl.Compani
 import com.example.util.simpletimetracker.data_local.prefs.PrefsRepoImpl.Companion.KEY_USE_MILITARY_TIME_FORMAT
 import com.example.util.simpletimetracker.data_local.prefs.PrefsRepoImpl.Companion.KEY_USE_MONTH_DAY_TIME_FORMAT
 import com.example.util.simpletimetracker.data_local.prefs.PrefsRepoImpl.Companion.KEY_WIDGET_TRANSPARENCY_PERCENT
+import java.util.TreeMap
 import javax.inject.Inject
 import kotlin.reflect.KMutableProperty0
 
@@ -159,6 +169,46 @@ class BackupPrefsRepo @Inject constructor(
         processor.setter(value)
     }
 
+    fun exportSyncablePrefsMap(): Map<String, Any?> {
+        val result = TreeMap<String, Any?>()
+        getProcessorsList()
+            .filterNot { it.key in MANUAL_ORDER_KEYS }
+            .forEach { processor ->
+                val serialized: Any = when (val value = processor.getter()) {
+                    is Boolean -> value
+                    is Int -> value
+                    is Long -> value
+                    is String -> value
+                    is Set<*> -> value.filterIsInstance<String>().sorted()
+                    else -> return@forEach
+                }
+                result[processor.key] = serialized
+            }
+        return result
+    }
+
+    fun importSyncablePrefsMap(map: Map<String, Any?>) {
+        val processors = getProcessorsList()
+            .filterNot { it.key in MANUAL_ORDER_KEYS }
+            .associateBy { it.key }
+        map.forEach { (key, rawValue) ->
+            val processor = processors[key] ?: return@forEach
+            val currentValue = processor.getter()
+            val typedValue: Any = when (currentValue) {
+                is Boolean -> (rawValue as? Boolean) ?: return@forEach
+                is Int -> (rawValue as? Number)?.toInt() ?: return@forEach
+                is Long -> (rawValue as? Number)?.toLong() ?: return@forEach
+                is String -> (rawValue as? String) ?: return@forEach
+                is Set<*> -> (rawValue as? Collection<*>)?.mapNotNull { it as? String }?.toSet()
+                    ?: return@forEach
+                else -> return@forEach
+            }
+            if (typedValue != currentValue) {
+                processor.setter(typedValue)
+            }
+        }
+    }
+
     private fun getProcessorsList(): List<PrefsProcessor<*>> = with(prefsRepoImpl) {
         return listOf(
             PrefsProcessor(KEY_RECORD_TYPES_FILTERED_ON_LIST, ::recordTypesFilteredOnList),
@@ -193,9 +243,18 @@ class BackupPrefsRepo @Inject constructor(
             PrefsProcessor(KEY_ICS_EXPORT_CUSTOM_FILENAME, ::icsExportCustomFileName),
             PrefsProcessor(KEY_KEEP_STATISTICS_RANGE, ::keepStatisticsRange),
             PrefsProcessor(KEY_RETROACTIVE_TRACKING_MODE, ::retroactiveTrackingMode),
+            PrefsProcessor(KEY_RETROACTIVE_MULTITASKING_HINT_WAS_HIDDEN, ::retroactiveMultitaskingHintWasHidden),
             PrefsProcessor(KEY_FIRST_DAY_OF_WEEK, ::firstDayOfWeek),
             PrefsProcessor(KEY_START_OF_DAY_SHIFT, ::startOfDayShift),
             PrefsProcessor(KEY_END_OF_DAY_SHIFT, ::endOfDayShift),
+            PrefsProcessor(KEY_TIMETABLE_PREP_LEAD, ::timetablePrepLead),
+            PrefsProcessor(KEY_VACATION_MODE, ::vacationMode),
+            PrefsProcessor(KEY_VACATION_PERIODS, ::vacationPeriods),
+            PrefsProcessor(KEY_CALENDAR_SUBSCRIPTIONS, ::calendarSubscriptions),
+            PrefsProcessor(KEY_STUDY_BT_AUDIO_ATTENUATION_ENABLED, ::studyBtAudioAttenuationEnabled),
+            PrefsProcessor(KEY_STUDY_AUDIO_GAIN_DB, ::studyAudioGainDb),
+            PrefsProcessor(KEY_STUDY_AUDIO_FADE_DURATION_SEC, ::studyAudioFadeDurationSec),
+            PrefsProcessor(KEY_STUDY_AUDIO_BLUETOOTH_ONLY, ::studyAudioBluetoothOnly),
             PrefsProcessor(KEY_SHOW_UNTRACKED_IN_RECORDS, ::showUntrackedInRecords),
             PrefsProcessor(KEY_SHOW_UNTRACKED_IN_STATISTICS, ::showUntrackedInStatistics),
             PrefsProcessor(KEY_SHOW_RECORDS_CALENDAR, ::showRecordsCalendar),
@@ -290,5 +349,10 @@ class BackupPrefsRepo @Inject constructor(
 
     companion object {
         const val PREFS_KEY = "prefs"
+        private val MANUAL_ORDER_KEYS = setOf(
+            KEY_CARD_ORDER_MANUAL,
+            KEY_CATEGORY_ORDER_MANUAL,
+            KEY_TAG_ORDER_MANUAL,
+        )
     }
 }

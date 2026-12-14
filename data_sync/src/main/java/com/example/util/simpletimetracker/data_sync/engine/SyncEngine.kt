@@ -23,6 +23,8 @@ import com.example.util.simpletimetracker.domain.timetable.repo.TimetableRepo
 import com.example.util.simpletimetracker.domain.category.repo.CategoryRepo
 import com.example.util.simpletimetracker.domain.category.repo.RecordTypeCategoryRepo
 import com.example.util.simpletimetracker.domain.color.model.AppColor
+import com.example.util.simpletimetracker.domain.notifications.interactor.LocalDataChangedBus
+import com.example.util.simpletimetracker.domain.notifications.interactor.UpdateExternalViewsInteractor
 import com.example.util.simpletimetracker.domain.prefs.interactor.PrefsInteractor
 import com.example.util.simpletimetracker.domain.record.interactor.AddRunningRecordMediator
 import com.example.util.simpletimetracker.domain.record.interactor.RemoveRunningRecordMediator
@@ -34,6 +36,7 @@ import com.example.util.simpletimetracker.domain.recordTag.model.CardTagOrder
 import com.example.util.simpletimetracker.domain.recordTag.model.RecordTag
 import com.example.util.simpletimetracker.domain.recordTag.model.RecordTagValueType
 import com.example.util.simpletimetracker.domain.recordTag.repo.RecordTagRepo
+import com.example.util.simpletimetracker.domain.recordTag.repo.RecordTypeToDefaultTagRepo
 import com.example.util.simpletimetracker.domain.recordTag.repo.RecordTypeToTagRepo
 import com.example.util.simpletimetracker.domain.recordType.interactor.SortCardsInteractor
 import com.example.util.simpletimetracker.domain.recordType.model.CardOrder
@@ -52,6 +55,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
+import javax.inject.Provider
 import javax.inject.Singleton
 import timber.log.Timber
 
@@ -108,8 +112,11 @@ class SyncEngine @Inject constructor(
     private val recordTypeCategoryRepo: RecordTypeCategoryRepo,
     private val recordTagRepo: RecordTagRepo,
     private val recordTypeToTagRepo: RecordTypeToTagRepo,
+    private val recordTypeToDefaultTagRepo: RecordTypeToDefaultTagRepo,
     private val timetableRepo: TimetableRepo,
     private val subjectGoalRepo: SubjectGoalRepo,
+    private val appConfigSyncMapper: AppConfigSyncMapper,
+    private val externalViewsInteractorProvider: Provider<UpdateExternalViewsInteractor>,
     private val addRunningRecordMediator: AddRunningRecordMediator,
     private val removeRunningRecordMediator: RemoveRunningRecordMediator,
     private val prefsInteractor: PrefsInteractor,
@@ -169,7 +176,7 @@ class SyncEngine @Inject constructor(
                 try {
                     if (credentialStore.lastSyncMarker.isEmpty()) {
                         // On initial sync (e.g. fresh install + .backup restore), pull
-                        // server entities first so matching local items are adopted
+                        // server state first so matching local items are adopted
                         // before pushing new UUIDs and creating duplicates.
                         pullServerChanges()
                         pushLocalChanges()
@@ -244,7 +251,9 @@ class SyncEngine @Inject constructor(
                             ),
                         )
                     }
-                    CONFLICT_TOMBSTONE_KEPT -> {
+                    CONFLICT_TOMBSTONE_KEPT,
+                    CONFLICT_STALE_RUNNING_IGNORED,
+                    -> {
                         skipMirrorKeys.add(conflictKey)
                         if (conflict.entity_type == ENTITY_TIME_ENTRY) {
                             skipMirrorKeys.add(deltaCalculator.key(ENTITY_RUNNING_RECORD, conflict.id))
@@ -438,6 +447,10 @@ class SyncEngine @Inject constructor(
             keySelector = { it.tagId },
             valueTransform = { it.recordTypeId },
         )
+        val defaultTypesByTagId = recordTypeToDefaultTagRepo.getAll().groupBy(
+            keySelector = { it.tagId },
+            valueTransform = { it.recordTypeId },
+        )
 
         val categoryCandidates = categoryRepo.getAll().map { category ->
             val syncId = mappings.syncIdOf(ENTITY_CATEGORY, category.id)
@@ -459,6 +472,12 @@ class SyncEngine @Inject constructor(
             val activitySyncIds = typesByTagId[tag.id].orEmpty()
                 .map { mappings.syncIdOf(ENTITY_ACTIVITY, it) }
                 .sorted()
+            val defaultActivitySyncIds = defaultTypesByTagId[tag.id].orEmpty()
+                .map { mappings.syncIdOf(ENTITY_ACTIVITY, it) }
+                .sorted()
+            val iconColorSourceActivitySyncId = tag.iconColorSource
+                .takeIf { it != 0L }
+                ?.let { mappings.syncIdOf(ENTITY_ACTIVITY, it) }
             SyncDeltaCalculator.Candidate(
                 entityType = ENTITY_RECORD_TAG,
                 entityId = syncId,
@@ -468,13 +487,14 @@ class SyncEngine @Inject constructor(
                     icon = tag.icon,
                     color = tag.color.colorInt,
                     colorId = tag.color.colorId,
-                    iconColorSource = tag.iconColorSource,
+                    iconColorSourceActivitySyncId = iconColorSourceActivitySyncId,
                     note = tag.note,
                     archived = tag.archived,
                     valueType = tag.valueType.name,
                     valueSuffix = tag.valueSuffix,
                     sortOrder = tagOrderMap[tag.id] ?: 0,
                     activitySyncIds = activitySyncIds,
+                    defaultActivitySyncIds = defaultActivitySyncIds,
                 ),
             )
         }
@@ -566,7 +586,7 @@ class SyncEngine @Inject constructor(
             )
         }
         val todoCandidates = timetableRepo.getAllTodos().mapNotNull { todo ->
-            val eventSyncId = if (todo.eventId == 0L) {
+            val eventSyncId = if (todo.eventId == TimetableTodo.NO_EVENT_ID) {
                 null
             } else {
                 mappings.existingSyncId(ENTITY_TIMETABLE_EVENT, todo.eventId)
@@ -605,8 +625,19 @@ class SyncEngine @Inject constructor(
                 ),
             )
         }
+        val appSettingsCandidate = SyncDeltaCalculator.Candidate(
+            entityType = ENTITY_APP_SETTINGS,
+            entityId = SINGLETON_CONFIG_ID,
+            payload = appConfigSyncMapper.exportAppSettings(mappings),
+        )
+        val appConfigExtrasCandidate = SyncDeltaCalculator.Candidate(
+            entityType = ENTITY_APP_CONFIG_EXTRAS,
+            entityId = SINGLETON_CONFIG_ID,
+            payload = appConfigSyncMapper.exportAppConfigExtras(mappings),
+        )
         return categoryCandidates + tagCandidates + typeCandidates + recordCandidates + runningCandidates +
-            eventCandidates + overrideCandidates + dayCandidates + todoCandidates + subjectGoalCandidates
+            eventCandidates + overrideCandidates + dayCandidates + todoCandidates + subjectGoalCandidates +
+            appSettingsCandidate + appConfigExtrasCandidate
     }
 
     private suspend fun pullServerChanges() {
@@ -627,6 +658,7 @@ class SyncEngine @Inject constructor(
             .mapValues { it.value.toMutableList() }
             .toMutableMap()
 
+        var configAppliedFromServer = false
         isPulling = true
         try {
             // Categories first (referenced by activities), then activities, then tags (may reference activities), then entries.
@@ -670,10 +702,36 @@ class SyncEngine @Inject constructor(
                 prefsInteractor.setCardOrderManual(merged)
                 prefsInteractor.setCardOrder(CardOrder.MANUAL)
             }
+
+            // Apply app settings & config extras last so all activity/category/tag UUIDs
+            // resolve cleanly and the user's synced sort mode overrides the fallback MANUAL.
+            pulled.app_settings.forEach { data ->
+                if (applyServerAppSettings(data, mirror, mappings)) {
+                    configAppliedFromServer = true
+                }
+            }
+            pulled.app_config_extras.forEach { data ->
+                if (applyServerAppConfigExtras(data, mirror, mappings)) {
+                    configAppliedFromServer = true
+                }
+            }
+
+            if (configAppliedFromServer ||
+                updatedCategoryOrders.isNotEmpty() ||
+                updatedTagOrders.isNotEmpty() ||
+                updatedActivityOrders.isNotEmpty()
+            ) {
+                // Published while isPulling == true so UI updates immediately without triggering a push loop.
+                LocalDataChangedBus.publish()
+            }
         } finally {
             isPulling = false
         }
         credentialStore.lastSyncMarker = pulled.server_time ?: nowIso()
+        if (configAppliedFromServer) {
+            externalViewsInteractorProvider.get().onVacationStateChanged()
+            externalViewsInteractorProvider.get().onBackupRestore()
+        }
     }
 
     private suspend fun applyServerCategory(
@@ -1009,7 +1067,7 @@ class SyncEngine @Inject constructor(
         val done = data["done"] as? Boolean ?: false
         val eventSyncId = (data["event_sync_id"] as? String)?.takeIf { it.isNotBlank() }
         val eventLocalId = if (eventSyncId == null) {
-            0L
+            TimetableTodo.NO_EVENT_ID
         } else {
             mappings.localIdOf(ENTITY_TIMETABLE_EVENT, eventSyncId) ?: return
         }
@@ -1025,7 +1083,7 @@ class SyncEngine @Inject constructor(
         if (localId != null) {
             val existing = timetableRepo.getAllTodos().firstOrNull { it.id == localId }
             if (existing != null) {
-                val existingEventSyncId = if (existing.eventId == 0L) {
+                val existingEventSyncId = if (existing.eventId == TimetableTodo.NO_EVENT_ID) {
                     null
                 } else {
                     mappings.existingSyncId(ENTITY_TIMETABLE_EVENT, existing.eventId)
@@ -1033,44 +1091,46 @@ class SyncEngine @Inject constructor(
                 val existingActivitySyncId = existing.activityTypeId?.let {
                     mappings.existingSyncId(ENTITY_ACTIVITY, it)
                 }
-                val localHash = deltaCalculator.contentHash(
-                    timetableTodoPayloadContent(
-                        syncId = syncId,
-                        todo = existing,
-                        eventSyncId = existingEventSyncId,
-                        activitySyncId = existingActivitySyncId,
-                    ),
-                )
-                val mirrorHash = mirror[deltaCalculator.key(ENTITY_TIMETABLE_TODO, syncId)]?.contentHash
-                if (mirrorHash != null && mirrorHash == localHash) {
-                    val updated = existing.copy(
-                        eventId = eventLocalId,
-                        date = date,
-                        text = text,
-                        done = done,
-                        type = type,
-                        priority = priority,
-                        notes = notes,
-                        activityTypeId = activityLocalId,
-                    )
-                    if (updated != existing) {
-                        timetableRepo.addTodo(updated)
-                    }
-                    insertMirror(
-                        ENTITY_TIMETABLE_TODO,
-                        syncId,
-                        timetableTodoPayloadContent(syncId, updated, eventSyncId, activitySyncId),
-                    )
-                } else if (mirrorHash != null && mirrorHash != localHash && existing.done != done) {
-                    syncConflictDao.insert(
-                        SyncConflictDBO(
-                            entityType = ENTITY_TIMETABLE_TODO,
-                            entityId = syncId,
-                            resolution = RESOLUTION_LOCAL_KEPT_NAME,
-                            detail = "concurrent edit on todo done: local '${existing.done}' vs server '$done'",
-                            createdAt = System.currentTimeMillis(),
+                if (existing.eventId == TimetableTodo.NO_EVENT_ID || existingEventSyncId != null) {
+                    val localHash = deltaCalculator.contentHash(
+                        timetableTodoPayloadContent(
+                            syncId = syncId,
+                            todo = existing,
+                            eventSyncId = existingEventSyncId,
+                            activitySyncId = existingActivitySyncId,
                         ),
                     )
+                    val mirrorHash = mirror[deltaCalculator.key(ENTITY_TIMETABLE_TODO, syncId)]?.contentHash
+                    if (mirrorHash != null && mirrorHash == localHash) {
+                        val updated = existing.copy(
+                            eventId = eventLocalId,
+                            date = date,
+                            text = text,
+                            done = done,
+                            type = type,
+                            priority = priority,
+                            notes = notes,
+                            activityTypeId = activityLocalId,
+                        )
+                        if (updated != existing) {
+                            timetableRepo.addTodo(updated)
+                        }
+                        insertMirror(
+                            ENTITY_TIMETABLE_TODO,
+                            syncId,
+                            timetableTodoPayloadContent(syncId, updated, eventSyncId, activitySyncId),
+                        )
+                    } else if (mirrorHash != null && mirrorHash != localHash && existing.done != done) {
+                        syncConflictDao.insert(
+                            SyncConflictDBO(
+                                entityType = ENTITY_TIMETABLE_TODO,
+                                entityId = syncId,
+                                resolution = RESOLUTION_LOCAL_KEPT_NAME,
+                                detail = "concurrent edit on todo done: local '${existing.done}' vs server '$done'",
+                                createdAt = System.currentTimeMillis(),
+                            ),
+                        )
+                    }
                 }
             }
             return
@@ -1208,6 +1268,9 @@ class SyncEngine @Inject constructor(
         val serverActivitySyncIds = (data["activity_ids"] as? List<*>)
             ?.mapNotNull { it as? String }
             ?.sorted()
+        val serverDefaultActivitySyncIds = (data["default_activity_ids"] as? List<*>)
+            ?.mapNotNull { it as? String }
+            ?.sorted()
 
         if (localId != null) {
             val local = recordTagRepo.get(localId) ?: return
@@ -1215,6 +1278,12 @@ class SyncEngine @Inject constructor(
             val localActivitySyncIds = recordTypeToTagRepo.getTypeIdsByTag(localId)
                 .mapNotNull { mappings.existingSyncId(ENTITY_ACTIVITY, it) }
                 .sorted()
+            val localDefaultActivitySyncIds = recordTypeToDefaultTagRepo.getTypeIdsByTag(localId)
+                .mapNotNull { mappings.existingSyncId(ENTITY_ACTIVITY, it) }
+                .sorted()
+            val localIconColorSourceSyncId = local.iconColorSource
+                .takeIf { it != 0L }
+                ?.let { mappings.existingSyncId(ENTITY_ACTIVITY, it) }
             val localHash = deltaCalculator.contentHash(
                 tagPayloadContent(
                     syncId = syncId,
@@ -1222,13 +1291,14 @@ class SyncEngine @Inject constructor(
                     icon = local.icon,
                     color = local.color.colorInt,
                     colorId = local.color.colorId,
-                    iconColorSource = local.iconColorSource,
+                    iconColorSourceActivitySyncId = localIconColorSourceSyncId,
                     note = local.note,
                     archived = local.archived,
                     valueType = local.valueType.name,
                     valueSuffix = local.valueSuffix,
                     sortOrder = localSortOrder,
                     activitySyncIds = localActivitySyncIds,
+                    defaultActivitySyncIds = localDefaultActivitySyncIds,
                 ),
             )
             val mirrorHash = mirror[deltaCalculator.key(ENTITY_RECORD_TAG, syncId)]?.contentHash
@@ -1236,7 +1306,15 @@ class SyncEngine @Inject constructor(
                 val name = data["name"] as? String ?: local.name
                 val icon = data["icon"] as? String ?: local.icon
                 val color = data["color"] as? String ?: local.color.colorInt
-                val colorId = (data["color_id"] as? Double)?.toInt() ?: local.color.colorId
+                val colorId = (data["color_id"] as? Number)?.toInt() ?: local.color.colorId
+                val resolvedIconColorSource = resolveIconColorSource(
+                    data = data,
+                    mappings = mappings,
+                    fallback = local.iconColorSource,
+                )
+                val resolvedIconColorSourceSyncId = resolvedIconColorSource
+                    .takeIf { it != 0L }
+                    ?.let { mappings.existingSyncId(ENTITY_ACTIVITY, it) }
                 val note = data["note"] as? String ?: local.note
                 val archived = data["archived"] as? Boolean ?: local.archived
                 val valueType = (data["value_type"] as? String)
@@ -1245,10 +1323,12 @@ class SyncEngine @Inject constructor(
                 val valueSuffix = data["value_suffix"] as? String ?: local.valueSuffix
                 val resolvedSortOrder = serverSortOrder ?: localSortOrder
                 val resolvedActivitySyncIds = serverActivitySyncIds ?: localActivitySyncIds
+                val resolvedDefaultActivitySyncIds = serverDefaultActivitySyncIds ?: localDefaultActivitySyncIds
                 val updated = local.copy(
                     name = name,
                     icon = icon,
                     color = AppColor(colorId = colorId, colorInt = color),
+                    iconColorSource = resolvedIconColorSource,
                     note = note,
                     archived = archived,
                     valueType = valueType,
@@ -1265,6 +1345,14 @@ class SyncEngine @Inject constructor(
                     if (toAdd.isNotEmpty()) recordTypeToTagRepo.addTypes(localId, toAdd)
                     if (toRemove.isNotEmpty()) recordTypeToTagRepo.removeTypes(localId, toRemove)
                 }
+                if (serverDefaultActivitySyncIds != null) {
+                    val targetDefaultIds = serverDefaultActivitySyncIds.mapNotNull { mappings.localIdOf(ENTITY_ACTIVITY, it) }
+                    val currentDefaultIds = recordTypeToDefaultTagRepo.getTypeIdsByTag(localId)
+                    val toAdd = (targetDefaultIds - currentDefaultIds).toList()
+                    val toRemove = (currentDefaultIds - targetDefaultIds.toSet()).toList()
+                    if (toAdd.isNotEmpty()) recordTypeToDefaultTagRepo.addTypes(localId, toAdd)
+                    if (toRemove.isNotEmpty()) recordTypeToDefaultTagRepo.removeTypes(localId, toRemove)
+                }
                 if (serverSortOrder != null && serverSortOrder != localSortOrder) {
                     updatedTagOrders[localId] = serverSortOrder.toLong()
                 }
@@ -1277,13 +1365,14 @@ class SyncEngine @Inject constructor(
                         icon = icon,
                         color = color,
                         colorId = colorId,
-                        iconColorSource = local.iconColorSource,
+                        iconColorSourceActivitySyncId = resolvedIconColorSourceSyncId,
                         note = note,
                         archived = archived,
                         valueType = valueType.name,
                         valueSuffix = valueSuffix,
                         sortOrder = resolvedSortOrder,
                         activitySyncIds = resolvedActivitySyncIds,
+                        defaultActivitySyncIds = resolvedDefaultActivitySyncIds,
                     ),
                 )
             }
@@ -1291,46 +1380,55 @@ class SyncEngine @Inject constructor(
         }
 
         val name = data["name"] as? String ?: return
+        val icon = data["icon"] as? String ?: ""
+        val color = data["color"] as? String ?: ""
+        val colorId = (data["color_id"] as? Number)?.toInt() ?: 0
+        val note = data["note"] as? String ?: ""
+        val archived = data["archived"] as? Boolean ?: false
+        val valueSuffix = data["value_suffix"] as? String ?: ""
         val valueType = (data["value_type"] as? String)
             ?.let { type -> RecordTagValueType.entries.firstOrNull { it.name == type } }
             ?: RecordTagValueType.NONE
-        val archived = data["archived"] as? Boolean ?: false
-        val icon = data["icon"] as? String ?: ""
-        val colorStr = data["color"] as? String ?: ""
-        val colorId = (data["color_id"] as? Double)?.toInt() ?: 0
-        val iconColorSource = (data["icon_color_source"] as? Double)?.toLong() ?: 0L
-        val note = data["note"] as? String ?: ""
-        val valueSuffix = data["value_suffix"] as? String ?: ""
         val resolvedSortOrder = serverSortOrder ?: tagOrderMap.size
         val resolvedActivitySyncIds = serverActivitySyncIds ?: emptyList()
-        val unmappedMatch = recordTagRepo.getAll().firstOrNull {
+        val resolvedDefaultActivitySyncIds = serverDefaultActivitySyncIds ?: emptyList()
+
+        val existingUnmapped = recordTagRepo.getAll().firstOrNull {
             mappings.existingSyncId(ENTITY_RECORD_TAG, it.id) == null &&
-                it.name.trim().equals(name.trim(), ignoreCase = true) &&
-                it.archived == archived
+                it.name.trim().equals(name.trim(), ignoreCase = true)
         }
-        val targetLocalId = if (unmappedMatch != null) {
-            Timber.i("Adopting existing local record tag %d for sync %s", unmappedMatch.id, syncId)
-            val updated = unmappedMatch.copy(
-                name = name,
-                icon = icon,
-                color = AppColor(colorId = colorId, colorInt = colorStr),
-                note = note,
-                archived = archived,
-                valueType = valueType,
-                valueSuffix = valueSuffix,
+        val resolvedIconColorSource = resolveIconColorSource(
+            data = data,
+            mappings = mappings,
+            fallback = existingUnmapped?.iconColorSource ?: 0L,
+        )
+        val resolvedIconColorSourceSyncId = resolvedIconColorSource
+            .takeIf { it != 0L }
+            ?.let { mappings.existingSyncId(ENTITY_ACTIVITY, it) }
+
+        val targetLocalId = if (existingUnmapped != null) {
+            Timber.i("Adopting existing unmapped record tag %d for sync %s", existingUnmapped.id, syncId)
+            recordTagRepo.add(
+                existingUnmapped.copy(
+                    name = name,
+                    icon = icon,
+                    color = AppColor(colorId = colorId, colorInt = color),
+                    iconColorSource = resolvedIconColorSource,
+                    note = note,
+                    archived = archived,
+                    valueType = valueType,
+                    valueSuffix = valueSuffix,
+                ),
             )
-            if (updated != unmappedMatch) {
-                recordTagRepo.add(updated)
-            }
-            unmappedMatch.id
+            existingUnmapped.id
         } else {
             Timber.i("Importing record tag %s from sync", syncId)
             recordTagRepo.add(
                 RecordTag(
                     name = name,
                     icon = icon,
-                    color = AppColor(colorId = colorId, colorInt = colorStr),
-                    iconColorSource = iconColorSource,
+                    color = AppColor(colorId = colorId, colorInt = color),
+                    iconColorSource = resolvedIconColorSource,
                     note = note,
                     archived = archived,
                     valueType = valueType,
@@ -1340,10 +1438,16 @@ class SyncEngine @Inject constructor(
         }
         mappings.remember(ENTITY_RECORD_TAG, targetLocalId, syncId)
         val importedTypeIds = resolvedActivitySyncIds.mapNotNull { mappings.localIdOf(ENTITY_ACTIVITY, it) }
+        recordTypeToTagRepo.removeAll(targetLocalId)
         if (importedTypeIds.isNotEmpty()) {
             val currentTypeIds = recordTypeToTagRepo.getTypeIdsByTag(targetLocalId)
             val toAdd = (importedTypeIds - currentTypeIds).toList()
             if (toAdd.isNotEmpty()) recordTypeToTagRepo.addTypes(targetLocalId, toAdd)
+        }
+        val importedDefaultTypeIds = resolvedDefaultActivitySyncIds.mapNotNull { mappings.localIdOf(ENTITY_ACTIVITY, it) }
+        recordTypeToDefaultTagRepo.removeAll(targetLocalId)
+        if (importedDefaultTypeIds.isNotEmpty()) {
+            recordTypeToDefaultTagRepo.addTypes(targetLocalId, importedDefaultTypeIds)
         }
         if (serverSortOrder != null) {
             updatedTagOrders[targetLocalId] = serverSortOrder.toLong()
@@ -1355,17 +1459,68 @@ class SyncEngine @Inject constructor(
                 syncId = syncId,
                 name = name,
                 icon = icon,
-                color = colorStr,
+                color = color,
                 colorId = colorId,
-                iconColorSource = unmappedMatch?.iconColorSource ?: iconColorSource,
+                iconColorSourceActivitySyncId = resolvedIconColorSourceSyncId,
                 note = note,
                 archived = archived,
                 valueType = valueType.name,
                 valueSuffix = valueSuffix,
                 sortOrder = resolvedSortOrder,
                 activitySyncIds = resolvedActivitySyncIds,
+                defaultActivitySyncIds = resolvedDefaultActivitySyncIds,
             ),
         )
+    }
+
+    private fun resolveIconColorSource(
+        data: Map<String, Any?>,
+        mappings: IdMappings,
+        fallback: Long,
+    ): Long {
+        if (data.containsKey("icon_color_source_activity_sync_id")) {
+            val sourceSyncId = (data["icon_color_source_activity_sync_id"] as? String)
+                ?.takeIf { it.isNotBlank() }
+                ?: return 0L
+            return mappings.localIdOf(ENTITY_ACTIVITY, sourceSyncId) ?: 0L
+        }
+        return fallback
+    }
+
+    private suspend fun applyServerAppSettings(
+        data: Map<String, Any?>,
+        mirror: Map<String, SyncStateDBO>,
+        mappings: IdMappings,
+    ): Boolean {
+        val syncId = data["id"] as? String ?: SINGLETON_CONFIG_ID
+        if (data["deleted_at"] != null) return false
+
+        val localPayload = appConfigSyncMapper.exportAppSettings(mappings)
+        val localHash = deltaCalculator.contentHash(localPayload)
+        val mirrorHash = mirror[deltaCalculator.key(ENTITY_APP_SETTINGS, syncId)]?.contentHash
+        if (mirrorHash != null && mirrorHash != localHash) return false
+
+        appConfigSyncMapper.importAppSettings(data, mappings)
+        insertMirror(ENTITY_APP_SETTINGS, syncId, appConfigSyncMapper.exportAppSettings(mappings))
+        return true
+    }
+
+    private suspend fun applyServerAppConfigExtras(
+        data: Map<String, Any?>,
+        mirror: Map<String, SyncStateDBO>,
+        mappings: IdMappings,
+    ): Boolean {
+        val syncId = data["id"] as? String ?: SINGLETON_CONFIG_ID
+        if (data["deleted_at"] != null) return false
+
+        val localPayload = appConfigSyncMapper.exportAppConfigExtras(mappings)
+        val localHash = deltaCalculator.contentHash(localPayload)
+        val mirrorHash = mirror[deltaCalculator.key(ENTITY_APP_CONFIG_EXTRAS, syncId)]?.contentHash
+        if (mirrorHash != null && mirrorHash != localHash) return false
+
+        appConfigSyncMapper.importAppConfigExtras(data, mappings)
+        insertMirror(ENTITY_APP_CONFIG_EXTRAS, syncId, appConfigSyncMapper.exportAppConfigExtras(mappings))
+        return true
     }
 
     // The server adds updated_at and deleted_at; the local payload hash
@@ -1455,6 +1610,12 @@ class SyncEngine @Inject constructor(
             if (toAdd.isNotEmpty()) recordTypeCategoryRepo.addCategories(localId, toAdd)
             if (toRemove.isNotEmpty()) recordTypeCategoryRepo.removeCategories(localId, toRemove)
 
+            if (activity.archived && !local.hidden) {
+                recordTypeRepo.archive(localId)
+            } else if (!activity.archived && local.hidden) {
+                recordTypeRepo.restore(localId)
+            }
+
             insertMirror(
                 ENTITY_ACTIVITY,
                 activity.id,
@@ -1480,11 +1641,6 @@ class SyncEngine @Inject constructor(
                 ),
             )
         }
-        if (activity.archived && !local.hidden) {
-            recordTypeRepo.archive(localId)
-        } else if (!activity.archived && local.hidden) {
-            recordTypeRepo.restore(localId)
-        }
     }
 
     private suspend fun importActivity(
@@ -1492,23 +1648,21 @@ class SyncEngine @Inject constructor(
         mappings: IdMappings,
         updatedActivityOrders: MutableMap<Long, Long>,
     ) {
-        val unmappedMatch = recordTypeRepo.getAll().firstOrNull {
+        val existingUnmapped = recordTypeRepo.getAll().firstOrNull {
             mappings.existingSyncId(ENTITY_ACTIVITY, it.id) == null &&
-                it.name.trim().equals(activity.name.trim(), ignoreCase = true) &&
-                it.hidden == activity.archived
+                it.name.trim().equals(activity.name.trim(), ignoreCase = true)
         }
-        val localId = if (unmappedMatch != null) {
-            Timber.i("Adopting existing local activity %d for sync %s", unmappedMatch.id, activity.id)
-            val updated = unmappedMatch.copy(
-                name = activity.name,
-                icon = activity.icon,
-                color = AppColor(colorId = activity.color_id, colorInt = activity.color),
-                hidden = activity.archived,
+        val localId = if (existingUnmapped != null) {
+            Timber.i("Adopting existing unmapped activity %d for sync %s", existingUnmapped.id, activity.id)
+            recordTypeRepo.add(
+                existingUnmapped.copy(
+                    name = activity.name,
+                    icon = activity.icon,
+                    color = AppColor(colorId = activity.color_id, colorInt = activity.color),
+                    hidden = activity.archived,
+                ),
             )
-            if (updated != unmappedMatch) {
-                recordTypeRepo.add(updated)
-            }
-            unmappedMatch.id
+            existingUnmapped.id
         } else {
             Timber.i("Importing activity %s from sync", activity.id)
             recordTypeRepo.add(
@@ -1652,7 +1806,6 @@ class SyncEngine @Inject constructor(
             Timber.i("Skipping import of time entry %s: duration is < 60s", entry.id)
             return
         }
-
         val localTags = localizeTags(parsed.tags, mappings)
         val bucket = localRecordsByType.getOrPut(typeLocalId) { mutableListOf() }
         val unmappedMatch = if (parsed.timeEnded > 0) {
@@ -1703,17 +1856,19 @@ class SyncEngine @Inject constructor(
             )
             insertedId
         }
-        if (runningRecordRepo.has(typeLocalId)) {
-            val localRunning = runningRecordRepo.get(typeLocalId)
-            if (localRunning != null && localRunning.timeStarted <= parsed.timeEnded) {
-                Timber.i("Stopping local running timer %d because finished entry was imported from sync", typeLocalId)
-                removeRunningRecordMediator.remove(typeId = typeLocalId)
-                val runningSyncId = mappings.existingSyncId(ENTITY_RUNNING_RECORD, typeLocalId)
-                if (runningSyncId != null) {
-                    mappings.forget(ENTITY_RUNNING_RECORD, runningSyncId)
-                    syncStateDao.remove(ENTITY_RUNNING_RECORD, runningSyncId)
-                }
+        val allowMultitasking = prefsInteractor.getAllowMultitasking()
+        val staleRunning = if (allowMultitasking) {
+            listOfNotNull(runningRecordRepo.get(typeLocalId))
+                .filter { it.timeStarted <= parsed.timeEnded }
+        } else {
+            runningRecordRepo.getAll().filter {
+                (it.id == typeLocalId && it.timeStarted <= parsed.timeEnded) ||
+                    (it.id != typeLocalId && it.timeStarted < parsed.timeEnded)
             }
+        }
+        staleRunning.forEach { localRunning ->
+            Timber.i("Stopping stale local running timer %d because newer finished entry was imported from sync", localRunning.id)
+            stopStaleLocalRunningTimer(localRunning.id, mappings)
         }
         mappings.remember(ENTITY_TIME_ENTRY, localId, entry.id)
         syncStateDao.insertAll(
@@ -1896,17 +2051,25 @@ class SyncEngine @Inject constructor(
         val parsedTags = decodeTags(entry.tags)
         val localTags = localizeTags(parsedTags, mappings)
         Timber.i("Importing running record %s from sync", entry.id)
+        if (!prefsInteractor.getAllowMultitasking()) {
+            runningRecordRepo.getAll()
+                .filter { it.id != typeLocalId }
+                .forEach { stale ->
+                    Timber.i("Removing stale local running timer %d before importing %s", stale.id, entry.id)
+                    stopStaleLocalRunningTimer(stale.id, mappings)
+                }
+        }
         // The timer may already run locally if a previous sync was
         // interrupted between starting it and writing the mapping; never
-        // start it twice. Mapping and mirror are written after the start
-        // so an interrupted import is retried idempotently.
+        // start it twice. Use addAfterChange so sync imports never trigger
+        // AddRunningRecordMediator.processMultitasking (which would fabricate a
+        // finished record using currentTime).
         if (!runningRecordRepo.has(typeLocalId)) {
-            addRunningRecordMediator.startTimer(
+            addRunningRecordMediator.addAfterChange(
                 typeId = typeLocalId,
-                tags = localTags,
+                timeStarted = timeStarted,
                 comment = entry.comment,
-                timeStarted = AddRunningRecordMediator.StartTime.Timestamp(timeStarted),
-                checkDefaultDuration = false,
+                tags = localTags,
             )
         }
         mappings.remember(ENTITY_RUNNING_RECORD, typeLocalId, entry.id)
@@ -1928,6 +2091,20 @@ class SyncEngine @Inject constructor(
                 ),
             ),
         )
+    }
+
+    private suspend fun stopStaleLocalRunningTimer(
+        typeId: Long,
+        mappings: IdMappings,
+    ) {
+        if (runningRecordRepo.has(typeId)) {
+            removeRunningRecordMediator.remove(typeId = typeId)
+        }
+        val runningSyncId = mappings.existingSyncId(ENTITY_RUNNING_RECORD, typeId)
+        if (runningSyncId != null) {
+            mappings.forget(ENTITY_RUNNING_RECORD, runningSyncId)
+            syncStateDao.remove(ENTITY_RUNNING_RECORD, runningSyncId)
+        }
     }
 
     private fun entryPayloadContent(
@@ -2056,26 +2233,28 @@ class SyncEngine @Inject constructor(
         icon: String,
         color: String,
         colorId: Int,
-        iconColorSource: Long,
+        iconColorSourceActivitySyncId: String?,
         note: String,
         archived: Boolean,
         valueType: String,
         valueSuffix: String,
         sortOrder: Int,
         activitySyncIds: List<String> = emptyList(),
+        defaultActivitySyncIds: List<String> = emptyList(),
     ): Map<String, Any?> = mapOf(
         "id" to syncId,
         "name" to name,
         "icon" to icon,
         "color" to color,
         "color_id" to colorId,
-        "icon_color_source" to iconColorSource,
+        "icon_color_source_activity_sync_id" to iconColorSourceActivitySyncId,
         "note" to note,
         "archived" to archived,
         "value_type" to valueType,
         "value_suffix" to valueSuffix,
         "sort_order" to sortOrder,
         "activity_ids" to activitySyncIds,
+        "default_activity_ids" to defaultActivitySyncIds,
     )
 
     /**
@@ -2154,7 +2333,7 @@ class SyncEngine @Inject constructor(
         return mappings
     }
 
-    private inner class IdMappings {
+    private inner class IdMappings : SyncIdLookup {
         val byLocal = mutableMapOf<Pair<String, Long>, String>()
         val bySync = mutableMapOf<Pair<String, String>, Long>()
 
@@ -2164,9 +2343,9 @@ class SyncEngine @Inject constructor(
             }
         }
 
-        fun existingSyncId(entityType: String, localId: Long): String? = byLocal[entityType to localId]
+        override fun existingSyncId(entityType: String, localId: Long): String? = byLocal[entityType to localId]
 
-        fun localIdOf(entityType: String, syncId: String): Long? = bySync[entityType to syncId]
+        override fun localIdOf(entityType: String, syncId: String): Long? = bySync[entityType to syncId]
 
         suspend fun remember(entityType: String, localId: Long, syncId: String) {
             syncIdMapDao.insert(
@@ -2207,8 +2386,12 @@ class SyncEngine @Inject constructor(
         private const val ENTITY_TIMETABLE_DAY = "timetable_day"
         private const val ENTITY_TIMETABLE_TODO = "timetable_todo"
         private const val ENTITY_SUBJECT_GOAL = "subject_goal"
+        private const val ENTITY_APP_SETTINGS = "app_settings"
+        private const val ENTITY_APP_CONFIG_EXTRAS = "app_config_extras"
+        private const val SINGLETON_CONFIG_ID = AppConfigSyncMapper.SINGLETON_ID
         private const val CONFLICT_UNKNOWN_TYPE = "unknown_type"
         private const val CONFLICT_TOMBSTONE_KEPT = "tombstone_kept"
+        private const val CONFLICT_STALE_RUNNING_IGNORED = "stale_running_ignored"
         private const val RESOLUTION_LOCAL_KEPT_NAME = "local_kept_name"
         private const val RESOLUTION_LOCAL_KEPT_START = "local_kept_start_time"
         private const val MIN_RECORD_DURATION_MILLIS = 60_000L

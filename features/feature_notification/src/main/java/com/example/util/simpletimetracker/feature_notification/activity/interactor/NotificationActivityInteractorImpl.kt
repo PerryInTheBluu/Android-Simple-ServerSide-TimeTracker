@@ -48,6 +48,10 @@ class NotificationActivityInteractorImpl @Inject constructor(
     private val reminderMutex = Mutex()
 
     override suspend fun onActivityStarted(activityId: Long) = reminderMutex.withLock {
+        if (prefsInteractor.isVacationToday()) {
+            cancelAllInternal()
+            return@withLock
+        }
         val runningRecord = runningRecordInteractor.get(activityId) ?: return@withLock
         when (val mode = activityReminderOverrideRepo.get(activityId)?.mode) {
             null -> {
@@ -89,6 +93,10 @@ class NotificationActivityInteractorImpl @Inject constructor(
         activityId: Long,
         wasInherited: Boolean,
     ) = reminderMutex.withLock {
+        if (prefsInteractor.isVacationToday()) {
+            cancelAllInternal()
+            return@withLock
+        }
         val runningRecord = runningRecordInteractor.get(activityId)
         val currentMode = activityReminderOverrideRepo.get(activityId)?.mode
         val isInherited = currentMode == null
@@ -118,6 +126,10 @@ class NotificationActivityInteractorImpl @Inject constructor(
 
     override suspend fun rescheduleDefault() = reminderMutex.withLock {
         scheduler.cancelLegacyAlarm()
+        if (prefsInteractor.isVacationToday()) {
+            cancelAllInternal()
+            return@withLock
+        }
 
         // Global setting changes affect only activities that inherit the default rule.
         // Custom reminders keep their existing schedule and cadence.
@@ -139,6 +151,10 @@ class NotificationActivityInteractorImpl @Inject constructor(
     // TODO reschedule both recurrent and one-time? Will need recalculate from record time start.
     override suspend fun rescheduleRecurrent() = reminderMutex.withLock {
         scheduler.cancelLegacyAlarm()
+        if (prefsInteractor.isVacationToday()) {
+            cancelAllInternal()
+            return@withLock
+        }
 
         val runningRecords = runningRecordInteractor.getAll()
         val runningIds = runningRecords.map(RunningRecord::id).toSet()
@@ -177,6 +193,10 @@ class NotificationActivityInteractorImpl @Inject constructor(
     }
 
     override suspend fun cancelAll() = reminderMutex.withLock {
+        cancelAllInternal()
+    }
+
+    private suspend fun cancelAllInternal() {
         scheduler.cancelLegacyAlarm()
         val ids = listOf(
             recordTypeInteractor.getAll().map(RecordType::id),
@@ -192,6 +212,7 @@ class NotificationActivityInteractorImpl @Inject constructor(
         expectedTimerStart: Long,
         expectedTriggerTimestamp: Long,
     ) = reminderMutex.withLock {
+        if (prefsInteractor.isVacationToday()) return@withLock
         if (expectedTriggerTimestamp <= 0L) return@withLock
         if (activityId == SHARED_REMINDER_ID) {
             onSharedReminderFired(

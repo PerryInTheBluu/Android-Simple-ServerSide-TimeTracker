@@ -15,6 +15,8 @@ data class TimetableTodoViewData(
     val accentColor: Int,
     val done: Boolean,
     val startTimerContentDescription: String,
+    val selectionMode: Boolean = false,
+    val isSelected: Boolean = false,
 ) : ViewHolderType {
 
     override fun getUniqueId(): Long = id

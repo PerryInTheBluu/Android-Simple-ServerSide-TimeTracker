@@ -1,6 +1,7 @@
 package com.example.util.simpletimetracker.domain.favourite.interactor
 
 import com.example.util.simpletimetracker.domain.favourite.model.RecordTypeToFavouriteComment
+import com.example.util.simpletimetracker.domain.notifications.interactor.LocalDataChangedBus
 import com.example.util.simpletimetracker.domain.favourite.repo.RecordTypeToFavouriteCommentRepo
 import javax.inject.Inject
 
@@ -18,13 +19,16 @@ class RecordTypeToFavouriteCommentInteractor @Inject constructor(
 
     suspend fun addTypes(commentId: Long, typeIds: List<Long>) {
         repo.addTypes(commentId, typeIds)
+        LocalDataChangedBus.publish()
     }
 
     suspend fun removeTypes(commentId: Long, typeIds: List<Long>) {
         repo.removeTypes(commentId, typeIds)
+        LocalDataChangedBus.publish()
     }
 
     suspend fun removeAll(commentId: Long) {
         repo.removeAll(commentId)
+        LocalDataChangedBus.publish()
     }
 }

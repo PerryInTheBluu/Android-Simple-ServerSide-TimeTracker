@@ -75,6 +75,15 @@ interface PrefsRepo {
     // Calendar subscriptions (e.g. WebDAV/Nextcloud URLs); serialized by CalendarSubscription.
     var calendarSubscriptions: String
 
+    // Show manual audio attenuation button in the Uni tab.
+    var studyBtAudioAttenuationEnabled: Boolean
+
+    var studyAudioGainDb: Int
+
+    var studyAudioFadeDurationSec: Int
+
+    var studyAudioBluetoothOnly: Boolean
+
     var showUntrackedInRecords: Boolean
 
     var showUntrackedInStatistics: Boolean

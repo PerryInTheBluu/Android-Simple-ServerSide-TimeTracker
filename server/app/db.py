@@ -197,6 +197,23 @@ class SyncTimetable(Base):
     )
 
 
+class SyncAppConfig(Base):
+    """Per-user sync storage for full app preferences and Room config extras."""
+
+    __tablename__ = "sync_app_config"
+    __table_args__ = (
+        Index("ix_sync_app_config_user_updated", "user_id", "updated_at"),
+    )
+
+    user_id = Column(String, primary_key=True, nullable=False, index=True)
+    entity_type = Column(String, primary_key=True, nullable=False)
+    id = Column(String, primary_key=True, nullable=False)
+    data = Column(Text, nullable=False, default="{}")
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+    deleted_at = Column(DateTime(timezone=True), nullable=True)
+
+
 class SyncLog(Base):
     __tablename__ = "sync_log"
 

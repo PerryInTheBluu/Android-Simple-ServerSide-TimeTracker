@@ -36,4 +36,6 @@ dependencies {
     ksp(libs.kapt.dagger)
 
     testImplementation(libs.test.junit)
+    testImplementation(libs.test.mockitoKotlin)
+    testImplementation(libs.test.coroutines)
 }

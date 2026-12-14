@@ -1,5 +1,6 @@
 package com.example.util.simpletimetracker.feature_settings.interactor
 
+import com.example.util.simpletimetracker.domain.notifications.interactor.LocalDataChangedBus
 import com.example.util.simpletimetracker.domain.prefs.interactor.PrefsInteractor
 import com.example.util.simpletimetracker.domain.recordTag.model.CardTagOrder
 import com.example.util.simpletimetracker.domain.recordType.model.CardOrder
@@ -19,8 +20,9 @@ class SettingsOrderChangeInteractorImpl @Inject constructor(
                 val currentOrder = prefsInteractor.getCardOrder()
                 val newOrder = type.order
                 if (newOrder == currentOrder) return
-                if (newOrder == CardOrder.MANUAL) openOrderDialog(type.copy(order = currentOrder))
+                if (newOrder == CardOrder.MANUAL) openOrderDialog(type.copy(order = currentOrder, allowReorder = true))
                 prefsInteractor.setCardOrder(newOrder)
+                LocalDataChangedBus.publish()
             }
             is CardOrderDialogParams.Type.Category -> {
                 val currentOrder = prefsInteractor.getCategoryOrder()
@@ -28,6 +30,7 @@ class SettingsOrderChangeInteractorImpl @Inject constructor(
                 if (newOrder == currentOrder) return
                 if (newOrder == CardOrder.MANUAL) openOrderDialog(type.copy(order = currentOrder))
                 prefsInteractor.setCategoryOrder(newOrder)
+                LocalDataChangedBus.publish()
             }
             is CardOrderDialogParams.Type.Tag -> {
                 val currentOrder = prefsInteractor.getTagOrder()
@@ -35,6 +38,7 @@ class SettingsOrderChangeInteractorImpl @Inject constructor(
                 if (newOrder == currentOrder) return
                 if (newOrder == CardTagOrder.MANUAL) openOrderDialog(type.copy(order = currentOrder))
                 prefsInteractor.setTagOrder(newOrder)
+                LocalDataChangedBus.publish()
             }
         }
     }

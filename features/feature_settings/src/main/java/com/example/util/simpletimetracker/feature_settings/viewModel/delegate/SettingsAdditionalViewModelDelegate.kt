@@ -9,10 +9,10 @@ import com.example.util.simpletimetracker.domain.extension.flip
 import com.example.util.simpletimetracker.domain.prefs.interactor.PrefsInteractor
 import com.example.util.simpletimetracker.domain.record.model.Range
 import com.example.util.simpletimetracker.domain.timetable.model.VacationPeriod
+import com.example.util.simpletimetracker.domain.notifications.interactor.LocalDataChangedBus
 import com.example.util.simpletimetracker.domain.notifications.interactor.UpdateExternalViewsInteractor
 import com.example.util.simpletimetracker.domain.record.interactor.RecordsContainerUpdateInteractor
 import com.example.util.simpletimetracker.domain.record.interactor.RecordsUpdateInteractor
-import com.example.util.simpletimetracker.domain.timetable.notification.TimetableNotificationInteractor
 import com.example.util.simpletimetracker.feature_settings.R
 import com.example.util.simpletimetracker.feature_settings.api.OnSettingChangedInteractor
 import com.example.util.simpletimetracker.feature_settings.api.SettingsBlock
@@ -46,7 +46,6 @@ class SettingsAdditionalViewModelDelegate @Inject constructor(
     private val externalViewsInteractor: UpdateExternalViewsInteractor,
     private val recordsContainerUpdateInteractor: RecordsContainerUpdateInteractor,
     private val recordsUpdateInteractor: RecordsUpdateInteractor,
-    private val timetableNotificationInteractor: TimetableNotificationInteractor,
 ) : SettingsDelegate, ViewModelDelegate() {
 
     val keepScreenOnCheckbox: LiveData<Boolean>
@@ -59,10 +58,12 @@ class SettingsAdditionalViewModelDelegate @Inject constructor(
         this.parent = parent
     }
 
-    override suspend fun getViewData(): SettingsDelegate.ViewData {
+    override suspend fun getViewData(forceExpand: Boolean): SettingsDelegate.ViewData {
         return SettingsDelegate.ViewData(
             key = Companion,
-            data = settingsAdditionalViewDataInteractor.execute(isCollapsed = isCollapsed),
+            data = settingsAdditionalViewDataInteractor.execute(
+                isCollapsed = if (forceExpand) false else isCollapsed,
+            ),
         )
     }
 
@@ -90,6 +91,8 @@ class SettingsAdditionalViewModelDelegate @Inject constructor(
             SettingsBlock.AdditionalReceiveQueries -> onAutomatedTrackingReceiveQueriesClicked()
             SettingsBlock.AdditionalKeepScreenOn -> onKeepScreenOnClicked()
             SettingsBlock.AdditionalStartTimerByLongClick -> onStartTimerByLongClickClicked()
+            SettingsBlock.AdditionalStudyBtAudioAttenuation -> onStudyBtAudioAttenuationClicked()
+            SettingsBlock.AdditionalStudyAudioBluetoothOnly -> onStudyAudioBluetoothOnlyClicked()
             SettingsBlock.AdditionalDataEdit -> onDataEditClick()
             SettingsBlock.AdditionalComplexRules -> onComplexRulesClick()
             SettingsBlock.AdditionalActivitySuggestions -> onActivitySuggestionsClick()
@@ -104,6 +107,8 @@ class SettingsAdditionalViewModelDelegate @Inject constructor(
         when (block) {
             SettingsBlock.DisplayRepeatButtonMode -> onRepeatButtonSelected(position)
             SettingsBlock.AdditionalFirstDayOfWeek -> onFirstDayOfWeekSelected(position)
+            SettingsBlock.AdditionalStudyAudioGainDb -> onStudyAudioGainDbSelected(position)
+            SettingsBlock.AdditionalStudyAudioFadeDuration -> onStudyAudioFadeDurationSelected(position)
             else -> {
                 // Do nothing
             }
@@ -191,9 +196,8 @@ class SettingsAdditionalViewModelDelegate @Inject constructor(
         delegateScope.launch {
             val newValue = !prefsInteractor.getVacationMode()
             prefsInteractor.setVacationMode(newValue)
-            // Pause or resume the timetable: cancels or re-schedules all
-            // preparation and follow up alarms.
-            timetableNotificationInteractor.rescheduleAll()
+            // Pause or resume timetable & all notifications.
+            externalViewsInteractor.onVacationStateChanged()
             recordsUpdateInteractor.send()
             parent?.updateContent()
         }
@@ -225,9 +229,8 @@ class SettingsAdditionalViewModelDelegate @Inject constructor(
         if (tag == SettingsDialogTags.VACATION_PERIODS_REMOVE_DIALOG_TAG) {
             delegateScope.launch {
                 prefsInteractor.setVacationPeriods(emptyList())
-                // Resume the timetable right away: rebuilds the alarms
-                // and drops the vacation resume alarm.
-                timetableNotificationInteractor.rescheduleAll()
+                // Resume timetable & all notifications right away.
+                externalViewsInteractor.onVacationStateChanged()
                 recordsUpdateInteractor.send()
                 parent?.updateContent()
             }
@@ -242,7 +245,7 @@ class SettingsAdditionalViewModelDelegate @Inject constructor(
         val end = Instant.ofEpochMilli(range.timeEnded - 1).atZone(zone).toLocalDate()
         if (end.isBefore(start)) return@launch
         prefsInteractor.setVacationPeriods(listOf(VacationPeriod(start = start, end = end)))
-        timetableNotificationInteractor.rescheduleAll()
+        externalViewsInteractor.onVacationStateChanged()
         recordsUpdateInteractor.send()
         parent?.updateContent()
     }
@@ -422,6 +425,46 @@ class SettingsAdditionalViewModelDelegate @Inject constructor(
             val isDarkTheme = prefsInteractor.getDarkMode()
             settingsAutomatedTrackingMapper.toAutomatedTrackingHelpDialog(isDarkTheme)
                 .let(router::navigate)
+        }
+    }
+
+    private fun onStudyBtAudioAttenuationClicked() {
+        delegateScope.launch {
+            val newValue = !prefsInteractor.getStudyBtAudioAttenuationEnabled()
+            prefsInteractor.setStudyBtAudioAttenuationEnabled(newValue)
+            LocalDataChangedBus.publish()
+            externalViewsInteractor.onStudyBtAudioAttenuationChange()
+            parent?.updateContent()
+        }
+    }
+
+    private fun onStudyAudioBluetoothOnlyClicked() {
+        delegateScope.launch {
+            val newValue = !prefsInteractor.getStudyAudioBluetoothOnly()
+            prefsInteractor.setStudyAudioBluetoothOnly(newValue)
+            LocalDataChangedBus.publish()
+            externalViewsInteractor.onStudyBtAudioAttenuationChange()
+            parent?.updateContent()
+        }
+    }
+
+    private fun onStudyAudioGainDbSelected(position: Int) {
+        delegateScope.launch {
+            val gainDb = SettingsAdditionalViewDataInteractor.toGainDb(position)
+            prefsInteractor.setStudyAudioGainDb(gainDb)
+            LocalDataChangedBus.publish()
+            externalViewsInteractor.onStudyBtAudioAttenuationChange()
+            parent?.updateContent()
+        }
+    }
+
+    private fun onStudyAudioFadeDurationSelected(position: Int) {
+        delegateScope.launch {
+            val seconds = SettingsAdditionalViewDataInteractor.toFadeDurationSec(position)
+            prefsInteractor.setStudyAudioFadeDurationSec(seconds)
+            LocalDataChangedBus.publish()
+            externalViewsInteractor.onStudyBtAudioAttenuationChange()
+            parent?.updateContent()
         }
     }
 

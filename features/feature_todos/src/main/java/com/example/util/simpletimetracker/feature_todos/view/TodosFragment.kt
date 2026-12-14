@@ -12,6 +12,7 @@ import androidx.core.view.isVisible
 import androidx.fragment.app.viewModels
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
+import com.example.util.simpletimetracker.core.R as CoreR
 import com.example.util.simpletimetracker.core.base.BaseFragment
 import com.example.util.simpletimetracker.core.utils.InsetConfiguration
 import com.example.util.simpletimetracker.feature_base_adapter.BaseRecyclerAdapter
@@ -46,6 +47,7 @@ class TodosFragment : BaseFragment<Binding>() {
                 onCheckClick = viewModel::onTodoCheckClick,
                 onItemClick = viewModel::onTodoEditClick,
                 onStartTimerClick = viewModel::onStartTimerClick,
+                onLongClick = viewModel::onTodoLongClick,
             ),
         )
     }
@@ -85,6 +87,9 @@ class TodosFragment : BaseFragment<Binding>() {
 
         btnTodosClearDone.setOnClick(viewModel::onClearDoneClick)
         btnTodosAdd.setOnClick(viewModel::onAddTodoClick)
+        btnTodosSelectAll.setOnClick(viewModel::onSelectAllToggleClick)
+        btnTodosDeleteSelected.setOnClick(viewModel::onDeleteSelectedClick)
+        btnTodosCancelSelection.setOnClick(viewModel::onCancelSelectionClick)
     }
 
     override fun onResume() {
@@ -104,6 +109,7 @@ class TodosFragment : BaseFragment<Binding>() {
             clearDoneVisible.observe { visible ->
                 binding.btnTodosClearDone.isVisible = visible
             }
+            selectionState.observe(::updateSelectionState)
             editorEvent.observe { payload ->
                 TodoEditorDialogHelper.showEditor(
                     context = requireContext(),
@@ -123,6 +129,19 @@ class TodosFragment : BaseFragment<Binding>() {
                 Toast.makeText(requireContext(), msg, Toast.LENGTH_SHORT).show()
             }
         }
+    }
+
+    private fun updateSelectionState(state: TodosViewModel.SelectionState) = with(binding) {
+        btnTodosAdd.isVisible = !state.isSelectionMode
+        containerTodosSelectionActions.isVisible = state.isSelectionMode
+        btnTodosSelectAll.text = getString(
+            if (state.allSelected) CoreR.string.todos_select_none else CoreR.string.todos_select_all,
+        )
+        btnTodosDeleteSelected.text = getString(
+            CoreR.string.todos_delete_selected,
+            state.selectedCount,
+        )
+        btnTodosDeleteSelected.isEnabled = state.selectedCount > 0
     }
 
     private fun renderFilterChips(activeFilter: TodoFilter) = with(binding) {

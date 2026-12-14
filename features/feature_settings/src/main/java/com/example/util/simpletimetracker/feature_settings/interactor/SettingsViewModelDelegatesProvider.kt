@@ -81,6 +81,10 @@ class SettingsViewModelDelegatesProvider @Inject constructor(
         delegates.forEach { it.collapse() }
 
     suspend fun loadContent(): List<ViewHolderType> {
+        return loadSections(forceExpand = false).flatten()
+    }
+
+    suspend fun loadSections(forceExpand: Boolean = false): List<List<ViewHolderType>> {
         val order: List<SettingsDelegate.Key> = listOf(
             SettingsMainViewModelDelegate,
             SettingsNotificationsViewModelDelegate,
@@ -91,8 +95,8 @@ class SettingsViewModelDelegatesProvider @Inject constructor(
             SettingsExportViewModelDelegate,
             SettingsRatingViewModelDelegate,
         )
-        val viewData = delegates.map { it.getViewData() }.associateBy { it.key }
-        return order.mapNotNull { key -> viewData[key]?.data }.flatten()
+        val viewData = delegates.map { it.getViewData(forceExpand = forceExpand) }.associateBy { it.key }
+        return order.mapNotNull { key -> viewData[key]?.data }
     }
 
     suspend fun loadOptionsContent(content: OptionsContent): List<ViewHolderType> {

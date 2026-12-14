@@ -18,6 +18,7 @@ import com.example.util.simpletimetracker.feature_settings.views.SettingsSpinner
 import com.example.util.simpletimetracker.feature_settings.views.SettingsTextViewData
 import com.example.util.simpletimetracker.feature_settings.views.SettingsTextWithButtonViewData
 import com.example.util.simpletimetracker.feature_settings.views.SettingsTopViewData
+import com.example.util.simpletimetracker.feature_views.spinner.CustomSpinner
 import javax.inject.Inject
 
 class SettingsAdditionalViewDataInteractor @Inject constructor(
@@ -136,6 +137,60 @@ class SettingsAdditionalViewDataInteractor @Inject constructor(
                 dividerIsVisible = true,
             )
 
+            val studyAudioButtonEnabled = prefsInteractor.getStudyBtAudioAttenuationEnabled()
+            result += SettingsCheckboxViewData(
+                block = SettingsBlock.AdditionalStudyBtAudioAttenuation,
+                title = resourceRepo.getString(R.string.settings_study_bt_audio_attenuation),
+                subtitle = resourceRepo.getString(R.string.settings_study_bt_audio_attenuation_hint),
+                isChecked = studyAudioButtonEnabled,
+                bottomSpaceIsVisible = !studyAudioButtonEnabled,
+                dividerIsVisible = !studyAudioButtonEnabled,
+            )
+            if (studyAudioButtonEnabled) {
+                val currentGainDb = prefsInteractor.getStudyAudioGainDb()
+                val gainIndex = toGainDbPosition(currentGainDb)
+                val gainItems = STUDY_AUDIO_GAIN_DB_OPTIONS.map { db ->
+                    CustomSpinner.CustomSpinnerTextItem(formatGainDb(db))
+                }
+                result += SettingsSpinnerViewData(
+                    block = SettingsBlock.AdditionalStudyAudioGainDb,
+                    title = resourceRepo.getString(R.string.settings_study_audio_gain_db),
+                    value = formatGainDb(STUDY_AUDIO_GAIN_DB_OPTIONS[gainIndex]),
+                    items = gainItems,
+                    selectedPosition = gainIndex,
+                    processSameItemSelected = false,
+                    dividerIsVisible = false,
+                    bottomSpaceIsVisible = false,
+                ).let(::SettingsSpinnerEvenViewData)
+
+                val currentFadeSec = prefsInteractor.getStudyAudioFadeDurationSec()
+                val fadeIndex = toFadeDurationPosition(currentFadeSec)
+                val fadeItems = STUDY_AUDIO_FADE_DURATION_OPTIONS_SEC.map { sec ->
+                    CustomSpinner.CustomSpinnerTextItem(formatFadeDuration(sec))
+                }
+                result += SettingsSpinnerViewData(
+                    block = SettingsBlock.AdditionalStudyAudioFadeDuration,
+                    title = resourceRepo.getString(R.string.settings_study_audio_fade_duration),
+                    value = formatFadeDuration(STUDY_AUDIO_FADE_DURATION_OPTIONS_SEC[fadeIndex]),
+                    items = fadeItems,
+                    selectedPosition = fadeIndex,
+                    processSameItemSelected = false,
+                    topSpaceIsVisible = false,
+                    dividerIsVisible = false,
+                    bottomSpaceIsVisible = false,
+                ).let(::SettingsSpinnerEvenViewData)
+
+                result += SettingsCheckboxViewData(
+                    block = SettingsBlock.AdditionalStudyAudioBluetoothOnly,
+                    title = resourceRepo.getString(R.string.settings_study_audio_bluetooth_only),
+                    subtitle = resourceRepo.getString(R.string.settings_study_audio_bluetooth_only_hint),
+                    isChecked = prefsInteractor.getStudyAudioBluetoothOnly(),
+                    topSpaceIsVisible = false,
+                    bottomSpaceIsVisible = true,
+                    dividerIsVisible = true,
+                )
+            }
+
             val enableRepeatButton = prefsInteractor.getEnableRepeatButton()
             result += SettingsCheckboxViewData(
                 block = SettingsBlock.DisplayEnableRepeatButton,
@@ -234,5 +289,32 @@ class SettingsAdditionalViewDataInteractor @Inject constructor(
         return prefsInteractor.getIgnoreShortRecordsDuration()
             .let(settingsMapper::toDurationViewData)
             .text
+    }
+
+    private fun formatGainDb(gainDb: Int): String = "$gainDb dB"
+
+    private fun formatFadeDuration(seconds: Int): String = "$seconds s"
+
+    companion object {
+        val STUDY_AUDIO_GAIN_DB_OPTIONS = listOf(-5, -10, -15, -20, -25, -30)
+        val STUDY_AUDIO_FADE_DURATION_OPTIONS_SEC = listOf(0, 1, 2, 3, 5, 10)
+        private const val DEFAULT_GAIN_DB = -20
+        private const val DEFAULT_FADE_DURATION_SEC = 3
+
+        fun toGainDbPosition(gainDb: Int): Int {
+            val index = STUDY_AUDIO_GAIN_DB_OPTIONS.indexOf(gainDb)
+            return if (index >= 0) index else STUDY_AUDIO_GAIN_DB_OPTIONS.indexOf(DEFAULT_GAIN_DB)
+        }
+
+        fun toGainDb(position: Int): Int =
+            STUDY_AUDIO_GAIN_DB_OPTIONS.getOrElse(position) { DEFAULT_GAIN_DB }
+
+        fun toFadeDurationPosition(seconds: Int): Int {
+            val index = STUDY_AUDIO_FADE_DURATION_OPTIONS_SEC.indexOf(seconds)
+            return if (index >= 0) index else STUDY_AUDIO_FADE_DURATION_OPTIONS_SEC.indexOf(DEFAULT_FADE_DURATION_SEC)
+        }
+
+        fun toFadeDurationSec(position: Int): Int =
+            STUDY_AUDIO_FADE_DURATION_OPTIONS_SEC.getOrElse(position) { DEFAULT_FADE_DURATION_SEC }
     }
 }

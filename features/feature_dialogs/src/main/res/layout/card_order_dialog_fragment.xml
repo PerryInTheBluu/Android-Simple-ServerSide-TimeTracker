@@ -15,9 +15,11 @@
         android:tint="?appContrastColor" />
 
     <androidx.appcompat.widget.AppCompatTextView
+        android:id="@+id/tvCardOrderHint"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:gravity="center"
+        android:paddingHorizontal="16dp"
         android:text="@string/card_order_hint"
         android:textColor="?appTextHintColor" />
 
@@ -25,9 +27,37 @@
         android:id="@+id/rvCardOrderContainer"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_marginTop="24dp"
-        android:layout_marginBottom="32dp"
+        android:layout_marginTop="20dp"
+        android:layout_marginBottom="12dp"
         android:layout_weight="1"
         tools:listitem="@layout/item_record_type_layout" />
+
+    <androidx.appcompat.widget.LinearLayoutCompat
+        android:id="@+id/containerCardOrderActions"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:paddingHorizontal="12dp"
+        android:paddingBottom="16dp"
+        android:visibility="gone"
+        tools:visibility="visible">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnCardOrderArchive"
+            style="@style/AppButton"
+            android:layout_width="0dp"
+            android:layout_marginEnd="6dp"
+            android:layout_weight="1"
+            tools:text="Archivieren (2)" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnCardOrderDelete"
+            style="@style/AppButtonActive"
+            android:layout_width="0dp"
+            android:layout_marginStart="6dp"
+            android:layout_weight="1"
+            tools:text="Löschen (2)" />
+
+    </androidx.appcompat.widget.LinearLayoutCompat>
 
 </androidx.appcompat.widget.LinearLayoutCompat>

@@ -52,11 +52,11 @@ run_cmd() {
 
 if (( DO_SERVER )); then
   echo "==> Deploying server ($PROJECT_SLUG) to $SERVER_SSH_HOST"
-  REMOTE_STEPS=""
+  REMOTE_STEPS="git fetch origin && git checkout $(printf '%q' "$GIT_BRANCH") && git pull --ff-only origin $(printf '%q' "$GIT_BRANCH")"
   if (( ! SKIP_BACKUP )); then
-    REMOTE_STEPS+="./server/backup.sh && "
+    REMOTE_STEPS+=" && ./server/backup.sh"
   fi
-  REMOTE_STEPS+="git fetch origin && git checkout $(printf '%q' "$GIT_BRANCH") && git pull --ff-only origin $(printf '%q' "$GIT_BRANCH") && cd server && docker compose up -d --build"
+  REMOTE_STEPS+=" && cd server && docker compose up -d --build"
 
   run_cmd ssh "$SERVER_SSH_HOST" "cd $(printf '%q' "$SERVER_REPO_DIR") && $REMOTE_STEPS"
 

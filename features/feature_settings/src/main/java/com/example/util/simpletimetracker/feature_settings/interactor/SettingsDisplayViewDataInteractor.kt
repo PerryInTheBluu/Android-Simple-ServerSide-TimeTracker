@@ -303,7 +303,11 @@ class SettingsDisplayViewDataInteractor @Inject constructor(
                 selectedPosition = cardOrderViewData.selectedPosition,
                 processSameItemSelected = false,
             ),
-            isButtonVisible = cardOrderViewData.isManualConfigButtonVisible,
+            isButtonVisible = if (type is CardOrderDialogParams.Type.RecordType) {
+                true
+            } else {
+                cardOrderViewData.isManualConfigButtonVisible
+            },
         )
     }
 

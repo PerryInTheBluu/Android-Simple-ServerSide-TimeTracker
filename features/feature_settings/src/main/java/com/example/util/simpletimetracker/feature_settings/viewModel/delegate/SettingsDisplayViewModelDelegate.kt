@@ -53,10 +53,12 @@ class SettingsDisplayViewModelDelegate @Inject constructor(
         this.parent = parent
     }
 
-    override suspend fun getViewData(): SettingsDelegate.ViewData {
+    override suspend fun getViewData(forceExpand: Boolean): SettingsDelegate.ViewData {
         return SettingsDelegate.ViewData(
             key = Companion,
-            data = settingsDisplayViewDataInteractor.execute(isCollapsed = isCollapsed),
+            data = settingsDisplayViewDataInteractor.execute(
+                isCollapsed = if (forceExpand) false else isCollapsed,
+            ),
         )
     }
 
@@ -208,9 +210,15 @@ class SettingsDisplayViewModelDelegate @Inject constructor(
     }
 
     private fun onCardOrderManualClick() {
-        settingsOrderChangeInteractor.openOrderDialog(
-            type = CardOrderDialogParams.Type.RecordType(CardOrder.MANUAL),
-        )
+        delegateScope.launch {
+            val currentOrder = prefsInteractor.getCardOrder()
+            settingsOrderChangeInteractor.openOrderDialog(
+                type = CardOrderDialogParams.Type.RecordType(
+                    order = currentOrder,
+                    allowReorder = currentOrder == CardOrder.MANUAL,
+                ),
+            )
+        }
     }
 
     private fun onCategoryOrderManualClick() {

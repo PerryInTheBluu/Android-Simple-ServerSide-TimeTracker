@@ -11,6 +11,7 @@ import androidx.work.Configuration
 import com.example.util.simpletimetracker.data_sync.keystore.SyncCredentialStore
 import com.example.util.simpletimetracker.data_sync.work.SyncOnDataChangeInteractor
 import com.example.util.simpletimetracker.data_sync.work.SyncScheduler
+import com.example.util.simpletimetracker.domain.audio.interactor.StudyAudioAttenuationInteractor
 import dagger.hilt.android.HiltAndroidApp
 import timber.log.Timber
 import timber.log.Timber.DebugTree
@@ -35,6 +36,9 @@ class TimeTrackerApp : Application(), Configuration.Provider {
     @Inject
     lateinit var syncCredentialStore: SyncCredentialStore
 
+    @Inject
+    lateinit var studyAudioAttenuationInteractor: StudyAudioAttenuationInteractor
+
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder()
             .setWorkerFactory(workerFactory)
@@ -47,6 +51,7 @@ class TimeTrackerApp : Application(), Configuration.Provider {
         initLibraries()
         initStrictMode()
         initSync()
+        studyAudioAttenuationInteractor.startMonitoring()
     }
 
     private fun initLanguage() {

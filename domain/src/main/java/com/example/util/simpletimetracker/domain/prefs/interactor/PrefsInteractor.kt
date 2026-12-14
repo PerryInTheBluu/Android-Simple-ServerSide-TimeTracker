@@ -383,11 +383,45 @@ class PrefsInteractor @Inject constructor(
     }
 
     // The vacation mode toggle and the planned periods pause the
-    // timetable for the given day.
+    // timetable and all notifications for the given day.
     suspend fun isVacationDay(date: LocalDate): Boolean = withContext(Dispatchers.IO) {
         prefsRepo.vacationMode || VacationPeriod
             .deserialize(prefsRepo.vacationPeriods)
             .any { it.contains(date) }
+    }
+
+    suspend fun isVacationToday(): Boolean = isVacationDay(LocalDate.now())
+
+    suspend fun getStudyBtAudioAttenuationEnabled(): Boolean = withContext(Dispatchers.IO) {
+        prefsRepo.studyBtAudioAttenuationEnabled
+    }
+
+    suspend fun setStudyBtAudioAttenuationEnabled(isEnabled: Boolean) = withContext(Dispatchers.IO) {
+        prefsRepo.studyBtAudioAttenuationEnabled = isEnabled
+    }
+
+    suspend fun getStudyAudioGainDb(): Int = withContext(Dispatchers.IO) {
+        prefsRepo.studyAudioGainDb
+    }
+
+    suspend fun setStudyAudioGainDb(gainDb: Int) = withContext(Dispatchers.IO) {
+        prefsRepo.studyAudioGainDb = gainDb
+    }
+
+    suspend fun getStudyAudioFadeDurationSec(): Int = withContext(Dispatchers.IO) {
+        prefsRepo.studyAudioFadeDurationSec
+    }
+
+    suspend fun setStudyAudioFadeDurationSec(seconds: Int) = withContext(Dispatchers.IO) {
+        prefsRepo.studyAudioFadeDurationSec = seconds
+    }
+
+    suspend fun getStudyAudioBluetoothOnly(): Boolean = withContext(Dispatchers.IO) {
+        prefsRepo.studyAudioBluetoothOnly
+    }
+
+    suspend fun setStudyAudioBluetoothOnly(bluetoothOnly: Boolean) = withContext(Dispatchers.IO) {
+        prefsRepo.studyAudioBluetoothOnly = bluetoothOnly
     }
 
     suspend fun setStartOfDayShift(startOfDay: Long) = withContext(Dispatchers.IO) {

@@ -17,6 +17,47 @@ let opQueue = Promise.resolve();
 let lastFlushAttemptMs = 0;
 let lastPromptSentMs = 0;
 let lastExternalRefreshMs = 0;
+let cachedIsAndroid = null;
+
+async function isAndroidPlatform() {
+  if (cachedIsAndroid !== null) return cachedIsAndroid;
+  try {
+    if (browser.runtime && typeof browser.runtime.getPlatformInfo === "function") {
+      const info = await browser.runtime.getPlatformInfo();
+      cachedIsAndroid = Boolean(info && info.os === "android");
+      return cachedIsAndroid;
+    }
+  } catch {}
+  cachedIsAndroid = false;
+  return cachedIsAndroid;
+}
+
+async function configurePlatformUi() {
+  if (!(await isAndroidPlatform())) return false;
+  try {
+    if (browser.browserAction && typeof browser.browserAction.setPopup === "function") {
+      await browser.browserAction.setPopup({ popup: "" });
+    }
+  } catch {}
+  try {
+    if (browser.browserAction && typeof browser.browserAction.disable === "function") {
+      await browser.browserAction.disable();
+    }
+  } catch {}
+  try {
+    if (browser.browserAction && typeof browser.browserAction.setBadgeText === "function") {
+      await browser.browserAction.setBadgeText({ text: "" });
+    }
+  } catch {}
+  try {
+    if (browser.browserAction && typeof browser.browserAction.setTitle === "function") {
+      await browser.browserAction.setTitle({
+        title: "Simple Time Tracker (Android: nur YouTube-Tracking)",
+      });
+    }
+  } catch {}
+  return true;
+}
 
 function enqueue(fn) {
   const next = opQueue.then(fn, fn);
@@ -178,6 +219,7 @@ async function fetchCurrentTimer(forceRefresh = false) {
 
 async function refreshBadge() {
   try {
+    if (await configurePlatformUi()) return;
     const cfg = await getConfig();
     if (!cfg.token) {
       await browser.browserAction.setBadgeText({ text: "" });
@@ -657,15 +699,21 @@ browser.alarms.onAlarm.addListener((alarm) => {
 });
 
 browser.runtime.onInstalled.addListener(() => {
-  enqueue(() => refreshBadge());
+  enqueue(async () => {
+    await configurePlatformUi();
+    await refreshBadge();
+  });
 });
 
 browser.runtime.onStartup.addListener(() => {
   enqueue(async () => {
+    await configurePlatformUi();
     await flushPendingUsage(true);
     await refreshBadge();
   });
 });
+
+enqueue(() => configurePlatformUi());
 
 browser.runtime.onMessage.addListener((msg, sender) => {
   if (!msg || typeof msg !== "object") return undefined;

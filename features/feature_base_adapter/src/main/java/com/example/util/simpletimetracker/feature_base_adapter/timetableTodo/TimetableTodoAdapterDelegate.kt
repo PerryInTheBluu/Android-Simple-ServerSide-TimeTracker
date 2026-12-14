@@ -5,8 +5,11 @@ import android.graphics.Paint
 import android.graphics.drawable.GradientDrawable
 import androidx.core.view.isVisible
 import com.example.util.simpletimetracker.feature_base_adapter.createRecyclerBindingAdapterDelegate
+import com.example.util.simpletimetracker.feature_views.extension.dpToPx
+import com.example.util.simpletimetracker.feature_views.extension.getThemedAttr
 import com.example.util.simpletimetracker.feature_base_adapter.databinding.ItemTimetableTodoLayoutBinding as Binding
 import com.example.util.simpletimetracker.feature_base_adapter.timetableTodo.TimetableTodoViewData as ViewData
+import com.example.util.simpletimetracker.feature_views.R as FeatureViewsR
 
 private fun pillBackground(colorInt: Int, alpha: Int = 46): GradientDrawable {
     return GradientDrawable().apply {
@@ -20,6 +23,7 @@ fun createTimetableTodoAdapterDelegate(
     onCheckClick: (ViewData) -> Unit,
     onItemClick: (ViewData) -> Unit,
     onStartTimerClick: (ViewData) -> Unit,
+    onLongClick: (ViewData) -> Unit = {},
 ) = createRecyclerBindingAdapterDelegate<ViewData, Binding>(
     Binding::inflate,
 ) { binding, item, _ ->
@@ -34,7 +38,6 @@ fun createTimetableTodoAdapterDelegate(
         } else {
             itemTimetableTodoName.paintFlags and Paint.STRIKE_THRU_TEXT_FLAG.inv()
         }
-        root.alpha = if (item.done) 0.58f else 1.0f
 
         itemTimetableTodoType.isVisible = item.subtitle.isNotEmpty()
         itemTimetableTodoType.text = item.subtitle
@@ -71,14 +74,28 @@ fun createTimetableTodoAdapterDelegate(
             itemTimetableTodoPriority.background = pillBackground(prioColor)
         }
 
-        itemTimetableTodoCheck.isChecked = item.done
+        val checked = if (item.selectionMode) item.isSelected else item.done
+        itemTimetableTodoCheck.isChecked = checked
         itemTimetableTodoCheck.jumpDrawablesToCurrentState()
+
+        if (item.selectionMode && item.isSelected) {
+            cardTimetableTodo.strokeWidth = 2.dpToPx()
+            cardTimetableTodo.strokeColor = root.context.getThemedAttr(FeatureViewsR.attr.appActiveColor)
+            root.alpha = 1f
+        } else if (item.selectionMode) {
+            cardTimetableTodo.strokeWidth = 0
+            root.alpha = 0.72f
+        } else {
+            cardTimetableTodo.strokeWidth = 0
+            root.alpha = if (item.done) 0.58f else 1.0f
+        }
+
         itemTimetableTodoCheck.setOnClickListener {
-            itemTimetableTodoCheck.isChecked = item.done
+            itemTimetableTodoCheck.isChecked = checked
             onCheckClick(item)
         }
 
-        btnTimetableTodoStart.isVisible = !item.done
+        btnTimetableTodoStart.isVisible = !item.done && !item.selectionMode
         btnTimetableTodoStart.contentDescription = item.startTimerContentDescription
         btnTimetableTodoStart.background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
@@ -88,6 +105,16 @@ fun createTimetableTodoAdapterDelegate(
             onStartTimerClick(item)
         }
 
-        root.setOnClickListener { onItemClick(item) }
+        root.setOnClickListener {
+            if (item.selectionMode) {
+                onCheckClick(item)
+            } else {
+                onItemClick(item)
+            }
+        }
+        root.setOnLongClickListener {
+            onLongClick(item)
+            true
+        }
     }
 }

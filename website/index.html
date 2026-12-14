@@ -113,6 +113,12 @@ tr:last-child td { border-bottom: 0; }
 .tileMoveBtn { background: var(--chip); color: var(--text); border: 1px solid var(--line); border-radius: 5px; padding: 1px 6px; font-size: 11px; cursor: pointer; line-height: 1.4; }
 .tileMoveBtn:hover { background: var(--card); border-color: var(--accent); }
 .tileMoveBtn:disabled { opacity: 0.3; cursor: default; }
+.tileTabsBar { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; background: var(--card2); border: 1px solid var(--line); border-radius: 8px; padding: 3px; margin-bottom: 8px; }
+.tileTabBtn { background: transparent; color: var(--muted); border: 0; border-radius: 6px; padding: 5px 8px; font-size: 12px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; transition: all 0.15s; }
+.tileTabBtn:hover { color: var(--text); background: var(--chip); }
+.tileTabBtn.active { background: var(--accent); color: #111; }
+.tileTabDot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); display: inline-block; flex-shrink: 0; }
+.tileTabBtn.active .tileTabDot { background: #111; }
 
 /* Tracking Split View (1-Day vs Week) */
 .trackingSplit { display: grid; grid-template-columns: 1fr 340px; gap: 16px; align-items: start; }
@@ -394,6 +400,11 @@ tr:last-child td { border-bottom: 0; }
           <select id="timerActivitySelect"><option value="">Aktivität wählen…</option></select>
           <input type="text" id="timerCommentInput">
           <button id="timerStartBtn">Starten</button>
+        </div>
+
+        <div id="tileTabsBar" class="tileTabsBar hide">
+          <button id="tileTabMain" class="tileTabBtn active" onclick="setTileTab('main')">Aktivitäten <span id="tileTabDotMain" class="tileTabDot hide"></span></button>
+          <button id="tileTabUni" class="tileTabBtn" onclick="setTileTab('uni')">🎓 Uni <span id="tileTabDotUni" class="tileTabDot hide"></span></button>
         </div>
 
         <!-- The Compact Activity Tiles Grid -->
@@ -700,6 +711,18 @@ tr:last-child td { border-bottom: 0; }
       <h3>Daten-Export</h3>
       <div class="small muted" style="margin-bottom:6px">Exportiere alle berechneten Daten, Termine und Notizen als CSV.</div>
       <button id="csv" style="background:var(--chip);color:var(--text);border:1px solid var(--line);padding:8px 16px">📥 CSV herunterladen</button>
+    </div>
+
+    <div class="settingsSection">
+      <h3>🎓 Uni-Modus (Import-Übersetzung)</h3>
+      <div class="small muted" style="margin-bottom:8px">
+        Übersetzt <b>Lernen / Vorlesung</b> + Vorlesungs-Tags umkehrbar in <b>Uni</b>-Aktivitäten (zweiter Tab „🎓 Uni“ in App, Dashboard &amp; Add-on) oder wieder zurück.
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="themeBtn" onclick="previewUniModeMigration('to_uni')" style="padding:6px 12px;font-size:12px">Lernen/Vorlesung + Tags → Uni-Tab</button>
+        <button class="themeBtn" onclick="previewUniModeMigration('to_tags')" style="padding:6px 12px;font-size:12px">← Zurück zu Lernen/Vorlesung + Tags</button>
+      </div>
+      <div id="uniMigratePreview" class="hide" style="margin-top:8px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card2);font-size:12px"></div>
     </div>
 
     <div class="settingsSection" style="margin-bottom:0">
@@ -1206,9 +1229,60 @@ function findActivity(id) {
 }
 
 let TILE_SORT_MODE = (typeof localStorage !== "undefined" && localStorage.getItem("tt_tile_sort_mode")) || "manual";
+let TILE_TAB = (typeof localStorage !== "undefined" && localStorage.getItem("tt_tile_tab")) || "main";
 let TILE_REORDER_MODE = false;
 let TILE_DRAG_ID = null;
 let TILE_REORDER_SNAPSHOT = null;
+
+function getUniCategoryIds() {
+  const ids = new Set();
+  const cats = DATA && Array.isArray(DATA.categories) ? active(DATA.categories) : [];
+  for (const c of cats) {
+    if (c && typeof c.name === "string" && c.name.trim().toLowerCase() === "uni") {
+      ids.add(c.id);
+    }
+  }
+  return ids;
+}
+
+function isUniActivity(act, uniCatIds) {
+  if (!act) return false;
+  const set = uniCatIds || getUniCategoryIds();
+  if (!set.size) return false;
+  return activityCategoryIds(act).some((cid) => set.has(cid));
+}
+
+function splitActivitiesByTab(activities) {
+  const activeList = [...(activities || [])].filter((a) => !a.archived);
+  const uniCatIds = getUniCategoryIds();
+  const main = [];
+  const uni = [];
+  for (const act of activeList) {
+    if (isUniActivity(act, uniCatIds)) uni.push(act);
+    else main.push(act);
+  }
+  return { main, uni };
+}
+
+function getVisibleTabActivities(activities) {
+  const list = activities || (DATA ? active(DATA.activities) : []);
+  const split = splitActivitiesByTab(list);
+  const effectiveTab = split.uni.length > 0 && TILE_TAB === "uni" ? "uni" : "main";
+  return {
+    tab: effectiveTab,
+    hasUni: split.uni.length > 0,
+    main: split.main,
+    uni: split.uni,
+    visible: effectiveTab === "uni" ? split.uni : split.main,
+  };
+}
+
+function setTileTab(tab) {
+  TILE_TAB = tab === "uni" ? "uni" : "main";
+  TILE_DRAG_ID = null;
+  try { localStorage.setItem("tt_tile_tab", TILE_TAB); } catch (e) {}
+  renderActivityTiles();
+}
 
 function sortActivitiesForTiles(activities) {
   const mode = TILE_SORT_MODE || "manual";
@@ -1262,11 +1336,15 @@ async function toggleTileReorderMode() {
   await saveTileSortOrders();
 }
 
-function applyTileOrderList(orderedIds) {
+function applyTileOrderList(orderedSubsetIds) {
   const activities = DATA ? active(DATA.activities) : [];
+  const fullSorted = sortActivitiesForTiles(activities);
+  const subsetSet = new Set(orderedSubsetIds);
+  let subIdx = 0;
+  const mergedIds = fullSorted.map((a) => (subsetSet.has(a.id) ? orderedSubsetIds[subIdx++] : a.id));
   const byId = {};
   for (const a of activities) byId[a.id] = a;
-  orderedIds.forEach((id, idx) => {
+  mergedIds.forEach((id, idx) => {
     if (byId[id]) byId[id].sort_order = idx;
   });
   try { localStorage.setItem("tt_cached_activities", JSON.stringify(activities)); } catch (e) {}
@@ -1274,7 +1352,8 @@ function applyTileOrderList(orderedIds) {
 }
 
 function moveTileOrder(actId, delta) {
-  const ordered = sortActivitiesForTiles(DATA ? active(DATA.activities) : []);
+  const info = getVisibleTabActivities();
+  const ordered = sortActivitiesForTiles(info.visible);
   const idx = ordered.findIndex((a) => a.id === actId);
   const targetIdx = idx + delta;
   if (idx < 0 || targetIdx < 0 || targetIdx >= ordered.length) return;
@@ -1307,7 +1386,8 @@ function onTileDrop(ev, targetId, el) {
   if (el) el.classList.remove("dragOver");
   if (!TILE_REORDER_MODE || !TILE_DRAG_ID || TILE_DRAG_ID === targetId) return;
   ev.preventDefault();
-  const ordered = sortActivitiesForTiles(DATA ? active(DATA.activities) : []);
+  const info = getVisibleTabActivities();
+  const ordered = sortActivitiesForTiles(info.visible);
   const ids = ordered.map((a) => a.id);
   const fromIdx = ids.indexOf(TILE_DRAG_ID);
   const toIdx = ids.indexOf(targetId);
@@ -1366,14 +1446,44 @@ function renderActivityTiles(activities) {
   const container = $("activityTiles");
   if (!container) return;
   const list = activities || (DATA ? active(DATA.activities) : []);
-  const sorted = sortActivitiesForTiles(list);
+  const tabInfo = getVisibleTabActivities(list);
+  const currentActId = CURRENT_TIMER && CURRENT_TIMER.running && CURRENT_TIMER.entry ? CURRENT_TIMER.entry.activity_id : null;
+  const runningAct = currentActId ? findActivity(currentActId) : null;
+  const runningIsUni = runningAct ? isUniActivity(runningAct) : false;
+
+  const tabsBar = $("tileTabsBar");
+  const tabMain = $("tileTabMain");
+  const tabUni = $("tileTabUni");
+  const dotMain = $("tileTabDotMain");
+  const dotUni = $("tileTabDotUni");
+  if (tabsBar && tabsBar.classList) {
+    if (tabInfo.hasUni) tabsBar.classList.remove("hide");
+    else tabsBar.classList.add("hide");
+  }
+  if (tabMain && tabMain.classList) {
+    if (tabInfo.tab === "main") tabMain.classList.add("active");
+    else tabMain.classList.remove("active");
+  }
+  if (tabUni && tabUni.classList) {
+    if (tabInfo.tab === "uni") tabUni.classList.add("active");
+    else tabUni.classList.remove("active");
+  }
+  if (dotMain && dotMain.classList) {
+    if (currentActId && !runningIsUni) dotMain.classList.remove("hide");
+    else dotMain.classList.add("hide");
+  }
+  if (dotUni && dotUni.classList) {
+    if (currentActId && runningIsUni) dotUni.classList.remove("hide");
+    else dotUni.classList.add("hide");
+  }
+
+  const sorted = sortActivitiesForTiles(tabInfo.visible);
   if (!sorted.length) {
     container.innerHTML = "<div class='muted small' style='padding:10px 0'>Keine aktiven Aktivitäten geladen. Bitte oben „↻“ klicken.</div>";
     return;
   }
 
   const todayTracked = getTodayTrackedByActivity();
-  const currentActId = CURRENT_TIMER && CURRENT_TIMER.running && CURRENT_TIMER.entry ? CURRENT_TIMER.entry.activity_id : null;
 
   let html = "";
   for (let i = 0; i < sorted.length; i++) {
@@ -2792,6 +2902,16 @@ function updateShiftDisplay() {
  * Resolves true temporal overlap collisions into sub-columns while keeping
  * non-overlapping sequential short entries cleanly stacked in a single column.
  */
+function calendarSlotMinutes(segStart, segEnd, dayStart, dayEnd, isRunning) {
+  const sMinutes = segStart.getTime() === dayStart.getTime()
+    ? 0
+    : segStart.getHours() * 60 + segStart.getMinutes() + (isRunning ? segStart.getSeconds() / 60 : 0);
+  const eMinutes = segEnd.getTime() === dayEnd.getTime()
+    ? 1440
+    : segEnd.getHours() * 60 + segEnd.getMinutes() + (isRunning ? segEnd.getSeconds() / 60 : 0);
+  return { sMinutes, eMinutes };
+}
+
 function layoutVisualSlots(slots) {
   if (!slots.length) return slots;
   const EPS = 0.01;
@@ -2801,7 +2921,20 @@ function layoutVisualSlots(slots) {
     return s.topPx + Math.max(0, s.heightPx || 0);
   };
 
-  slots.sort((a, b) => startOf(a) - startOf(b) || (endOf(b) - startOf(b)) - (endOf(a) - startOf(a)));
+  slots.sort((a, b) => {
+    const sa = startOf(a);
+    const sb = startOf(b);
+    if (Math.abs(sa - sb) > EPS) return sa - sb;
+    const da = endOf(a) - sa;
+    const db = endOf(b) - sb;
+    const aZero = da <= EPS;
+    const bZero = db <= EPS;
+    if (aZero !== bZero) return aZero ? -1 : 1;
+    const ta = a.segStart ? a.segStart.getTime() : (a.item && a.item.segStart ? a.item.segStart.getTime() : 0);
+    const tb = b.segStart ? b.segStart.getTime() : (b.item && b.item.segStart ? b.item.segStart.getTime() : 0);
+    if (ta !== tb) return ta - tb;
+    return db - da;
+  });
   const clusters = [];
   let currentCluster = [];
   let clusterEnd = -Infinity;
@@ -2916,7 +3049,7 @@ function renderDayCalendar(entries, actById) {
 
   const todayStr = localDateStr(now);
   const calDateStr = localDateStr(CALENDAR_DATE);
-  const nowMinutes = now.getHours() * 60 + now.getMinutes();
+  const nowMinutes = now.getHours() * 60 + now.getMinutes() + now.getSeconds() / 60;
 
   if (CALENDAR_VIEW_MODE === "day") {
     // -------------------------------------------------------------------------
@@ -3155,8 +3288,7 @@ function renderDayCalendar(entries, actById) {
         const segStart = new Date(Math.max(eStart.getTime(), colDayStart.getTime()));
         const segEnd = new Date(Math.min(eEnd.getTime(), colDayEnd.getTime()));
         if (segStart < segEnd) {
-          const sMinutes = segStart.getTime() === colDayStart.getTime() ? 0 : segStart.getHours() * 60 + segStart.getMinutes();
-          const eMinutes = segEnd.getTime() === colDayEnd.getTime() ? 1440 : segEnd.getHours() * 60 + segEnd.getMinutes();
+          const { sMinutes, eMinutes } = calendarSlotMinutes(segStart, segEnd, colDayStart, colDayEnd, !e.ended_at);
           // In week view: Show tracked content for past days or today up to now
           if (isPastDay || (isCur && sMinutes <= nowMinutes)) {
             if (eMinutes > startMin && sMinutes < endMin) {
@@ -3364,8 +3496,7 @@ function renderTodayTimeline() {
     if (segStart < segEnd) {
       const segSecs = (segEnd.getTime() - segStart.getTime()) / 1000;
       totalSecsToday += Math.max(0, segSecs);
-      const sMin = segStart.getTime() === dayStart.getTime() ? 0 : segStart.getHours() * 60 + segStart.getMinutes();
-      const eMin = segEnd.getTime() === dayEnd.getTime() ? 1440 : segEnd.getHours() * 60 + segEnd.getMinutes();
+      const { sMinutes: sMin, eMinutes: eMin } = calendarSlotMinutes(segStart, segEnd, dayStart, dayEnd, !e.ended_at);
       dayEntries.push({
         entry: e,
         segStart,
@@ -4105,8 +4236,9 @@ function render() {
 
   // ---- todos -------------------------------------------------------------------
   function getTodoEventLabel(todo) {
+    if (!todo.event_sync_id) return "Allgemein";
     const ev = events.find((e) => e.id === todo.event_sync_id);
-    if (!ev) return "";
+    if (!ev) return "Allgemein";
     const typeLabel = TYPE_LABEL[ev.type] ? " (" + TYPE_LABEL[ev.type] + ")" : "";
     return ev.name + typeLabel;
   }
@@ -4714,6 +4846,85 @@ async function deduplicateServerEntries() {
     await load();
   } catch (err) {
     showError("Duplikate-Bereinigung fehlgeschlagen: " + err.message);
+  }
+}
+
+async function previewUniModeMigration(direction) {
+  const token = $("token") ? $("token").value.trim() : "";
+  const box = $("uniMigratePreview");
+  if (!token) { showError("Bitte API-Token eintragen."); return; }
+  if (!box) return;
+  box.classList.remove("hide");
+  box.innerHTML = "<span class='muted'>Vorschau wird berechnet…</span>";
+  try {
+    const res = await fetch("/api/migrate/uni-mode", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + token,
+      },
+      body: JSON.stringify({ direction, dry_run: true }),
+    });
+    if (!res.ok) throw new Error(res.status + " " + (await res.text()));
+    const info = await res.json();
+    const dirLabel = direction === "to_uni"
+      ? "Lernen/Vorlesung + Tags → Uni-Tab"
+      : "Uni-Tab → Lernen/Vorlesung + Tags";
+    const lecturesText = info.lecture_names && info.lecture_names.length
+      ? info.lecture_names.map((n) => escapeHtml(n)).join(", ")
+      : "–";
+    const safeDir = direction === "to_tags" ? "to_tags" : "to_uni";
+    let html = `<div style="font-weight:600;margin-bottom:4px">${escapeHtml(dirLabel)}</div>`;
+    if (info.message) {
+      html += `<div class="muted" style="margin-bottom:6px">${escapeHtml(info.message)}</div>`;
+    } else {
+      html += `<div style="line-height:1.5;margin-bottom:8px">`
+        + `• Fächer/Tags: <b>${lecturesText}</b><br>`
+        + `• Betroffene Zeiteinträge: <b>${info.entries_migrated}</b>`
+        + (info.entries_skipped_untagged ? ` (ohne Fach-Tag unverändert: ${info.entries_skipped_untagged})` : "")
+        + `<br>• Aktivitäten neu/aktualisiert: <b>${info.activities_created} / ${info.activities_updated}</b> · `
+        + `Tags neu/aktualisiert: <b>${info.tags_created} / ${info.tags_updated}</b>`
+        + `</div>`;
+    }
+    html += `<div style="display:flex;gap:8px;justify-content:flex-end">`;
+    html += `<button class="themeBtn" onclick="if($('uniMigratePreview'))$('uniMigratePreview').classList.add('hide')" style="padding:4px 10px;font-size:12px">Abbrechen</button>`;
+    if (!info.message) {
+      html += `<button class="themeBtn" onclick="executeUniModeMigration('${safeDir}')" style="background:var(--accent);color:#111;font-weight:600;padding:4px 12px;font-size:12px">Jetzt ausführen</button>`;
+    }
+    html += `</div>`;
+    box.innerHTML = html;
+  } catch (err) {
+    box.innerHTML = `<span style="color:var(--red)">Vorschau fehlgeschlagen: ${escapeHtml(err.message)}</span>`;
+  }
+}
+
+async function executeUniModeMigration(direction) {
+  const token = $("token") ? $("token").value.trim() : "";
+  const box = $("uniMigratePreview");
+  if (!token) { showError("Bitte API-Token eintragen."); return; }
+  if (box) box.innerHTML = "<span class='muted'>Übersetzung läuft…</span>";
+  try {
+    const res = await fetch("/api/migrate/uni-mode", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + token,
+      },
+      body: JSON.stringify({ direction, dry_run: false }),
+    });
+    if (!res.ok) throw new Error(res.status + " " + (await res.text()));
+    const info = await res.json();
+    TILE_TAB = direction === "to_uni" ? "uni" : "main";
+    try { localStorage.setItem("tt_tile_tab", TILE_TAB); } catch (e) {}
+    if (box) {
+      box.innerHTML = `<span style="color:var(--green);font-weight:600">✓ Fertig: ${info.entries_migrated} Einträge übersetzt (${(info.lecture_names || []).length} Fächer).</span>`;
+    }
+    showUndoToast(`Uni-Modus aktualisiert (${info.entries_migrated} Einträge).`, false);
+    await load();
+    await fetchCurrentTimer();
+  } catch (err) {
+    if (box) box.innerHTML = `<span style="color:var(--red)">Fehler: ${escapeHtml(err.message)}</span>`;
+    showError("Uni-Migration fehlgeschlagen: " + err.message);
   }
 }
 

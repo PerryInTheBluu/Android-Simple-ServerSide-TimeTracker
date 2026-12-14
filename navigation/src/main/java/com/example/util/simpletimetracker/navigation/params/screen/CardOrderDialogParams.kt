@@ -14,6 +14,7 @@ data class CardOrderDialogParams(
         @Parcelize
         data class RecordType(
             val order: CardOrder = CardOrder.MANUAL,
+            val allowReorder: Boolean = true,
         ) : Type
 
         @Parcelize

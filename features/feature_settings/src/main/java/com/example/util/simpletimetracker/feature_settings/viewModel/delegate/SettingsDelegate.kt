@@ -9,7 +9,7 @@ import com.example.util.simpletimetracker.navigation.params.screen.OptionsListPa
 
 interface SettingsDelegate {
     fun init(parent: SettingsParent) = Unit
-    suspend fun getViewData(): ViewData
+    suspend fun getViewData(forceExpand: Boolean = false): ViewData
     suspend fun getSheetViewData(content: OptionsContent): List<ViewHolderType>? = null
     fun onHidden() = Unit
     fun onBlockClicked(block: SettingsBlock) = Unit

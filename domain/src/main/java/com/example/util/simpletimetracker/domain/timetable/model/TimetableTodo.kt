@@ -7,7 +7,7 @@ package com.example.util.simpletimetracker.domain.timetable.model
  */
 data class TimetableTodo(
     val id: Long = 0,
-    val eventId: Long = 0L,
+    val eventId: Long = NO_EVENT_ID,
     // The date the todo belongs to, as yyyy-MM-dd; null means no due date.
     val date: String?,
     val text: String,
@@ -25,6 +25,7 @@ data class TimetableTodo(
     }
 
     companion object {
+        const val NO_EVENT_ID: Long = 0L
         const val PRIORITY_NORMAL = 0
         const val PRIORITY_HIGH = 1
         const val PRIORITY_URGENT = 2

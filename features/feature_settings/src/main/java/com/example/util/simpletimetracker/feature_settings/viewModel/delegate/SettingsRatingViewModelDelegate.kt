@@ -25,7 +25,7 @@ class SettingsRatingViewModelDelegate @Inject constructor(
         debugClicksCount = 0
     }
 
-    override suspend fun getViewData(): SettingsDelegate.ViewData {
+    override suspend fun getViewData(forceExpand: Boolean): SettingsDelegate.ViewData {
         return SettingsDelegate.ViewData(
             key = Companion,
             data = settingsRatingViewDataInteractor.execute(debugUnlocked),

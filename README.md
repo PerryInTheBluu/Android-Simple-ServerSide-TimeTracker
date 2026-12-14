@@ -102,12 +102,24 @@ Diese Variante ist für einen einzelnen Benutzer konfiguriert:
 - 19 deutsche Standardaktivitäten beim ersten Start (Lernen, Vorlesung, Work, Pause, Schlafen, Essen, Cooking, Chores, Commute, Sport, Stretch, Lesen, Gitarre, Tinkering, Social, Games, YouTube, Bio, Nicht kategorisiert)
 
 Der Server (`server/`) wird selbst gehostet:
-Docker-Compose + PostgreSQL auf **`ct-time` (`192.168.0.15:8080`)** hinter **`ct-caddy`** (`https://time.ts.piusdischinger.com` mit Cloudflare DNS-01 TLS). Siehe [server/README.md](server/README.md) und [server/caddy/README.md](server/caddy/README.md).
+Docker-Compose + PostgreSQL auf **`time` (`192.168.0.15:8080`)** hinter **`caddy`** (`https://time.ts.piusdischinger.com` mit Cloudflare DNS-01 TLS). Siehe [server/README.md](server/README.md) und [server/caddy/README.md](server/caddy/README.md).
 Das dazugehörige Web-Dashboard für PC & Tablet liegt in [website/README.md](website/README.md).
 
 Die App synchronisiert offline-first: alle Daten bleiben lokal (Room),
-Synchronisierung läuft automatisch im Hintergrund (WorkManager) und manuell
-über *Einstellungen → Synchronisierung → Jetzt synchronisieren*.
+Synchronisierung läuft automatisch im Hintergrund (WorkManager) sowie binnen
+Sekunden bei jeder lokalen Änderung (`LocalDataChangedBus`) und manuell über
+*Einstellungen → Synchronisierung → Jetzt synchronisieren*. Synchronisiert werden
+Aktivitäten, Zeiteinträge, laufende Timer, Kategorien, Tags (inkl. benutzerdefinierter
+Icons/Farben, `iconColorSource`, Standard-Tags und Archivierungsstatus),
+Stundenplan/Todos, Fächerziele sowie **alle** App-Einstellungen (`app_settings`)
+und Konfigurations-Tabellen (`app_config_extras`: Ziele, geplante & Aktivitäts-Erinnerungen,
+komplexe Regeln, Aktivitätsfilter, Vorschläge, Verknüpfungen, Favoriten). Der
+Urlaubsmodus (*Einstellungen → Zusatzfunktionen → Urlaub / Urlaubszeitraum*)
+pausiert automatisch den Stundenplan **und alle App-Benachrichtigungen**.
+Läuft die Aktivität **„Lernen“** über eine Bluetooth-Audioverbindung, senkt
+die App (unter *Einstellungen → Zusatzfunktionen → Lernen: Bluetooth-Audio -20 dB*
+deaktivierbar) die globale Medienwiedergabe per `DynamicsProcessing` automatisch
+um **−20 dB** ab.
 Server-URL (`https://time.ts.piusdischinger.com`), Benutzername und Passwort
 werden unter *Einstellungen → Synchronisierung → Server* eingegeben; die App
 holt das API-Token automatisch per `/api/auth/login` und speichert es
