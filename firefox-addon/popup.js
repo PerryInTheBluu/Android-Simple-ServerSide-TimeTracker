@@ -36,6 +36,7 @@ let state = {
 
 let clockInterval = null;
 let liveMetaState = null;
+let infoBannerTimer = null;
 
 function el(id) {
   return document.getElementById(id);
@@ -93,8 +94,30 @@ function showError(msg) {
     banner.classList.add("hidden");
     return;
   }
+  showInfo("");
   banner.textContent = msg;
   banner.classList.remove("hidden");
+}
+
+function showInfo(msg) {
+  const banner = el("infoBanner");
+  if (!banner) return;
+  if (infoBannerTimer) {
+    clearTimeout(infoBannerTimer);
+    infoBannerTimer = null;
+  }
+  if (!msg) {
+    banner.textContent = "";
+    banner.classList.add("hidden");
+    return;
+  }
+  banner.textContent = msg;
+  banner.classList.remove("hidden");
+  infoBannerTimer = setTimeout(() => {
+    banner.textContent = "";
+    banner.classList.add("hidden");
+    infoBannerTimer = null;
+  }, 3500);
 }
 
 function normalizeBaseUrl(raw) {
@@ -461,15 +484,35 @@ function renderTiles() {
   for (const act of activeList) {
     const isRunning = runningActId === act.id;
     const actTags = getPromptTagsForActivity(act);
-    const btn = document.createElement("button");
-    btn.type = "button";
+    const btn = document.createElement("div");
+    btn.setAttribute("role", "button");
+    btn.setAttribute("tabindex", "0");
     btn.className = `tile${isRunning ? " active" : ""}`;
     btn.style.borderLeftColor = activityColor(act);
     btn.title = isRunning ? "Klick zum Stoppen" : `Starten: ${act.name}`;
 
+    const headerRow = document.createElement("div");
+    headerRow.className = "tileHeaderRow";
+
     const nameEl = document.createElement("div");
     nameEl.className = "tileName";
     nameEl.textContent = act.name;
+    headerRow.appendChild(nameEl);
+
+    if (effectiveTab === "uni") {
+      const lectureBtn = document.createElement("button");
+      lectureBtn.type = "button";
+      lectureBtn.className = "tileLectureBtn";
+      lectureBtn.title = "Vorlesung buchen (90 Min.)";
+      lectureBtn.setAttribute("aria-label", `Vorlesung buchen: ${act.name}`);
+      lectureBtn.appendChild(createLectureIconSvg());
+      lectureBtn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        ev.preventDefault();
+        logUniLecture(act, lectureBtn);
+      });
+      headerRow.appendChild(lectureBtn);
+    }
 
     const subEl = document.createElement("div");
     subEl.className = "tileSub";
@@ -483,10 +526,113 @@ function renderTiles() {
       subEl.textContent = "Starten";
     }
 
-    btn.appendChild(nameEl);
+    btn.appendChild(headerRow);
     btn.appendChild(subEl);
     btn.addEventListener("click", () => handleTileClick(act.id, isRunning));
+    btn.addEventListener("keydown", (ev) => {
+      if (ev.target !== btn) return;
+      if (ev.key === "Enter" || ev.key === " ") {
+        ev.preventDefault();
+        handleTileClick(act.id, isRunning);
+      }
+    });
     grid.appendChild(btn);
+  }
+}
+
+function createLectureIconSvg() {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "2");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+
+  const cap = document.createElementNS(ns, "path");
+  cap.setAttribute("d", "M22 10l-10-5-10 5 10 5 10-5z");
+  const base = document.createElementNS(ns, "path");
+  base.setAttribute("d", "M6 12v5c3 3 9 3 12 0v-5");
+  svg.appendChild(cap);
+  svg.appendChild(base);
+  return svg;
+}
+
+function calculateUniLectureRange(nowMs = Date.now(), defaultDurationSeconds = 0) {
+  const d = new Date(nowMs);
+  const hour = d.getHours();
+  const minute = d.getMinutes();
+  let startMs = nowMs;
+  if (hour >= 8 && hour < 18 && minute >= 5 && minute <= 25) {
+    const snapped = new Date(nowMs);
+    snapped.setMinutes(15, 0, 0);
+    startMs = snapped.getTime();
+  }
+  const durRaw = Number(defaultDurationSeconds);
+  const durationSec = Number.isFinite(durRaw) && durRaw > 0 ? Math.round(durRaw) : 90 * 60;
+  return {
+    startMs,
+    endMs: startMs + durationSec * 1000,
+    durationSec,
+  };
+}
+
+function findLectureTagForActivity(act) {
+  const isLectureTag = (t) => t && !t.archived && String(t.name || "").trim().toLowerCase() === "vorlesung";
+  const allowed = act ? getPromptTagsForActivity(act) : [];
+  return allowed.find(isLectureTag) || (state.tags || []).find(isLectureTag) || null;
+}
+
+async function logUniLecture(act, lectureBtn = null) {
+  if (!act || !act.id) return;
+  showError("");
+  if (lectureBtn) lectureBtn.disabled = true;
+  try {
+    const nowMs = Date.now();
+    const range = calculateUniLectureRange(nowMs, act.default_duration || 0);
+    const lectureTag = findLectureTagForActivity(act);
+    const tagsJson = encodeTagIdsForSync(lectureTag ? [lectureTag.id] : []);
+
+    if (state.current && state.current.running && state.current.entry) {
+      const runningStartMs = new Date(state.current.entry.started_at).getTime();
+      const clampedStopMs = Number.isFinite(runningStartMs)
+        ? Math.max(runningStartMs, range.startMs)
+        : range.startMs;
+      await stopTimer(true, new Date(clampedStopMs).toISOString());
+    }
+
+    await apiFetch("/api/time-entries", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        activity_id: act.id,
+        parent_activity_ids: act.parent_activity_id || "",
+        started_at: new Date(range.startMs).toISOString(),
+        ended_at: new Date(range.endMs).toISOString(),
+        duration_seconds: range.durationSec,
+        comment: "",
+        tags: tagsJson,
+      }),
+    });
+
+    await fetchTodayEntries().catch(() => {});
+    renderCurrent();
+    renderTiles();
+    browser.runtime.sendMessage({ type: "refreshBadge" }).catch(() => {});
+
+    const startText = new Date(range.startMs).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+    const endText = new Date(range.endMs).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+    showInfo(`${act.name} · Vorlesung (${startText} bis ${endText})`);
+    if (lectureBtn && lectureBtn.isConnected) {
+      lectureBtn.classList.add("isBooked");
+      setTimeout(() => lectureBtn.classList.remove("isBooked"), 1000);
+    }
+  } catch (e) {
+    showError(`Vorlesung buchen fehlgeschlagen: ${e.message}`);
+  } finally {
+    if (lectureBtn && lectureBtn.isConnected) lectureBtn.disabled = false;
   }
 }
 
@@ -798,37 +944,56 @@ async function startActivityWithTags(activityId, tagIds = [], comment = "") {
   }
 }
 
-async function stopTimer(silent = false) {
+async function stopTimer(silent = false, endedAtIso = null) {
   if (!silent) showError("");
   try {
     try {
+      const stopBody = endedAtIso ? { ended_at: endedAtIso } : {};
       state.current = await apiFetch("/api/timer/stop", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({}),
+        body: JSON.stringify(stopBody),
       });
+      if (endedAtIso && state.current && state.current.stopped && state.current.stopped.id) {
+        const stopped = state.current.stopped;
+        const dur = stopped.duration_seconds != null
+          ? stopped.duration_seconds
+          : Math.floor((new Date(stopped.ended_at).getTime() - new Date(stopped.started_at).getTime()) / 1000);
+        if (dur < 60) {
+          await apiFetch(`/api/time-entries/${encodeURIComponent(stopped.id)}`, {
+            method: "DELETE",
+          }).catch(() => {});
+          state.current.stopped = null;
+        }
+      }
     } catch (e) {
       if (!String(e.message).startsWith("404 ")) throw e;
       const cur = await fetchCurrentTimerWithFallback();
       if (cur && cur.running && cur.entry) {
         const entry = cur.entry;
-        const now = new Date();
-        const dur = Math.max(0, Math.floor((now.getTime() - new Date(entry.started_at).getTime()) / 1000));
-        await apiFetch(`/api/time-entries/${encodeURIComponent(entry.id)}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            id: entry.id,
-            activity_id: entry.activity_id,
-            parent_activity_ids: entry.parent_activity_ids || "",
-            started_at: entry.started_at,
-            ended_at: now.toISOString(),
-            duration_seconds: dur,
-            comment: entry.comment || "",
-            tags: entry.tags || "",
-            updated_at: now.toISOString(),
-          }),
-        });
+        const stopDate = endedAtIso ? new Date(endedAtIso) : new Date();
+        const dur = Math.max(0, Math.floor((stopDate.getTime() - new Date(entry.started_at).getTime()) / 1000));
+        if (endedAtIso && dur < 60) {
+          await apiFetch(`/api/time-entries/${encodeURIComponent(entry.id)}`, {
+            method: "DELETE",
+          }).catch(() => {});
+        } else {
+          await apiFetch(`/api/time-entries/${encodeURIComponent(entry.id)}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              id: entry.id,
+              activity_id: entry.activity_id,
+              parent_activity_ids: entry.parent_activity_ids || "",
+              started_at: entry.started_at,
+              ended_at: stopDate.toISOString(),
+              duration_seconds: dur,
+              comment: entry.comment || "",
+              tags: entry.tags || "",
+              updated_at: new Date().toISOString(),
+            }),
+          });
+        }
       }
       state.current = { running: false, entry: null };
     }

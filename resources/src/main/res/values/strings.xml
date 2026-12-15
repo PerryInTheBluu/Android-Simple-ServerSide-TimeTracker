@@ -852,6 +852,9 @@ Example:<br/>
     <string name="study_audio_attenuation_channel_name">Audio attenuation</string>
     <string name="study_audio_attenuation_notification_title">Audio attenuation active (%1$d dB)</string>
     <string name="study_audio_attenuation_notification_text">Media playback is attenuated by %1$d dB.</string>
+    <string name="uni_lecture_logged">%1$s · Lecture (%2$s to %3$s)</string>
+    <string name="running_records_fill_gap">Fill gap</string>
+    <string name="running_records_fill_gap_no_previous">No previous activity found to fill from</string>
     <string name="settings_search_hint">Search settings…</string>
     <string name="settings_search_empty">No matching settings found</string>
     <string name="timetable_action_cancel">Cancelled on this date</string>

@@ -98,12 +98,22 @@ tr:last-child td { border-bottom: 0; }
 /* 1-Click Activity Tiles (Kacheln) */
 .tilesGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; margin-top: 14px; }
 .tilesGridCompact { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; margin-top: 8px; }
-.tile { background: var(--card2); border: 1px solid var(--line); border-left: 5px solid var(--gray); border-radius: 10px; padding: 12px 14px; cursor: pointer; transition: all 0.15s ease-in-out; display: flex; flex-direction: column; justify-content: space-between; min-height: 74px; user-select: none; }
-.tileCompact { background: var(--card2); border: 1px solid var(--line); border-left: 4px solid var(--gray); border-radius: 8px; padding: 7px 10px; cursor: pointer; transition: all 0.15s ease-in-out; display: flex; flex-direction: column; justify-content: space-between; min-height: 48px; user-select: none; }
+.tile { background: var(--card2); border: 1px solid var(--line); border-left: 5px solid var(--gray); border-radius: 10px; padding: 12px 14px; cursor: pointer; transition: all 0.15s ease-in-out; display: flex; flex-direction: column; justify-content: space-between; min-width: 0; min-height: 74px; user-select: none; }
+.tileCompact { background: var(--card2); border: 1px solid var(--line); border-left: 4px solid var(--gray); border-radius: 8px; padding: 7px 10px; cursor: pointer; transition: all 0.15s ease-in-out; display: flex; flex-direction: column; justify-content: space-between; min-width: 0; min-height: 48px; user-select: none; }
 .tile:hover, .tileCompact:hover { transform: translateY(-2px); box-shadow: 0 4px 12px rgba(0,0,0,0.18); border-color: var(--headline); }
 .tile.active, .tileCompact.active { background: rgba(123, 182, 97, 0.12); border: 2px solid var(--green); box-shadow: 0 0 14px rgba(123, 182, 97, 0.25); }
 :root[data-theme="light"] .tile.active, :root[data-theme="light"] .tileCompact.active { background: rgba(77, 138, 53, 0.12); border-color: var(--green); }
-.tileTitle, .tileCompactTitle { font-size: 13px; font-weight: 600; color: var(--text); display: flex; align-items: center; gap: 6px; word-break: break-word; }
+.tileHeaderRow { display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; width: 100%; min-width: 0; }
+.tileTitle, .tileCompactTitle { flex: 1 1 auto; min-width: 0; font-size: 13px; font-weight: 600; color: var(--text); display: flex; align-items: center; gap: 6px; overflow-wrap: anywhere; word-break: break-word; }
+.tileLectureBtn { flex: 0 0 24px; width: 24px; height: 24px; margin: -4px -5px 0 0; padding: 0; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; line-height: 0; cursor: pointer; background: rgba(137, 167, 194, 0.20); color: #dce7f2; border: 1px solid rgba(255, 255, 255, 0.12); transition: background 0.12s, border-color 0.12s, color 0.12s; }
+.tileLectureBtn:hover { background: rgba(137, 167, 194, 0.36); color: #ffffff; border-color: rgba(255, 255, 255, 0.24); }
+.tileLectureBtn svg { width: 13px; height: 13px; display: block; pointer-events: none; }
+:root[data-theme="light"] .tileLectureBtn { background: rgba(137, 167, 194, 0.24); color: #2b4358; border-color: rgba(15, 23, 42, 0.12); }
+:root[data-theme="light"] .tileLectureBtn:hover { background: rgba(137, 167, 194, 0.42); color: #162634; border-color: rgba(15, 23, 42, 0.22); }
+@media (prefers-color-scheme: light) {
+  :root[data-theme="auto"] .tileLectureBtn { background: rgba(137, 167, 194, 0.24); color: #2b4358; border-color: rgba(15, 23, 42, 0.12); }
+  :root[data-theme="auto"] .tileLectureBtn:hover { background: rgba(137, 167, 194, 0.42); color: #162634; border-color: rgba(15, 23, 42, 0.22); }
+}
 .tileSub, .tileCompactSub { font-size: 11px; color: var(--muted); margin-top: 4px; display: flex; justify-content: space-between; align-items: center; }
 .tileRunningBadge { font-size: 11px; font-weight: 700; color: var(--green); font-family: ui-monospace, SFMono-Regular, monospace; }
 .tile.reordering { cursor: grab; border-style: dashed; }
@@ -1516,10 +1526,24 @@ function renderTileItemsHtml(sorted, currentActId, todayTracked) {
     } else {
       html += "<div class=\"tile" + activeClass + "\" " + borderStyle + " onclick=\"handleTileClick('" + act.id + "')\" title=\"" + (isRunning ? "Klick zum Stoppen" : "Starten: " + escapeHtml(act.name)) + "\">";
     }
-    html += "<div class=\"tileTitle\">";
-    html += "<span style=\"font-size:16px;line-height:1\">" + icon + "</span>";
-    html += "<span>" + escapeHtml(act.name) + "</span>";
-    html += "</div>";
+    const showLectureBtn = !TILE_REORDER_MODE && isUniActivity(act);
+    const titleHtml = "<div class=\"tileTitle\">"
+      + "<span style=\"font-size:16px;line-height:1\">" + icon + "</span>"
+      + "<span>" + escapeHtml(act.name) + "</span>"
+      + "</div>";
+    if (showLectureBtn) {
+      html += "<div class=\"tileHeaderRow\">"
+        + titleHtml
+        + "<button type=\"button\" class=\"tileLectureBtn\" onclick=\"event.stopPropagation();logUniLecture('" + act.id + "')\" title=\"Vorlesung buchen (90 Min.)\" aria-label=\"Vorlesung buchen: " + escapeHtml(act.name) + "\">"
+        + "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\">"
+        + "<path d=\"M22 10l-10-5-10 5 10 5 10-5z\" />"
+        + "<path d=\"M6 12v5c3 3 9 3 12 0v-5\" />"
+        + "</svg>"
+        + "</button>"
+        + "</div>";
+    } else {
+      html += titleHtml;
+    }
 
     html += "<div class=\"tileSub\">";
     if (TILE_REORDER_MODE) {
@@ -1840,6 +1864,145 @@ async function handleTileClick(actId) {
     openTagPickerModal(actId);
   } else {
     await startTimer(actId);
+  }
+}
+
+function calculateUniLectureRange(nowMs = Date.now(), defaultDurationSeconds = 0) {
+  const d = new Date(nowMs);
+  const hour = d.getHours();
+  const minute = d.getMinutes();
+  let startMs = nowMs;
+  if (hour >= 8 && hour < 18 && minute >= 5 && minute <= 25) {
+    const snapped = new Date(nowMs);
+    snapped.setMinutes(15, 0, 0);
+    startMs = snapped.getTime();
+  }
+  const durRaw = Number(defaultDurationSeconds);
+  const durationSec = Number.isFinite(durRaw) && durRaw > 0 ? Math.round(durRaw) : 90 * 60;
+  return {
+    startMs,
+    endMs: startMs + durationSec * 1000,
+    durationSec,
+  };
+}
+
+function findLectureTagForActivity(actId) {
+  const isLectureTag = (t) => t && !t.archived && String(t.name || "").trim().toLowerCase() === "vorlesung";
+  const allowed = getSelectableTagsForActivity(actId);
+  const fromAllowed = allowed.find(isLectureTag);
+  if (fromAllowed) return fromAllowed;
+  if (!DATA || !Array.isArray(DATA.tags)) return null;
+  return active(DATA.tags).find(isLectureTag) || null;
+}
+
+async function stopRunningTimerAt(token, stopIso) {
+  const res = await fetch("/api/timer/stop", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: "Bearer " + token,
+    },
+    body: JSON.stringify({ ended_at: stopIso }),
+  });
+  if (res.status === 404) {
+    const entry = CURRENT_TIMER && CURRENT_TIMER.entry;
+    if (entry) {
+      const stopDate = new Date(stopIso);
+      const dur = Math.max(0, Math.floor((stopDate.getTime() - new Date(entry.started_at).getTime()) / 1000));
+      if (dur < 60) {
+        await fetch("/api/time-entries/" + encodeURIComponent(entry.id), {
+          method: "DELETE",
+          headers: { Authorization: "Bearer " + token },
+        }).catch(() => {});
+      } else {
+        const patchRes = await fetch("/api/time-entries/" + encodeURIComponent(entry.id), {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: "Bearer " + token,
+          },
+          body: JSON.stringify({
+            activity_id: entry.activity_id,
+            parent_activity_ids: entry.parent_activity_ids || "",
+            started_at: entry.started_at,
+            ended_at: stopIso,
+            duration_seconds: dur,
+            comment: entry.comment || "",
+            tags: entry.tags || "",
+            updated_at: new Date().toISOString(),
+          }),
+        });
+        if (!patchRes.ok) throw new Error(patchRes.status + " " + (await patchRes.text()));
+      }
+    }
+    renderTimerState({ running: false, entry: null });
+    return;
+  }
+  if (!res.ok) {
+    throw new Error(res.status + " " + (await res.text()));
+  }
+  const data = await res.json().catch(() => null);
+  if (data && data.stopped && data.stopped.id) {
+    const dur = data.stopped.duration_seconds != null
+      ? data.stopped.duration_seconds
+      : Math.floor((new Date(data.stopped.ended_at) - new Date(data.stopped.started_at)) / 1000);
+    if (dur < 60) {
+      await fetch("/api/time-entries/" + encodeURIComponent(data.stopped.id), {
+        method: "DELETE",
+        headers: { Authorization: "Bearer " + token },
+      }).catch(() => {});
+    }
+  }
+  renderTimerState({ running: false, entry: null });
+}
+
+async function logUniLecture(actId) {
+  clearError();
+  const token = $("token") ? $("token").value.trim() : "";
+  if (!token) { showError("Bitte API-Token eintragen."); return; }
+  const act = findActivity(actId);
+  if (!act) { showError("Aktivität nicht gefunden."); return; }
+
+  try {
+    const nowMs = Date.now();
+    const range = calculateUniLectureRange(nowMs, act.default_duration || 0);
+    const lectureTag = findLectureTagForActivity(act.id);
+    const tagsJson = encodeTagIdsForSync(lectureTag ? [lectureTag.id] : []);
+
+    if (CURRENT_TIMER && CURRENT_TIMER.running && CURRENT_TIMER.entry) {
+      const runningStartMs = new Date(CURRENT_TIMER.entry.started_at).getTime();
+      const stopMs = Number.isFinite(runningStartMs)
+        ? Math.max(runningStartMs, range.startMs)
+        : range.startMs;
+      await stopRunningTimerAt(token, new Date(stopMs).toISOString());
+    }
+
+    const res = await fetch("/api/time-entries", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + token,
+      },
+      body: JSON.stringify({
+        activity_id: act.id,
+        parent_activity_ids: act.parent_activity_id || "",
+        started_at: new Date(range.startMs).toISOString(),
+        ended_at: new Date(range.endMs).toISOString(),
+        duration_seconds: range.durationSec,
+        comment: "",
+        tags: tagsJson,
+      }),
+    });
+    if (!res.ok) {
+      throw new Error(res.status + " " + (await res.text()));
+    }
+
+    const startText = new Date(range.startMs).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+    const endText = new Date(range.endMs).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+    showUndoToast(act.name + " · Vorlesung (" + startText + " bis " + endText + ")", false);
+    if (DATA) await load();
+  } catch (err) {
+    showError("Vorlesung buchen fehlgeschlagen: " + err.message);
   }
 }
 

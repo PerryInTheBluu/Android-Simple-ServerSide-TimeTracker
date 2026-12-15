@@ -32,6 +32,8 @@ import com.example.util.simpletimetracker.navigation.Router
 import com.example.util.simpletimetracker.navigation.params.screen.DateTimeDialogParams
 import com.example.util.simpletimetracker.navigation.params.screen.DateTimeDialogType
 import com.example.util.simpletimetracker.navigation.params.screen.OptionsListParams
+import com.example.util.simpletimetracker.navigation.params.screen.RecordTagValueSelectionParams
+import kotlin.math.roundToLong
 import com.example.util.simpletimetracker.domain.notifications.interactor.LocalDataChangedBus
 import com.example.util.simpletimetracker.domain.record.interactor.RunningRecordInteractor
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -149,14 +151,32 @@ class GoalsViewModel @Inject constructor(
         updateStatistics()
     }
 
+    fun onTagValueSelected(params: RecordTagValueSelectionParams, value: Double) = viewModelScope.launch {
+        if (!params.tag.orEmpty().startsWith(SUBJECT_GOAL_ECTS_TAG)) return@launch
+        val typeId = params.tag.orEmpty().removePrefix(SUBJECT_GOAL_ECTS_TAG).toLongOrNull() ?: return@launch
+        saveEctsTarget(typeId = typeId, ects = value)
+    }
+
     fun onCountSet(count: Long, tag: String?) = viewModelScope.launch {
         if (!tag.orEmpty().startsWith(SUBJECT_GOAL_ECTS_TAG)) return@launch
         val typeId = tag.orEmpty().removePrefix(SUBJECT_GOAL_ECTS_TAG).toLongOrNull() ?: return@launch
-        subjectGoalsViewDataInteractor.setTarget(
-            activityTypeId = typeId,
-            targetSeconds = count * SubjectGoalsViewDataInteractor.ECTS_TO_SECONDS,
-            ects = count.toDouble(),
-        )
+        saveEctsTarget(typeId = typeId, ects = count.toDouble())
+    }
+
+    private suspend fun saveEctsTarget(typeId: Long, ects: Double) {
+        if (ects <= 0.0) {
+            subjectGoalsViewDataInteractor.setTarget(
+                activityTypeId = typeId,
+                targetSeconds = 0L,
+                ects = null,
+            )
+        } else {
+            subjectGoalsViewDataInteractor.setTarget(
+                activityTypeId = typeId,
+                targetSeconds = ectsToTargetSeconds(ects),
+                ects = ects,
+            )
+        }
         updateStatistics()
     }
 
@@ -183,10 +203,11 @@ class GoalsViewModel @Inject constructor(
         val goal = subjectGoalsViewDataInteractor.getSubjectGoal(choice.activityTypeId)
         if (choice.isEcts) {
             router.navigate(
-                DurationDialogParams(
+                RecordTagValueSelectionParams(
                     tag = SUBJECT_GOAL_ECTS_TAG + choice.activityTypeId,
-                    value = DurationDialogParams.Value.Count(count = goal?.ects?.toLong() ?: 0L),
-                    hideDisableButton = true,
+                    title = resourceRepo.getString(R.string.subject_goal_unit_ects),
+                    tagId = choice.activityTypeId,
+                    initialValue = goal?.ects,
                 ),
             )
         } else {
@@ -313,5 +334,9 @@ class GoalsViewModel @Inject constructor(
         private const val TIMER_UPDATE = 30_000L
         private const val SUBJECT_GOAL_HOURS_TAG = "subject_goal_hours_"
         private const val SUBJECT_GOAL_ECTS_TAG = "subject_goal_ects_"
+
+        internal fun ectsToTargetSeconds(ects: Double): Long {
+            return (ects * SubjectGoalsViewDataInteractor.ECTS_TO_SECONDS).roundToLong()
+        }
     }
 }

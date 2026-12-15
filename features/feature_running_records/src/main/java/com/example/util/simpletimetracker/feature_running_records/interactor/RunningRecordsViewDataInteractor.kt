@@ -15,6 +15,7 @@ import com.example.util.simpletimetracker.domain.extension.addBetweenEach
 import com.example.util.simpletimetracker.domain.extension.plus
 import com.example.util.simpletimetracker.domain.extension.search
 import com.example.util.simpletimetracker.domain.prefs.interactor.PrefsInteractor
+import com.example.util.simpletimetracker.domain.record.interactor.FillGapModeInteractor
 import com.example.util.simpletimetracker.domain.record.interactor.RecordInteractor
 import com.example.util.simpletimetracker.domain.record.interactor.RunningRecordInteractor
 import com.example.util.simpletimetracker.domain.record.model.RunningRecord
@@ -50,6 +51,7 @@ class RunningRecordsViewDataInteractor @Inject constructor(
     private val activitySuggestionViewDataInteractor: ActivitySuggestionViewDataInteractor,
     private val recordsShortcutsViewDataInteractor: RecordsShortcutsViewDataInteractorImpl,
     private val studyAudioAttenuationInteractor: StudyAudioAttenuationInteractor,
+    private val fillGapModeInteractor: FillGapModeInteractor,
 ) {
 
     suspend fun getViewData(
@@ -82,6 +84,7 @@ class RunningRecordsViewDataInteractor @Inject constructor(
         val studyAudioGainDb = prefsInteractor.getStudyAudioGainDb()
         val isPomodoroStarted = prefsInteractor.getPomodoroModeStartedTimestampMs() != 0L
         val retroactiveTrackingModeEnabled = !uniMode && prefsInteractor.getRetroactiveTrackingMode()
+        val fillGapActive = fillGapModeInteractor.isActive.value
         val isFiltersCollapsed = prefsInteractor.getIsActivityFiltersCollapsed()
         val isNavBarAtTheBottom = prefsInteractor.getIsNavBarAtTheBottom()
         val enableSearchOnMain = prefsInteractor.getEnableSearchOnMain()
@@ -246,6 +249,13 @@ class RunningRecordsViewDataInteractor @Inject constructor(
                             isDarkTheme = isDarkTheme,
                             isActive = studyAudioActive,
                             gainDb = studyAudioGainDb,
+                        ).let(::add)
+                    }
+                    if (!retroactiveTrackingModeEnabled) {
+                        recordTypeViewDataMapper.mapToFillGapItem(
+                            numberOfCards = numberOfCards,
+                            isDarkTheme = isDarkTheme,
+                            isActive = fillGapActive,
                         ).let(::add)
                     }
                     recordTypeViewDataMapper.mapToAddItem(

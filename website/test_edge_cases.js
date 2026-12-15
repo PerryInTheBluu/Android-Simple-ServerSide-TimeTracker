@@ -818,8 +818,159 @@ async function runEdgeCaseTests() {
     console.log("  ✓ Test 16 Passed: Tracking notes toggle (default OFF) syncs and hides all note UI & comments.");
   }
 
+  // TEST 17: Uni Tile Lecture Corner Button & Quarter-Past Rounding
+  console.log("\n[Test 17] Uni Tile Lecture Corner Button & Quarter-Past Rounding...");
+  {
+    const origActs = DATA.activities;
+    const origCats = DATA.categories;
+    const origTags = DATA.tags;
+    const origTimer = CURRENT_TIMER;
+    const origFetch = global.fetch;
+    const origWidth = makeEl("timerCard").clientWidth;
+    const origReorder = TILE_REORDER_MODE;
+
+    const localMs = (h, m, s = 0) => new Date(2026, 11, 15, h, m, s, 0).getTime();
+
+    // 1. Quarter-past rounding boundaries between 08:00 and 18:00
+    let r = calculateUniLectureRange(localMs(8, 20, 35), 0);
+    assert.strictEqual(r.startMs, localMs(8, 15, 0), "08:20 must snap to 08:15");
+    assert.strictEqual(r.endMs, localMs(9, 45, 0), "08:15 + 90m must end at 09:45");
+    assert.strictEqual(r.durationSec, 5400);
+
+    r = calculateUniLectureRange(localMs(8, 5, 0), 0);
+    assert.strictEqual(r.startMs, localMs(8, 15, 0), "08:05 lower bound must snap to 08:15");
+    r = calculateUniLectureRange(localMs(8, 25, 59), 0);
+    assert.strictEqual(r.startMs, localMs(8, 15, 0), "08:25 upper bound must snap to 08:15");
+    r = calculateUniLectureRange(localMs(8, 4, 0), 0);
+    assert.strictEqual(r.startMs, localMs(8, 4, 0), "08:04 must stay unrounded");
+    r = calculateUniLectureRange(localMs(9, 0, 0), 0);
+    assert.strictEqual(r.startMs, localMs(9, 0, 0), "09:00 must stay unrounded");
+    assert.strictEqual(r.endMs, localMs(10, 30, 0), "09:00 + 90m must end at 10:30");
+    r = calculateUniLectureRange(localMs(17, 20, 0), 0);
+    assert.strictEqual(r.startMs, localMs(17, 15, 0), "17:20 must snap to 17:15");
+    r = calculateUniLectureRange(localMs(18, 20, 0), 0);
+    assert.strictEqual(r.startMs, localMs(18, 20, 0), "18:20 must stay unrounded");
+
+    // 2. Render tile corner button only on Uni activities and outside reorder mode
+    const uniCat = { id: "c17-uni", name: "Uni", color_id: 1, archived: false };
+    const mainAct = { id: "a17-main", name: "Kochen", color_id: 2, sort_order: 0, archived: false, category: "[]" };
+    const uniAct = {
+      id: "a17-uni",
+      name: "Thermodynamik",
+      color_id: 4,
+      sort_order: 1,
+      archived: false,
+      category: JSON.stringify([uniCat.id]),
+    };
+    const lectureTag = {
+      id: "t17-lec",
+      name: "Vorlesung",
+      color_id: 3,
+      archived: false,
+      activity_ids: [],
+      default_activity_ids: [],
+    };
+    DATA.categories = [uniCat];
+    DATA.activities = [mainAct, uniAct];
+    DATA.tags = [lectureTag];
+
+    makeEl("timerCard").clientWidth = 760;
+    TILE_REORDER_MODE = false;
+    renderActivityTiles();
+    const splitHtml = makeEl("activityTiles").innerHTML;
+    assert(splitHtml.includes("tileHeaderRow"), "Uni tile must render header row");
+    assert(splitHtml.includes("logUniLecture('a17-uni')"), "Uni tile must render lecture corner button");
+    assert(!splitHtml.includes("logUniLecture('a17-main')"), "Non-Uni tile must not render lecture corner button");
+    assert(splitHtml.includes("handleTileClick('a17-uni')"), "Rest of Uni tile must keep normal click handler");
+
+    TILE_REORDER_MODE = true;
+    renderActivityTiles();
+    assert(!makeEl("activityTiles").innerHTML.includes("tileLectureBtn"), "Reorder mode must hide lecture corner button");
+    TILE_REORDER_MODE = false;
+
+    // 3. logUniLecture stops running timer seamlessly on snapped start (both forward 08:11->08:15 and backward 08:20->08:15)
+    const calls = [];
+    const origDateNow = Date.now;
+    Date.now = () => localMs(8, 11, 0);
+    CURRENT_TIMER = {
+      running: true,
+      entry: {
+        id: "run-17-fwd",
+        activity_id: mainAct.id,
+        started_at: new Date(localMs(8, 10, 0)).toISOString(),
+      },
+    };
+    global.fetch = async (url, opts) => {
+      calls.push({ url, opts });
+      return {
+        ok: true,
+        status: 200,
+        json: async () => pullData,
+        text: async () => JSON.stringify(pullData),
+      };
+    };
+
+    try {
+      await logUniLecture(uniAct.id);
+    } finally {
+      Date.now = origDateNow;
+    }
+
+    const stopCall = calls.find((c) => c.url === "/api/timer/stop");
+    const createCall = calls.find((c) => c.url === "/api/time-entries" && c.opts && c.opts.method === "POST");
+    assert(stopCall, "logUniLecture must stop running timer first");
+    const stopBody = JSON.parse(stopCall.opts.body);
+    assert.strictEqual(stopBody.ended_at, new Date(localMs(8, 15, 0)).toISOString(), "Social started at 08:10 must stop at future-snapped 08:15");
+    assert(createCall, "logUniLecture must POST /api/time-entries");
+    const createBody = JSON.parse(createCall.opts.body);
+    assert.strictEqual(createBody.activity_id, uniAct.id);
+    assert.strictEqual(createBody.started_at, new Date(localMs(8, 15, 0)).toISOString());
+    assert.strictEqual(createBody.ended_at, new Date(localMs(9, 45, 0)).toISOString());
+    assert.strictEqual(createBody.duration_seconds, 5400);
+    assert(createBody.tags.includes(lectureTag.id), "Lecture entry must carry Vorlesung tag");
+    assert(makeEl("undoToast").innerHTML.includes("Vorlesung (08:15 bis 09:45)"), "Toast must confirm booked lecture range");
+
+    // Backward snap 08:20 -> 08:15 with running timer since 08:00
+    const backCalls = [];
+    Date.now = () => localMs(8, 20, 0);
+    CURRENT_TIMER = {
+      running: true,
+      entry: {
+        id: "run-17-back",
+        activity_id: mainAct.id,
+        started_at: new Date(localMs(8, 0, 0)).toISOString(),
+      },
+    };
+    global.fetch = async (url, opts) => {
+      backCalls.push({ url, opts });
+      return {
+        ok: true,
+        status: 200,
+        json: async () => pullData,
+        text: async () => JSON.stringify(pullData),
+      };
+    };
+    try {
+      await logUniLecture(uniAct.id);
+    } finally {
+      Date.now = origDateNow;
+    }
+    const backStopBody = JSON.parse(backCalls.find((c) => c.url === "/api/timer/stop").opts.body);
+    assert.strictEqual(backStopBody.ended_at, new Date(localMs(8, 15, 0)).toISOString(), "Backward snap must also stop running timer at 08:15");
+
+    global.fetch = origFetch;
+    makeEl("timerCard").clientWidth = origWidth;
+    DATA.activities = origActs;
+    DATA.categories = origCats;
+    DATA.tags = origTags;
+    CURRENT_TIMER = origTimer;
+    TILE_REORDER_MODE = origReorder;
+    render();
+    console.log("  ✓ Test 17 Passed: Uni tile lecture corner button, quarter-past rounding & booking verified.");
+  }
+
   console.log("\n=================================================");
-  console.log("ALL 16 EDGE CASE TESTS PASSED SUCCESSFULLY!");
+  console.log("ALL 17 EDGE CASE TESTS PASSED SUCCESSFULLY!");
   console.log("=================================================");
 }
 

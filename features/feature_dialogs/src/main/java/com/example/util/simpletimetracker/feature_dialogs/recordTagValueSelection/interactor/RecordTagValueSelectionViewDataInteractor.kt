@@ -18,7 +18,7 @@ class RecordTagValueSelectionViewDataInteractor @Inject constructor(
 
         result += CommentFieldViewData(
             id = 1L, // Only one at the time.
-            text = if (fromCommentChange) null else value?.toString().orEmpty(),
+            text = if (fromCommentChange) null else formatInitialValue(value),
             marginTopDp = 0,
             marginHorizontal = resourceRepo.getDimenInDp(R.dimen.edit_screen_margin_horizontal),
             hint = resourceRepo.getString(R.string.change_record_type_value_selection_hint),
@@ -26,5 +26,17 @@ class RecordTagValueSelectionViewDataInteractor @Inject constructor(
         )
 
         return result
+    }
+
+    private fun formatInitialValue(value: Double?): String {
+        if (value == null || !value.isFinite()) return ""
+        return if (value == kotlin.math.floor(value) &&
+            value >= Long.MIN_VALUE.toDouble() &&
+            value <= Long.MAX_VALUE.toDouble()
+        ) {
+            value.toLong().toString()
+        } else {
+            value.toString()
+        }
     }
 }

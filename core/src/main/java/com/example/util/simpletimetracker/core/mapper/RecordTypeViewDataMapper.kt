@@ -188,6 +188,31 @@ class RecordTypeViewDataMapper @Inject constructor(
         )
     }
 
+    fun mapToFillGapItem(
+        numberOfCards: Int,
+        isDarkTheme: Boolean,
+        isActive: Boolean,
+    ): RunningRecordTypeSpecialViewData {
+        return RunningRecordTypeSpecialViewData(
+            type = RunningRecordTypeSpecialViewData.Type.FillGap,
+            name = resourceRepo.getString(R.string.running_records_fill_gap),
+            iconId = RecordTypeIcon.Image(R.drawable.ic_history_24px),
+            color = if (isActive) {
+                colorMapper.toActiveColor(isDarkTheme)
+            } else {
+                colorMapper.toInactiveColor(isDarkTheme)
+            },
+            width = numberOfCards.let(recordTypeCardSizeMapper::toCardWidth),
+            height = numberOfCards.let(recordTypeCardSizeMapper::toCardHeight),
+            asRow = numberOfCards.let(recordTypeCardSizeMapper::toCardAsRow).orFalse(),
+            checkStates = if (isActive) {
+                listOf(GoalCheckmarkView.CheckState.GOAL_REACHED)
+            } else {
+                emptyList()
+            },
+        )
+    }
+
     fun mapToArchivedItem(
         isEnabled: Boolean,
         numberOfCards: Int,

@@ -23,4 +23,6 @@ dependencies {
     implementation(libs.google.dagger)
     implementation(libs.androidx.swiperefresh)
     ksp(libs.kapt.dagger)
+
+    testImplementation(libs.test.junit)
 }

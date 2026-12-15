@@ -8,6 +8,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import com.example.util.simpletimetracker.core.base.BaseFragment
 import com.example.util.simpletimetracker.feature_dialogs.api.DateTimeDialogListener
 import com.example.util.simpletimetracker.feature_dialogs.api.DurationDialogListener
+import com.example.util.simpletimetracker.feature_dialogs.api.OnTagValueSelectedListener
 import com.example.util.simpletimetracker.feature_dialogs.api.OptionsListDialogListener
 import com.example.util.simpletimetracker.core.di.BaseViewModelFactory
 import com.example.util.simpletimetracker.core.sharedViewModel.MainTabsViewModel
@@ -22,6 +23,7 @@ import com.example.util.simpletimetracker.feature_date_selection.api.viewDelegat
 import com.example.util.simpletimetracker.feature_goals.databinding.GoalsFragmentBinding as Binding
 import com.example.util.simpletimetracker.feature_goals.viewModel.GoalsViewModel
 import com.example.util.simpletimetracker.navigation.params.screen.OptionsListParams
+import com.example.util.simpletimetracker.navigation.params.screen.RecordTagValueSelectionParams
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
@@ -30,7 +32,8 @@ class GoalsFragment :
     BaseFragment<Binding>(),
     DateTimeDialogListener,
     DurationDialogListener,
-    OptionsListDialogListener {
+    OptionsListDialogListener,
+    OnTagValueSelectedListener {
 
     override val inflater: (LayoutInflater, ViewGroup?, Boolean) -> Binding =
         Binding::inflate
@@ -127,6 +130,10 @@ class GoalsFragment :
 
     override fun onOptionsItemClick(id: OptionsListParams.Item.Id) {
         viewModel.onOptionsItemClick(id)
+    }
+
+    override fun onTagValueSelected(params: RecordTagValueSelectionParams, data: Double) {
+        viewModel.onTagValueSelected(params, data)
     }
 
     private fun updateInsetConfiguration(isNavBatAtTheBottom: Boolean) {
