@@ -2038,6 +2038,8 @@ def _has_newer_entry_than(
     exclude_id: str,
 ) -> bool:
     incoming_dt = _aware(incoming_started)
+    grace_dt = incoming_dt + timedelta(seconds=5)
+    future_limit = utcnow() + timedelta(seconds=5)
     has_newer_db = (
         db.query(TimeEntry.id)
         .filter(
@@ -2045,8 +2047,12 @@ def _has_newer_entry_than(
             TimeEntry.deleted_at.is_(None),
             TimeEntry.id != exclude_id,
             or_(
-                TimeEntry.started_at > incoming_dt,
-                and_(TimeEntry.ended_at.is_not(None), TimeEntry.ended_at > incoming_dt),
+                TimeEntry.started_at > grace_dt,
+                and_(
+                    TimeEntry.ended_at.is_not(None),
+                    TimeEntry.ended_at > grace_dt,
+                    TimeEntry.ended_at <= future_limit,
+                ),
             ),
         )
         .first()
@@ -2059,8 +2065,8 @@ def _has_newer_entry_than(
         and e.deleted_at is None
         and e.id != exclude_id
         and (
-            _aware(e.started_at) > incoming_dt
-            or (e.ended_at is not None and _aware(e.ended_at) > incoming_dt)
+            _aware(e.started_at) > grace_dt
+            or (e.ended_at is not None and grace_dt < _aware(e.ended_at) <= future_limit)
         )
         for e in entries_map.values()
     )

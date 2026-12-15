@@ -2105,6 +2105,80 @@ def test_show_comment_input_preference_sync_and_timer_current():
     assert client.get("/api/timer/current", headers=headers).json()["show_comment_input"] is False
 
 
+def test_sync_push_accepts_running_timer_with_future_fixed_entry_and_clock_skew():
+    from datetime import timedelta
+    from app.api import utcnow
+
+    client = TestClient(app)
+    token = create_isolated_user("future-fixed-and-skew-user")
+    headers = auth_headers(token)
+
+    act = client.post(
+        "/api/activities",
+        json={"name": "Messt", "color": "", "color_id": 2, "icon": "school"},
+        headers=headers,
+    ).json()
+    act_social = client.post(
+        "/api/activities",
+        json={"name": "Social", "color": "", "color_id": 3, "icon": "chat"},
+        headers=headers,
+    ).json()
+
+    now = utcnow()
+    # 1. Existing future-ending fixed lecture (now - 15m .. now + 75m) must NOT block a running timer at now
+    r_fixed = push_item(
+        client,
+        token,
+        "time_entry",
+        {
+            "id": "fixed-lec-1",
+            "activity_id": act["id"],
+            "started_at": (now - timedelta(minutes=15)).isoformat(),
+            "ended_at": (now + timedelta(minutes=75)).isoformat(),
+            "duration_seconds": 5400,
+            "updated_at": now.isoformat(),
+        },
+    )
+    assert r_fixed["applied"] == 1
+
+    # 2. Previous finished entry ending 2 seconds ahead of server clock (clock skew <= 5s)
+    r_skew_fin = push_item(
+        client,
+        token,
+        "time_entry",
+        {
+            "id": "skew-fin-1",
+            "activity_id": act_social["id"],
+            "started_at": (now - timedelta(minutes=10)).isoformat(),
+            "ended_at": (now + timedelta(seconds=2)).isoformat(),
+            "duration_seconds": 602,
+            "updated_at": now.isoformat(),
+        },
+    )
+    assert r_skew_fin["applied"] == 1
+
+    # 3. Pushing a newly started running timer at now must succeed (NOT stale_running_ignored)
+    r_run = push_item(
+        client,
+        token,
+        "time_entry",
+        {
+            "id": "run-new-after-skew",
+            "activity_id": act_social["id"],
+            "started_at": now.isoformat(),
+            "ended_at": None,
+            "duration_seconds": 0,
+            "updated_at": now.isoformat(),
+        },
+    )
+    assert r_run["applied"] == 1
+    assert not any(c.get("resolution") == "stale_running_ignored" for c in r_run["conflicts"])
+    curr = client.get("/api/timer/current", headers=headers).json()
+    assert curr["running"] is True
+    assert curr["entry"]["id"] == "run-new-after-skew"
+
+
+
 
 
 

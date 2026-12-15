@@ -238,10 +238,11 @@ class SyncEngine @Inject constructor(
         }
 
         val mappings = loadMappings()
-        val candidates = buildCandidates(mappings, validRecords)
-        val mirror = syncStateDao.getAll().associate {
-            deltaCalculator.key(it.entityType, it.entityId) to it.contentHash
+        val mirrorRows = syncStateDao.getAll().associateBy {
+            deltaCalculator.key(it.entityType, it.entityId)
         }
+        val candidates = buildCandidates(mappings, validRecords, mirrorRows)
+        val mirror = mirrorRows.mapValues { it.value.contentHash }
         val delta = deltaCalculator.calculate(candidates, mirror)
         if (delta.upserts.isEmpty() && delta.tombstones.isEmpty()) return
 
@@ -461,6 +462,7 @@ class SyncEngine @Inject constructor(
     private suspend fun buildCandidates(
         mappings: IdMappings,
         records: List<Record>,
+        mirrorRows: Map<String, SyncStateDBO> = emptyMap(),
     ): List<SyncDeltaCalculator.Candidate> {
         val categoryOrderMap = computeCategorySortOrderMap()
         val tagOrderMap = computeTagSortOrderMap()
@@ -558,6 +560,15 @@ class SyncEngine @Inject constructor(
                 ?: return@mapNotNull null.also {
                     Timber.w("Running record %s references unknown activity", running.id)
                 }
+            val existingSyncId = mappings.existingSyncId(ENTITY_RUNNING_RECORD, running.id)
+            if (existingSyncId != null) {
+                val mirrorRow = mirrorRows[deltaCalculator.key(ENTITY_RUNNING_RECORD, existingSyncId)]
+                if (mirrorRow != null && running.timeStarted > mirrorRow.syncedAt) {
+                    // RunningRecord.id equals typeId; a restarted run of the same
+                    // activity before the previous stop synced must get a fresh UUID.
+                    mappings.forget(ENTITY_RUNNING_RECORD, existingSyncId)
+                }
+            }
             val syncId = mappings.syncIdOf(ENTITY_RUNNING_RECORD, running.id)
             SyncDeltaCalculator.Candidate(
                 entityType = ENTITY_RUNNING_RECORD,
@@ -2100,7 +2111,9 @@ class SyncEngine @Inject constructor(
         runningRecordRepo.getAll().forEach { localRunning ->
             val syncId = mappings.existingSyncId(ENTITY_RUNNING_RECORD, localRunning.id)
             when {
-                syncId != null && syncId !in serverActiveIds -> {
+                syncId != null &&
+                    syncId !in serverActiveIds &&
+                    localRunning.timeStarted < pullStartMillis - DUPLICATE_WINDOW_MILLIS -> {
                     Timber.i(
                         "Stopping local running timer %d (%s): not active in server snapshot",
                         localRunning.id,
@@ -2157,9 +2170,15 @@ class SyncEngine @Inject constructor(
 
         val timeStarted = parseEpochMilli(entry.started_at) ?: return
         val allowMultitasking = prefsInteractor.getAllowMultitasking()
+        val nowMillis = System.currentTimeMillis()
+        val graceStart = timeStarted + DUPLICATE_WINDOW_MILLIS
+        val futureLimit = nowMillis + DUPLICATE_WINDOW_MILLIS
         if (!allowMultitasking &&
             localRecordsByType.values.any { list ->
-                list.any { r -> r.timeEnded > timeStarted || r.timeStarted > timeStarted }
+                list.any { r ->
+                    r.timeStarted > graceStart ||
+                        (r.timeEnded > graceStart && r.timeEnded <= futureLimit)
+                }
             }
         ) {
             Timber.i("Ignoring stale server running entry %s: newer local finished record exists", entry.id)
