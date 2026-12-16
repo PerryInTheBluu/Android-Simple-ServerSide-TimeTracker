@@ -2,17 +2,20 @@
 """Simple Time Tracker - Linux Overlay App.
 
 A minimal always-on-top overlay that shows the current activity duration.
+Uses WebSocket push events (primary) with HTTP polling fallback.
 Click opens the tracking view (web dashboard). Drag to move, Shift+drag to scale.
+
+Battery-optimized: timer display ticks locally (no poll needed while running),
+dashboard/YT stats poll only every stats_interval_ms, WebSocket pushes on changes.
 """
 
 import json
-import math
 import os
 import sys
 import threading
 import time
 import webbrowser
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 from urllib.request import Request, urlopen
 from urllib.error import URLError
@@ -22,6 +25,12 @@ try:
 except ImportError:
     print("tkinter is required (python3-tk)", file=sys.stderr)
     sys.exit(1)
+
+try:
+    import websocket  # websocket-client
+    HAS_WS = True
+except ImportError:
+    HAS_WS = False
 
 # ---------------------------------------------------------------------------
 # Config
@@ -40,7 +49,10 @@ DEFAULT_CONFIG = {
     "y": None,
     "scale": 1.0,
     "dark_mode": True,
-    "poll_interval_ms": 5000,
+    "use_websocket": True,
+    "timer_interval_ms": 5000,
+    "stats_interval_ms": 60000,
+    "ws_reconnect_ms": 10000,
     "workday_goal_seconds": 8 * 3600,
     "weekend_goal_seconds": 5 * 3600,
     "yt_daily_budget_seconds": 2 * 3600,
@@ -96,7 +108,6 @@ def is_weekend():
 
 
 def color_for_progress(frac):
-    """Background color from green (0) to red (1+)."""
     frac = max(0.0, min(1.0, frac))
     if frac < 0.5:
         t = frac / 0.5
@@ -138,11 +149,10 @@ class OverlayApp:
             y = 20
         self.root.geometry(f"{w}x{h}+{x}+{y}")
 
-        # Drag state
         self._drag_start = None
         self._resize_start = None
+        self._moved = False
 
-        # Main label
         self.label = tk.Label(
             self.root,
             text="--:--",
@@ -153,7 +163,6 @@ class OverlayApp:
         )
         self.label.pack(expand=True, fill="both")
 
-        # Sub label (secondary info)
         self.sublabel = tk.Label(
             self.root,
             text="",
@@ -164,30 +173,34 @@ class OverlayApp:
         )
         self.sublabel.pack(expand=True, fill="both")
 
-        # Bindings: drag to move, shift+drag to scale, click to open dashboard
-        self.label.bind("<ButtonPress-1>", self._on_press)
-        self.label.bind("<B1-Motion>", self._on_motion)
-        self.label.bind("<ButtonRelease-1>", self._on_release)
-        self.sublabel.bind("<ButtonPress-1>", self._on_press)
-        self.sublabel.bind("<B1-Motion>", self._on_motion)
-        self.sublabel.bind("<ButtonRelease-1>", self._on_release)
-        self.root.bind("<ButtonPress-1>", self._on_press)
-        self.root.bind("<B1-Motion>", self._on_motion)
-        self.root.bind("<ButtonRelease-1>", self._on_release)
+        for widget in (self.label, self.sublabel, self.root):
+            widget.bind("<ButtonPress-1>", self._on_press)
+            widget.bind("<B1-Motion>", self._on_motion)
+            widget.bind("<ButtonRelease-1>", self._on_release)
 
-        # Double-click opens settings
         self.label.bind("<Double-Button-1>", lambda e: self._open_settings())
         self.sublabel.bind("<Double-Button-1>", lambda e: self._open_settings())
 
-        self._poll()
+        # State
+        self._timer_data = None       # last /api/timer/current response
+        self._stats_data = None       # last dashboard/day + site-usage
+        self._timer_base_ts = None    # local monotonic base for running timer
+        self._timer_base_dur = 0      # duration at last update
+        self._ws_thread = None
+        self._ws_connected = False
+        self._local_tick_job = None
+
+        self._start_polling()
+        self._start_local_tick()
         self.root.mainloop()
+
+    # ---- window drag/scale ----
 
     def _on_press(self, event):
         self._drag_start = (event.x_root, event.y_root, self.root.winfo_x(), self.root.winfo_y())
         self._resize_start = (
             event.x_root, event.y_root,
             self.root.winfo_width(), self.root.winfo_height(),
-            bool(event.state & 0x1),  # shift mask
         )
         self._moved = False
 
@@ -195,13 +208,10 @@ class OverlayApp:
         if self._drag_start is None:
             return
         dx = event.x_root - self._drag_start[0]
-        dy = event.x_root - self._drag_start[1]
+        dy = event.y_root - self._drag_start[1]
         if abs(dx) + abs(dy) > 3:
             self._moved = True
         if self._resize_start and (event.state & 0x1):
-            # Shift+drag: scale
-            start_w = self._resize_start[2]
-            start_h = self._resize_start[3]
             scale = self.cfg.get("scale", 1.0)
             new_scale = max(0.4, min(3.0, scale + dx / 200.0))
             self.cfg["scale"] = round(new_scale, 2)
@@ -210,18 +220,15 @@ class OverlayApp:
             self.root.geometry(f"{w}x{h}+{self.root.winfo_x()}+{self.root.winfo_y()}")
             self._update_fonts()
         else:
-            # Drag: move
             new_x = self._drag_start[2] + dx
             new_y = self._drag_start[3] + dy
             self.root.geometry(f"+{new_x}+{new_y}")
 
     def _on_release(self, event):
         if self._drag_start is not None and not self._moved:
-            # Click without drag: open dashboard
             webbrowser.open(self.cfg["dashboard_url"])
         self._drag_start = None
         self._resize_start = None
-        # Persist position and scale
         self.cfg["x"] = self.root.winfo_x()
         self.cfg["y"] = self.root.winfo_y()
         save_config(self.cfg)
@@ -231,10 +238,12 @@ class OverlayApp:
         self.label.config(font=("DejaVu Sans Mono", max(8, int(11 * scale))))
         self.sublabel.config(font=("DejaVu Sans Mono", max(7, int(8 * scale))))
 
+    # ---- settings dialog ----
+
     def _open_settings(self):
         win = tk.Toplevel(self.root)
         win.title("ST Overlay Settings")
-        win.geometry("400x500")
+        win.geometry("420x560")
         win.attributes("-topmost", True)
 
         entries = {}
@@ -245,25 +254,33 @@ class OverlayApp:
             ("width", "Base width (px)"),
             ("height", "Base height (px)"),
             ("scale", "Scale"),
-            ("poll_interval_ms", "Poll interval (ms)"),
+            ("timer_interval_ms", "Timer poll (ms)"),
+            ("stats_interval_ms", "Stats poll (ms)"),
+            ("ws_reconnect_ms", "WS reconnect (ms)"),
             ("yt_daily_budget_seconds", "YT daily budget (s)"),
             ("workday_goal_seconds", "Workday goal (s)"),
             ("weekend_goal_seconds", "Weekend goal (s)"),
         ]
         for i, (key, label) in enumerate(fields):
             tk.Label(win, text=label).grid(row=i, column=0, sticky="w", padx=5, pady=2)
-            e = tk.Entry(win, width=30)
+            e = tk.Entry(win, width=32)
             e.insert(0, str(self.cfg.get(key, "")))
             e.grid(row=i, column=1, padx=5, pady=2)
             entries[key] = e
 
+        row = len(fields)
         dark_var = tk.BooleanVar(value=self.cfg.get("dark_mode", True))
-        tk.Checkbutton(win, text="Dark mode", variable=dark_var).grid(row=len(fields), column=0, columnspan=2, sticky="w", padx=5, pady=5)
+        tk.Checkbutton(win, text="Dark mode", variable=dark_var).grid(row=row, column=0, columnspan=2, sticky="w", padx=5, pady=3)
+        row += 1
+        ws_var = tk.BooleanVar(value=self.cfg.get("use_websocket", True))
+        tk.Checkbutton(win, text="Use WebSocket (push, battery-saving)", variable=ws_var).grid(row=row, column=0, columnspan=2, sticky="w", padx=5, pady=3)
 
         def save():
             for key, e in entries.items():
                 val = e.get()
-                if key in ("width", "height", "poll_interval_ms", "yt_daily_budget_seconds", "workday_goal_seconds", "weekend_goal_seconds"):
+                if key in ("width", "height", "timer_interval_ms", "stats_interval_ms",
+                           "ws_reconnect_ms", "yt_daily_budget_seconds",
+                           "workday_goal_seconds", "weekend_goal_seconds"):
                     try:
                         val = int(val)
                     except ValueError:
@@ -275,6 +292,7 @@ class OverlayApp:
                         pass
                 self.cfg[key] = val
             self.cfg["dark_mode"] = dark_var.get()
+            self.cfg["use_websocket"] = ws_var.get()
             save_config(self.cfg)
             self.dark = self.cfg["dark_mode"]
             self.bg_color = "#1a1a2e" if self.dark else "#f0f0f0"
@@ -287,74 +305,171 @@ class OverlayApp:
             self.root.geometry(f"{w}x{h}+{self.root.winfo_x()}+{self.root.winfo_y()}")
             self._update_fonts()
             win.destroy()
+            self._restart_polling()
 
-        tk.Button(win, text="Save", command=save).grid(row=len(fields) + 1, column=0, columnspan=2, pady=10)
+        tk.Button(win, text="Save", command=save).grid(row=row + 1, column=0, columnspan=2, pady=10)
 
-    def _poll(self):
-        threading.Thread(target=self._fetch, daemon=True).start()
-        self.root.after(self.cfg.get("poll_interval_ms", 5000), self._poll)
+    # ---- polling (HTTP fallback + stats) ----
 
-    def _fetch(self):
+    def _start_polling(self):
+        self._timer_job = self.root.after(100, self._poll_timer)
+        self._stats_job = self.root.after(500, self._poll_stats)
+        if self.cfg.get("use_websocket", True) and HAS_WS:
+            self._start_ws()
+
+    def _restart_polling(self):
+        if self._timer_job:
+            self.root.after_cancel(self._timer_job)
+        if self._stats_job:
+            self.root.after_cancel(self._stats_job)
+        self._start_polling()
+
+    def _poll_timer(self):
+        threading.Thread(target=self._fetch_timer, daemon=True).start()
+        interval = max(1000, self.cfg.get("timer_interval_ms", 5000))
+        self._timer_job = self.root.after(interval, self._poll_timer)
+
+    def _poll_stats(self):
+        threading.Thread(target=self._fetch_stats, daemon=True).start()
+        interval = max(5000, self.cfg.get("stats_interval_ms", 60000))
+        self._stats_job = self.root.after(interval, self._poll_stats)
+
+    def _fetch_timer(self):
         try:
-            timer = api_get(self.cfg, "/api/timer/current")
+            data = api_get(self.cfg, "/api/timer/current")
+            self.root.after(0, lambda: self._on_timer(data))
+        except Exception as e:
+            self.root.after(0, lambda: self._show_error(str(e)))
+
+    def _fetch_stats(self):
+        try:
             today = datetime.now().strftime("%Y-%m-%d")
             day_data = api_get(self.cfg, f"/api/dashboard/day?date={today}")
             yt_data = api_get(self.cfg, "/api/site-usage/today?site=youtube")
+            self.root.after(0, lambda: self._on_stats(day_data, yt_data))
+        except Exception:
+            pass  # stats errors are non-critical
 
-            self.root.after(0, lambda: self._update(timer, day_data, yt_data))
-        except Exception as e:
-            self.root.after(0, lambda: self._show_error(str(e)))
+    # ---- local tick (updates display every second without network) ----
+
+    def _start_local_tick(self):
+        self._local_tick()
+
+    def _local_tick(self):
+        self._render()
+        self._local_tick_job = self.root.after(1000, self._local_tick)
+
+    # ---- WebSocket push ----
+
+    def _start_ws(self):
+        if self._ws_thread and self._ws_thread.is_alive():
+            return
+        self._ws_thread = threading.Thread(target=self._ws_loop, daemon=True)
+        self._ws_thread.start()
+
+    def _ws_loop(self):
+        ws_url = self.cfg["server_url"].rstrip("/").replace("https://", "wss://").replace("http://", "ws://")
+        url = f"{ws_url}/api/ws?token={self.cfg['api_token']}"
+        while True:
+            try:
+                ws = websocket.create_connection(url, timeout=30)
+                self._ws_connected = True
+                self.root.after(0, lambda: self._render_ws_status(True))
+                while True:
+                    msg = ws.recv()
+                    if not msg:
+                        break
+                    try:
+                        data = json.loads(msg)
+                    except Exception:
+                        continue
+                    event = data.get("event", "")
+                    if event == "timer_started":
+                        # refetch timer immediately
+                        self.root.after(0, lambda: threading.Thread(target=self._fetch_timer, daemon=True).start())
+                    elif event == "timer_stopped":
+                        self.root.after(0, lambda: threading.Thread(target=self._fetch_timer, daemon=True).start())
+                    elif event == "site_usage_updated":
+                        self.root.after(0, lambda: threading.Thread(target=self._fetch_stats, daemon=True).start())
+                    elif event == "sync_completed":
+                        self.root.after(0, lambda: threading.Thread(target=self._fetch_stats, daemon=True).start())
+                ws.close()
+            except Exception:
+                pass
+            self._ws_connected = False
+            self.root.after(0, lambda: self._render_ws_status(False))
+            time.sleep(max(1, self.cfg.get("ws_reconnect_ms", 10000) / 1000))
+
+    # ---- data handlers ----
+
+    def _on_timer(self, data):
+        self._timer_data = data
+        entry = data.get("entry") or {}
+        if data.get("running") and entry.get("duration_seconds") is not None:
+            self._timer_base_ts = time.monotonic()
+            self._timer_base_dur = entry.get("duration_seconds", 0)
+        else:
+            self._timer_base_ts = None
+            self._timer_base_dur = 0
+        self._render()
+
+    def _on_stats(self, day_data, yt_data):
+        self._stats_data = {"day": day_data, "yt": yt_data}
+        self._render()
 
     def _show_error(self, msg):
         self.label.config(text="ERR", bg="#660000")
         self.sublabel.config(text=msg[:30], bg="#660000")
 
-    def _update(self, timer, day_data, yt_data):
+    def _render_ws_status(self, connected):
+        pass  # could show a tiny dot; keep minimal
+
+    # ---- render ----
+
+    def _render(self):
+        timer = self._timer_data or {}
+        stats = self._stats_data or {}
         running = timer.get("running", False)
         entry = timer.get("entry") or {}
         activity = entry.get("activity") or {}
         activity_name = (activity.get("name") or "").lower()
-        duration = entry.get("duration_seconds", 0)
 
-        # Determine category of activity
-        cat = (activity.get("category") or "").lower() if activity else ""
-        is_yt = "youtube" in activity_name or "yt" == activity_name
+        # compute current duration locally (ticked between polls)
+        if running and self._timer_base_ts is not None:
+            duration = self._timer_base_dur + int(time.monotonic() - self._timer_base_ts)
+        else:
+            duration = entry.get("duration_seconds", 0)
+
+        is_yt = "youtube" in activity_name or activity_name == "yt"
         is_uni_work = any(k in activity_name for k in ["uni", "arbeit", "work", "study", "lecture", "vorlesung"])
 
-        # Total tracked today
+        day_data = stats.get("day") or {}
+        yt_data = stats.get("yt") or {}
         total_today = day_data.get("total_seconds", 0)
 
-        lines = []
-        sublines = []
-
         if running:
-            lines.append(fmt_duration(duration))
-            # Background color based on progress
+            self.label.config(text=fmt_duration(duration), fg=self.fg_color)
             if is_yt:
                 budget = self.cfg.get("yt_daily_budget_seconds", 7200)
-                yt_used = yt_data.get("watched_seconds", 0) if yt_data else 0
+                yt_used = yt_data.get("watched_seconds", 0)
                 yt_remaining = max(0, budget - yt_used)
-                sublines.append(f"YT: -{fmt_remaining(yt_remaining)}")
+                self.sublabel.config(text=f"YT: -{fmt_remaining(yt_remaining)}", fg=self.fg_color)
                 frac = yt_used / budget if budget > 0 else 1
-                self.label.config(bg=color_for_progress(frac))
-                self.sublabel.config(bg=color_for_progress(frac))
+                bg = color_for_progress(frac)
             elif is_uni_work:
                 goal = self.cfg.get("weekend_goal_seconds", 18000) if is_weekend() else self.cfg.get("workday_goal_seconds", 28800)
                 remaining = max(0, goal - total_today)
-                sublines.append(f"left: {fmt_remaining(remaining)}")
+                self.sublabel.config(text=f"left: {fmt_remaining(remaining)}", fg=self.fg_color)
                 frac = total_today / goal if goal > 0 else 1
-                self.label.config(bg=color_for_progress(frac))
-                self.sublabel.config(bg=color_for_progress(frac))
+                bg = color_for_progress(frac)
             else:
-                self.label.config(bg=self.bg_color)
-                self.sublabel.config(bg=self.bg_color)
+                self.sublabel.config(text="", fg=self.fg_color)
+                bg = self.bg_color
+            self.label.config(bg=bg)
+            self.sublabel.config(bg=bg)
         else:
-            lines.append("--:--")
-            self.label.config(bg=self.bg_color)
-            self.sublabel.config(bg=self.bg_color)
-
-        self.label.config(text="\n".join(lines), fg=self.fg_color)
-        self.sublabel.config(text="\n".join(sublines), fg=self.fg_color)
+            self.label.config(text="--:--", bg=self.bg_color, fg=self.fg_color)
+            self.sublabel.config(text="", bg=self.bg_color, fg=self.fg_color)
 
 
 if __name__ == "__main__":
