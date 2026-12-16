@@ -1,0 +1,56 @@
+import type { Node } from '@xyflow/react';
+
+// Ein Todo, so wie es aus der Todo-Logik kommt (später: API/Store).
+// deps = ids der Todos, die ERLEDIGT sein müssen, bevor dieses dran ist.
+export interface TodoItem {
+  id: string;
+  title: string;
+  done: boolean;
+  deps: string[];
+}
+
+// Eine gerichtete Abhängigkeit: source muss vor target erledigt sein.
+// cyclic = true bedeutet: diese Kante schließt einen Kreis und wird
+// NICHT an das automatische Layout übergeben (ELK braucht DAGs).
+export interface DependencyEdge {
+  id: string;
+  source: string;
+  target: string;
+  cyclic: boolean;
+}
+
+// Feste Box-Größe für das Layout. Dadurch kann ELK exakt rechnen,
+// und React Flow clippt die Pfeile exakt an den Boxrändern.
+export const NODE_WIDTH = 180;
+export const NODE_HEIGHT = 72;
+
+// Daten, die eine Todo-Node an ihren Custom-Node übergeben bekommt.
+export interface TodoNodeData {
+  title: string;
+  done: boolean;
+  // Anzahl Handles links/rechts — je eine pro Kante, damit sich Kanten
+  // auch an den Boxrändern nicht denselben Punkt teilen müssen.
+  inCount?: number;
+  outCount?: number;
+  [key: string]: unknown;
+}
+
+// Der konkrete React-Flow-Node-Typ für Todos.
+export type TodoNode = Node<TodoNodeData, 'todo'>;
+
+// Ein Punkt auf einer Kante (kommt von ELK, Welt-Koordinaten).
+export interface FlowPoint {
+  x: number;
+  y: number;
+}
+
+// Daten, die eine Kante an ihren Custom-Edge übergeben bekommt.
+export interface TodoEdgeData {
+  points?: FlowPoint[];
+  cyclic?: boolean;
+  // true, wenn source oder target manuell verschoben wurde -> Live-Routing
+  live?: boolean;
+  // versetzter X-Bend für Live-Kanten (verhindert gemeinsame Segmente)
+  bendX?: number;
+  [key: string]: unknown;
+}

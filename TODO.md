@@ -35,3 +35,72 @@
 
 - [x] **12. Dezenten Versions- und Update-Hinweis im Firefox-Add-on (und Dashboard) einbauen**
   - Ganz unten im Web-Dashboard (`#dashboardVersionFooter`) sowie im Firefox-Add-on (`#versionFooter` in `popup.html` & `options.html`) wird ein dezenter grauer Hinweis mit eigener Version und dem letzten Dashboard-Update (`dashboard-meta.json`, erzeugt von `scripts/deploy-server.sh`) angezeigt.
+
+# Flowchart-Todo (`website/todo-flow/`) — Teil 1
+
+- [ ] **A1 [P1] Blinken/Flackern beim Verschieben von Todos beheben (`TodoFlowGraph.tsx`, `useElkLayout.ts`)** — Gruppe: Performance
+  - Beim Drag (Demo v2) wird aktuell bei jeder Bewegung neu gerendert/gelayoutet. Ursache finden (unnötige Re-Layouts/Re-Renders während `onNodeDrag`), Drag-Bewegung entkoppeln (Positionen lokal, Layout erst nach Drag-Ende), FPS während Drag messen.
+
+- [ ] **A2 [P2] „Hubel" am Kreuzungspunkt: kreuzt ein Pfeil einen anderen, soll einer einen Bogen/Sprung machen (`CustomEdge.tsx`)** — Gruppe: Edge-Rendering
+  - Kreuzungspunkte aus den Kanten-Segmenten erkennen und an einem der beiden Pfeile einen kleinen Halbkreis-Bogen einzeichnen, damit klar ist, dass sich die Striche nicht berühren (nur an den Enden erlaubt). Prüfen gegen Junction-Regel im Test-Checker.
+
+- [ ] **A3 [P3] Hover-Highlight: über einer Todo leuchten alle Prerequisite-Todos grün, alle abhängigen rot (`CustomNode.tsx`, `TodoFlowGraph.tsx`)** — Gruppe: Interaktion/Lesbarkeit
+  - Nur die Boxen einfärben, nicht die Pfeile; Kontrast/Lesbarkeit wahren (z. B.dezente Flächenfarbe + farbiger Rand). Prereqs rekursiv oder nur direkt? Mit User klären; Vorschlag: nur direkte Nachbarn.
+
+- [ ] **A4 [P4] Runde Ecken an den Pfeilen (`CustomEdge.tsx`)** — Gruppe: Edge-Rendering
+  - Statt harter 90°-Kanten gerundete Ecken (Radius ~8px) rendern — ELK-Wegpunkte und Live-Pfade beide berücksichtigen, Clipping am Boxrand darf darunter nicht leiden.
+
+# Flowchart-Todo (`website/todo-flow/`) — Teil 2: Fehlende Funktionen 1
+
+- [ ] **B1 [P1] Bug: Selection-Window lässt sich ziehen, selektiert aber nichts (`TodoFlowGraph.tsx`)** — Gruppe: Bug/Interaktion
+  - Rubber-Band-Selection implementieren/fixen: Drag auf leerem Canvas zeichnet Rechteck, alle Todos im Rechteck werden selektiert (visuell markiert), Drag auf einem Todo verschiebt weiterhin nur dieses. Test: Drag über mehrere Nodes → Selection-Klasse gesetzt.
+
+- [ ] **B2 [P2] Gruppieren in Bänder (`TodoFlowGraph.tsx`, neues `Band`-Konzept; Sections erstmal weg)** — Gruppe: Bänder/Gruppierung
+  - Band = benannte Gruppe von Todos, visuell als umschließende Box/Region. Band-Zugehörigkeit per Todo-Feld (z. B. `band`), per Drag oder Kontextmenü zuweisbar. **Ausführlich testen:** große Bänder erzeugen, indem Abhängigkeiten zwischen Todos verschiedener (großer) Bänder hinzugefügt werden — Band-Box muss mitwachsen/alle Mitglieder umschließen, keine Überlappung mit anderen Bändern, Kanten dürfen Band-Grenzen kreuzen ohne Band-Box zu schneiden. ELK-Layout mit Hierarchie (compound graph) oder Band-Boxen nachträglich um die ELK-Positionen.
+
+- [ ] **B3 [P2] Serien hinzufügen (Bulk-Create)** — Gruppe: Bänder/Gruppierung (Erzeugung)
+  - Dialog „Serie anlegen": Titel mit `{n}`, Von/Bis, Schritt → erzeugt n Todos (optional mit gegenseitigen deps als Kette oder unabhängig), ggf. direkt einem Band zugeordnet. Siehe `website/demo-todo-graph-v8.html` (`POST /api/todos/bulk`) als Vorlage.
+
+- [ ] **B4 [P3] Start-Todos von Bändern hervorheben** — Gruppe: Darstellung/Highlight
+  - `start` = keine Prerequisites, `single` = start ohne Dependents (wie v8: blauer/pinker Rand). Innerhalb eines Bands die Start-Todos markieren. Visuell konsistent zu `done`/`selected`.
+
+- [ ] **B5 [P3] „offen/erledigt"-Hinweis in der Todo-Box entfernen (`CustomNode.tsx`)** — Gruppe: Darstellung
+  - Sub-Label raus; Erledigt-Zustand weiterhin über Grün/durchgestrichen erkennbar.
+
+- [ ] **B6 [P3] Suchfunktion** — Gruppe: Suche
+  - Eingabefeld (Demo-Bar), filtert/highlightet Todos nach Titel (Treffer markieren, Nicht-Treffer abdunkeln), Enter springt zum ersten Treffer. Optional: Treffer-Anzahl anzeigen.
+
+# Flowchart-Todo (`website/todo-flow/`) — Teil 3: Fehlende Funktionen 2
+
+- [ ] **C1 [P2] Manuelles Pfeile ziehen (Todos verbinden/lösen per Drag vom Handle) (`TodoFlowGraph.tsx`, `CustomNode.tsx`)** — Gruppe: Interaktion
+  - `nodesConnectable` aktivieren, `onConnect` → dep hinzufügen (mit Zyklusprüfung, Zyklus ablehnen oder als Zyklus markieren), Doppelklick/Klick auf Pfeil → dep entfernen. Handles nutzbar machen (Hover sichtbar).
+
+- [ ] **C2 [P2] Löschen von Todos** — Gruppe: Interaktion
+  - Delete-Taste / Kontextmenü / ×-Button auf der Box; inkl. Kanten automatisch mit entfernen; Undo optional (v8 hatte 30-Schritte-Undo).
+
+- [ ] **C3 [P2] Bänder einklappbar — reduziert auf Start- und End-Todos (`TodoFlowGraph.tsx`, Band-Komponente)** — Gruppe: Bänder
+  - Collapse-Button am Band-Label: Band zeigt nur noch Start-Todos (keine Prereqs) und End-Todos (keine Dependents); Kanten auf eingeklappte Todos werden ausgeblendet/gebündelt, nichts darf brechen (vgl. v8-Collapse). Ausklappen stellt alles wieder her.
+
+- [ ] **C4 [P3] Hover über Pfeil hebt Pfeil farblich hervor (`CustomEdge.tsx`)** — Gruppe: Darstellung/Theme
+  - Hover → kräftigere Farbe + evtl. etwas dicker; Farbe muss in hellem und dunklem Theme funktionieren.
+
+- [ ] **C5 [P3] Dauerregel: Theme & Textlesbarkeit bei jeder Farbänderung** — Gruppe: Darstellung/Theme (gilt für A2, A3, C4 und alle künftigen Farbregeln)
+  - Kontrast prüfen (helles + dunkles Theme), Text auf farbigen Flächen lesbar halten, Akzentfarbe (#8ab661) konsistent nutzen.
+
+- [ ] **C6 [P3] Deadlines an Todos** — Gruppe: Daten
+  - Datumsfeld pro Todo (Format wie v8: `tt.mm` / `tt.mm.jjjj`), Anzeige in der Box, Vererbung an abhängige Todos optional (v8: `effective_deadline`).
+
+- [ ] **C7 [P3] Vererben von Tags** — Gruppe: Daten
+  - Todo hat Tags; abhängige Todos erben Tags der Prerequisites (v8: `effective_tags`), Anzeige als Chips in der Box.
+
+- [ ] **C8 [P4] Anbindung an Simple Time Tracker** — Gruppe: Integration (eigener Schritt, erst nach Abnahme Flowchart-Logik + Teil 1–3)
+  - Todos mit Aktivitäten verknüpfen: **Picker als Grid farbiger Aktivitäts-Kacheln** (Farbe + Name), keine Text-Dropdowns. Datenquelle: bestehende Todo-API (`website/todo_api.py` bzw. SyncEngine/Room), Felder `activity`, `tags`, `deadline`.
+  - **Zeitpunkt:** sobald du die Flowchart-Logik (Step 1) und die Features aus Teil 1–3 abgenommen hast — dann starten wir mit der echten Datenanbindung.
+
+# Globale Regeln (projektweit, von User gewünscht)
+
+- [ ] **G1: Keine Text-Dropdowns für Auswahlen.** — Gruppe: UX-Regel (global)
+  - Stattdessen visuell reichere Picker, insb. **Aktivitäts-Picker als Grid farbiger Kacheln** (Aktivitätsfarbe + Name aus den STT-Daten). Gilt für alle künftigen Auswahlen (Aktivitäten, Tags, Kategorien …), auch außerhalb des Flowcharts.
+
+- [ ] **G2: Tippen filtert, Pfeiltasten navigieren.** — Gruppe: UX-Regel (global)
+  - In jedem solchen Kachel-/Listen-Picker: Texteingabe filtert die Kacheln live; Pfeiltasten (↑↓←→) bewegen die Auswahl, Enter übernimmt, Esc schließt. Gilt für den Aktivitäts-Picker (C8) und alle künftigen Picker.

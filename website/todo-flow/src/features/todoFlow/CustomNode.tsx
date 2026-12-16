@@ -1,0 +1,41 @@
+import { memo } from 'react';
+import { Handle, Position, type NodeProps } from '@xyflow/react';
+import type { TodoNode } from './types';
+
+// Die Todo-Box. Sie hat pro Kante einen eigenen Handle (Anschlusspunkt),
+// verteilt entlang der linken (eingehend) bzw. rechten (ausgehend) Seite:
+//  - links  (type="target", id="in-i"):  eingehende Pfeile (deps)
+//  - rechts (type="source", id="out-i"): ausgehende Pfeile
+// React Flow clippt Kanten automatisch exakt an diesen Handle-Positionen,
+// also exakt am Boxrand — unabhängig von der Boxhöhe. Mehrere Handles
+// verhindern, dass sich Kanten am selben Punkt überlagern.
+function CustomNode({ data, selected }: NodeProps<TodoNode>) {
+  const inCount = Math.max(1, data.inCount ?? 1);
+  const outCount = Math.max(1, data.outCount ?? 1);
+  return (
+    <div className={`todo-node${data.done ? ' done' : ''}${selected ? ' selected' : ''}`}>
+      {Array.from({ length: inCount }, (_, i) => (
+        <Handle
+          key={`in-${i}`}
+          type="target"
+          position={Position.Left}
+          id={`in-${i}`}
+          style={{ top: `${((i + 1) / (inCount + 1)) * 100}%` }}
+        />
+      ))}
+      <div className="todo-node-title">{data.title}</div>
+      <div className="todo-node-sub">{data.done ? 'erledigt' : 'offen'}</div>
+      {Array.from({ length: outCount }, (_, i) => (
+        <Handle
+          key={`out-${i}`}
+          type="source"
+          position={Position.Right}
+          id={`out-${i}`}
+          style={{ top: `${((i + 1) / (outCount + 1)) * 100}%` }}
+        />
+      ))}
+    </div>
+  );
+}
+
+export default memo(CustomNode);

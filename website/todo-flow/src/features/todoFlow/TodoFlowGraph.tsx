@@ -1,0 +1,122 @@
+import { useMemo, useState } from 'react';
+import { Background, Controls, MiniMap, ReactFlow, type Node } from '@xyflow/react';
+import type { TodoItem } from './types';
+import { useElkLayout } from './useElkLayout';
+import CustomNode from './CustomNode';
+import CustomEdge from './CustomEdge';
+
+// nodeTypes/edgeTypes gehören bewusst auf Modulebene, damit React Flow sie
+// nicht bei jedem Rendern als "neu" interpretiert.
+const nodeTypes = { todo: CustomNode };
+const edgeTypes = { todoEdge: CustomEdge };
+
+interface ManualPos {
+  [id: string]: { x: number; y: number };
+}
+
+// Das komplette Diagramm: nimmt Todos entgegen, berechnet das Layout
+// (useElkLayout) und rendert alles mit React Flow (Zoom + Pan inklusive).
+// draggable=true (Demo v2): Todos lassen sich per Click+Drag verschieben.
+// Manuell verschobene Positionen werden gemerkt und überleben Re-Layouts;
+// Kanten an verschobenen Todos routen live über die Handle-Positionen.
+// "Auto-Layout" löscht alle manuellen Positionen.
+export default function TodoFlowGraph({ todos, draggable = false }: { todos: TodoItem[]; draggable?: boolean }) {
+  const { nodes: layoutNodes, edges: layoutEdges, ready } = useElkLayout(todos);
+  const [manualPos, setManualPos] = useState<ManualPos>({});
+
+  // Verwaiste manuelle Positionen (Todo gelöscht) verwerfen.
+  const activeIds = useMemo(() => new Set(todos.map((t) => t.id)), [todos]);
+  const effectiveManual = useMemo(() => {
+    const out: ManualPos = {};
+    for (const id of Object.keys(manualPos)) if (activeIds.has(id)) out[id] = manualPos[id];
+    return out;
+  }, [manualPos, activeIds]);
+
+  const onNodeDrag = (_event: MouseEvent | TouchEvent, node: Node) => {
+    setManualPos((m) => ({ ...m, [node.id]: { x: node.position.x, y: node.position.y } }));
+  };
+
+  const nodes: Node[] = useMemo(() => {
+    const outCount: Record<string, number> = {};
+    const inCount: Record<string, number> = {};
+    for (const e of layoutEdges) {
+      outCount[e.source] = (outCount[e.source] ?? 0) + 1;
+      inCount[e.target] = (inCount[e.target] ?? 0) + 1;
+    }
+    return layoutNodes.map((n) => ({
+      ...n,
+      position: effectiveManual[n.id] ?? n.position,
+      draggable,
+      data: { ...n.data, inCount: inCount[n.id] ?? 0, outCount: outCount[n.id] ?? 0 },
+    }));
+  }, [layoutNodes, effectiveManual, draggable, layoutEdges]);
+
+  const edges = useMemo(() => {
+    // Live-Kanten (an manuell verschobenen Todos) bekommen pro Source-Gruppe
+    // versetzte Bend-X-Offsets, damit sie sich nicht eine Strecke teilen.
+    const posOf = (id: string) => effectiveManual[id] ?? layoutNodes.find((n) => n.id === id)?.position ?? { x: 0, y: 0 };
+    const liveBySource = new Map<string, typeof layoutEdges>();
+    for (const e of layoutEdges) {
+      if (effectiveManual[e.source] || effectiveManual[e.target]) {
+        const arr = liveBySource.get(e.source) ?? [];
+        arr.push(e);
+        liveBySource.set(e.source, arr);
+      }
+    }
+    const bendX = new Map<string, number>();
+    for (const [src, arr] of liveBySource) {
+      const srcX = posOf(src).x + 180; // rechter Handle
+      arr.forEach((e, i) => {
+        const tgtX = posOf(e.target).x;
+        const base = (srcX + tgtX) / 2;
+        bendX.set(e.id, base + (i - (arr.length - 1) / 2) * 28);
+      });
+    }
+    // Jedem Edge einen eigenen Handle zuweisen (in-/out-Index pro Knoten)
+    const outIdx: Record<string, number> = {};
+    const inIdx: Record<string, number> = {};
+    return layoutEdges.map((e) => {
+      const oi = outIdx[e.source] = (outIdx[e.source] ?? -1) + 1;
+      const ii = inIdx[e.target] = (inIdx[e.target] ?? -1) + 1;
+      return {
+        ...e,
+        sourceHandle: `out-${oi}`,
+        targetHandle: `in-${ii}`,
+        data: {
+          ...e.data,
+          live: Boolean(effectiveManual[e.source] || effectiveManual[e.target]),
+          bendX: bendX.get(e.id),
+        },
+      };
+    });
+  }, [layoutEdges, effectiveManual, layoutNodes]);
+
+  return (
+    <div className="todo-flow-graph">
+      {!ready && <div className="todo-flow-loading">Layout wird berechnet…</div>}
+      {draggable && Object.keys(effectiveManual).length > 0 && (
+        <button className="demo-btn auto-layout-btn" onClick={() => setManualPos({})}>
+          Auto-Layout ({Object.keys(effectiveManual).length} manuell verschoben)
+        </button>
+      )}
+      <ReactFlow
+        nodes={nodes}
+        edges={edges}
+        nodeTypes={nodeTypes}
+        edgeTypes={edgeTypes}
+        onNodeDrag={draggable ? onNodeDrag : undefined}
+        fitView
+        nodesDraggable={draggable}
+        nodesConnectable={false}
+        panOnScroll
+        zoomOnScroll
+        minZoom={0.2}
+        maxZoom={2}
+      >
+        <Background gap={24} size={1} />
+        <Controls />
+        <MiniMap pannable zoomable />
+      </ReactFlow>
+    </div>
+  );
+}
