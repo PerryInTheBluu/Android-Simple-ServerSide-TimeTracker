@@ -367,9 +367,12 @@ def compute_display(timer, stats, base_ts, base_dur, cfg, theme_bg, mono, now, k
                 sublabel = ""
         bg = act_color or theme_bg
         # pause button for learning/work activities (by name or uni category);
-        # every other running activity gets the repeat-last-activity button instead
+        # every other running activity gets the repeat-last-activity button instead.
+        # Exception: while the pause activity itself is tracked, offer repeat
+        # instead of a second pause button.
         is_lernen_work = any(k in activity_name for k in ["lernen", "arbeit", "work", "study"])
-        show_pause = is_lernen_work or "uni" in tracked_keys
+        is_pause_activity = any(k in activity_name for k in ["pause", "kaffee", "break"])
+        show_pause = (is_lernen_work or "uni" in tracked_keys) and not is_pause_activity
         show_repeat = not show_pause
     elif timer.get("has_active_fixed_entry"):
         fixed = timer.get("fixed_entry") or {}

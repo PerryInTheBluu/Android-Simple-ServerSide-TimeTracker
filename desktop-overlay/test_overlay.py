@@ -71,6 +71,7 @@ ACT_SPORT = {"id": "a-sport", "name": "sport", "color": "", "color_id": 10, "cat
 ACT_YT = {"id": "a-yt", "name": "youtube", "color": "", "color_id": 1, "category": ""}
 ACT_WORK = {"id": "a-work", "name": "arbeit projekt", "color": "", "color_id": 15, "category": ""}
 ACT_VL = {"id": "a-vl", "name": "vorlesung mathe", "color": "", "color_id": 9, "category": '["7"]'}
+ACT_PAUSE = {"id": "a-pause", "name": "pause", "color": "", "color_id": 7, "category": '["7"]'}
 
 # Shape of /api/dashboard/day + /api/site-usage/today + /api/activities +
 # /api/categories merged, as stored in OverlayApp._stats_data.
@@ -254,6 +255,13 @@ class TestComputeDisplay(unittest.TestCase):
         d = render(running_timer(ACT_VL, 600), base_dur=600)  # "vorlesung mathe", category uni
         self.assertTrue(d["show_pause"])
         self.assertFalse(d["show_repeat"])
+
+    def test_pause_activity_gets_repeat_not_pause(self):
+        # tracking "pause" itself (uni category) must show the repeat-last
+        # button, not a second pause button
+        d = render(running_timer(ACT_PAUSE, 600), base_dur=600)
+        self.assertFalse(d["show_pause"])
+        self.assertTrue(d["show_repeat"])
 
     def test_pause_hidden_for_yt_and_fixed(self):
         d = render(running_timer(ACT_YT, 600), base_dur=600)
