@@ -64,8 +64,8 @@
 
 # Flowchart-Todo (`website/todo-flow/`) — Teil 1
 
-- [ ] **A1 [P1] Blinken/Flackern beim Verschieben von Todos beheben (`TodoFlowGraph.tsx`, `useElkLayout.ts`)** — Gruppe: Performance
-  - Beim Drag (Demo v2) wird aktuell bei jeder Bewegung neu gerendert/gelayoutet. Ursache finden (unnötige Re-Layouts/Re-Renders während `onNodeDrag`), Drag-Bewegung entkoppeln (Positionen lokal, Layout erst nach Drag-Ende), FPS während Drag messen.
+- [x] **A1 [P1] Blinken/Flackern beim Verschieben von Todos beheben (`TodoFlowGraph.tsx`, `useElkLayout.ts`)** — Gruppe: Performance — erledigt 2026-12-17 (Commit `054cfcb4f`)
+  - Ursache war `onNodeDrag` -> `setManualPos` pro Mousemove -> kompletter Re-Render inkl. aller Kanten. Jetzt `onNodeDragStop` (einmalig nach Drag-Ende). Gemessen: DOM-Mutationen pro Drag Chromium 5812 -> 307, Firefox headed 5086 -> 224; FPS konstant 60 (headed). FPS-Anzeige in DemoBar v2. Tests 27/27 + Fuzz-Drag 40/40.
 
 - [ ] **A2 [P2] „Hubel" am Kreuzungspunkt: kreuzt ein Pfeil einen anderen, soll einer einen Bogen/Sprung machen (`CustomEdge.tsx`)** — Gruppe: Edge-Rendering
   - Kreuzungspunkte aus den Kanten-Segmenten erkennen und an einem der beiden Pfeile einen kleinen Halbkreis-Bogen einzeichnen, damit klar ist, dass sich die Striche nicht berühren (nur an den Enden erlaubt). Prüfen gegen Junction-Regel im Test-Checker.
