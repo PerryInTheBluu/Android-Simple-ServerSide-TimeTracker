@@ -1,0 +1,361 @@
+#!/usr/bin/env python3
+"""Simple Time Tracker - Linux Overlay App.
+
+A minimal always-on-top overlay that shows the current activity duration.
+Click opens the tracking view (web dashboard). Drag to move, Shift+drag to scale.
+"""
+
+import json
+import math
+import os
+import sys
+import threading
+import time
+import webbrowser
+from datetime import datetime, timedelta
+from pathlib import Path
+from urllib.request import Request, urlopen
+from urllib.error import URLError
+
+try:
+    import tkinter as tk
+except ImportError:
+    print("tkinter is required (python3-tk)", file=sys.stderr)
+    sys.exit(1)
+
+# ---------------------------------------------------------------------------
+# Config
+# ---------------------------------------------------------------------------
+
+CONFIG_DIR = Path.home() / ".config" / "st-overlay"
+CONFIG_FILE = CONFIG_DIR / "config.json"
+
+DEFAULT_CONFIG = {
+    "server_url": "https://time.ts.piusdischinger.com",
+    "api_token": "",
+    "dashboard_url": "https://time.ts.piusdischinger.com/dashboard",
+    "width": 140,
+    "height": 48,
+    "x": None,
+    "y": None,
+    "scale": 1.0,
+    "dark_mode": True,
+    "poll_interval_ms": 5000,
+    "workday_goal_seconds": 8 * 3600,
+    "weekend_goal_seconds": 5 * 3600,
+    "yt_daily_budget_seconds": 2 * 3600,
+}
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+def load_config():
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    if CONFIG_FILE.exists():
+        try:
+            data = json.loads(CONFIG_FILE.read_text())
+            cfg = dict(DEFAULT_CONFIG)
+            cfg.update(data)
+            return cfg
+        except Exception:
+            pass
+    return dict(DEFAULT_CONFIG)
+
+
+def save_config(cfg):
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    CONFIG_FILE.write_text(json.dumps(cfg, indent=2))
+
+
+def api_get(cfg, path):
+    url = cfg["server_url"].rstrip("/") + path
+    req = Request(url, headers={"Authorization": f"Bearer {cfg['api_token']}"})
+    with urlopen(req, timeout=10) as resp:
+        return json.loads(resp.read().decode())
+
+
+def fmt_duration(seconds):
+    seconds = int(seconds)
+    h = seconds // 3600
+    m = (seconds % 3600) // 60
+    s = seconds % 60
+    if h > 0:
+        return f"{h}:{m:02d}:{s:02d}"
+    return f"{m}:{s:02d}"
+
+
+def fmt_remaining(seconds):
+    if seconds <= 0:
+        return "0:00"
+    return fmt_duration(seconds)
+
+
+def is_weekend():
+    return datetime.now().weekday() >= 5
+
+
+def color_for_progress(frac):
+    """Background color from green (0) to red (1+)."""
+    frac = max(0.0, min(1.0, frac))
+    if frac < 0.5:
+        t = frac / 0.5
+        r = int(60 + t * (220 - 60))
+        g = int(180 - t * (180 - 140))
+        b = int(80 - t * 40)
+    else:
+        t = (frac - 0.5) / 0.5
+        r = int(220 + t * 30)
+        g = int(140 - t * 100)
+        b = int(40)
+    return f"#{r:02x}{g:02x}{b:02x}"
+
+
+# ---------------------------------------------------------------------------
+# Overlay window
+# ---------------------------------------------------------------------------
+
+class OverlayApp:
+    def __init__(self):
+        self.cfg = load_config()
+        self.root = tk.Tk()
+        self.root.overrideredirect(True)
+        self.root.attributes("-topmost", True)
+
+        self.dark = self.cfg.get("dark_mode", True)
+        self.bg_color = "#1a1a2e" if self.dark else "#f0f0f0"
+        self.fg_color = "#e0e0e0" if self.dark else "#1a1a1a"
+
+        self.root.configure(bg=self.bg_color)
+
+        w = int(self.cfg["width"] * self.cfg.get("scale", 1.0))
+        h = int(self.cfg["height"] * self.cfg.get("scale", 1.0))
+        x = self.cfg.get("x")
+        y = self.cfg.get("y")
+        if x is None:
+            x = self.root.winfo_screenwidth() - w - 20
+        if y is None:
+            y = 20
+        self.root.geometry(f"{w}x{h}+{x}+{y}")
+
+        # Drag state
+        self._drag_start = None
+        self._resize_start = None
+
+        # Main label
+        self.label = tk.Label(
+            self.root,
+            text="--:--",
+            bg=self.bg_color,
+            fg=self.fg_color,
+            font=("DejaVu Sans Mono", max(8, int(11 * self.cfg.get("scale", 1.0)))),
+            justify="center",
+        )
+        self.label.pack(expand=True, fill="both")
+
+        # Sub label (secondary info)
+        self.sublabel = tk.Label(
+            self.root,
+            text="",
+            bg=self.bg_color,
+            fg=self.fg_color,
+            font=("DejaVu Sans Mono", max(7, int(8 * self.cfg.get("scale", 1.0)))),
+            justify="center",
+        )
+        self.sublabel.pack(expand=True, fill="both")
+
+        # Bindings: drag to move, shift+drag to scale, click to open dashboard
+        self.label.bind("<ButtonPress-1>", self._on_press)
+        self.label.bind("<B1-Motion>", self._on_motion)
+        self.label.bind("<ButtonRelease-1>", self._on_release)
+        self.sublabel.bind("<ButtonPress-1>", self._on_press)
+        self.sublabel.bind("<B1-Motion>", self._on_motion)
+        self.sublabel.bind("<ButtonRelease-1>", self._on_release)
+        self.root.bind("<ButtonPress-1>", self._on_press)
+        self.root.bind("<B1-Motion>", self._on_motion)
+        self.root.bind("<ButtonRelease-1>", self._on_release)
+
+        # Double-click opens settings
+        self.label.bind("<Double-Button-1>", lambda e: self._open_settings())
+        self.sublabel.bind("<Double-Button-1>", lambda e: self._open_settings())
+
+        self._poll()
+        self.root.mainloop()
+
+    def _on_press(self, event):
+        self._drag_start = (event.x_root, event.y_root, self.root.winfo_x(), self.root.winfo_y())
+        self._resize_start = (
+            event.x_root, event.y_root,
+            self.root.winfo_width(), self.root.winfo_height(),
+            bool(event.state & 0x1),  # shift mask
+        )
+        self._moved = False
+
+    def _on_motion(self, event):
+        if self._drag_start is None:
+            return
+        dx = event.x_root - self._drag_start[0]
+        dy = event.x_root - self._drag_start[1]
+        if abs(dx) + abs(dy) > 3:
+            self._moved = True
+        if self._resize_start and (event.state & 0x1):
+            # Shift+drag: scale
+            start_w = self._resize_start[2]
+            start_h = self._resize_start[3]
+            scale = self.cfg.get("scale", 1.0)
+            new_scale = max(0.4, min(3.0, scale + dx / 200.0))
+            self.cfg["scale"] = round(new_scale, 2)
+            w = int(self.cfg["width"] * new_scale)
+            h = int(self.cfg["height"] * new_scale)
+            self.root.geometry(f"{w}x{h}+{self.root.winfo_x()}+{self.root.winfo_y()}")
+            self._update_fonts()
+        else:
+            # Drag: move
+            new_x = self._drag_start[2] + dx
+            new_y = self._drag_start[3] + dy
+            self.root.geometry(f"+{new_x}+{new_y}")
+
+    def _on_release(self, event):
+        if self._drag_start is not None and not self._moved:
+            # Click without drag: open dashboard
+            webbrowser.open(self.cfg["dashboard_url"])
+        self._drag_start = None
+        self._resize_start = None
+        # Persist position and scale
+        self.cfg["x"] = self.root.winfo_x()
+        self.cfg["y"] = self.root.winfo_y()
+        save_config(self.cfg)
+
+    def _update_fonts(self):
+        scale = self.cfg.get("scale", 1.0)
+        self.label.config(font=("DejaVu Sans Mono", max(8, int(11 * scale))))
+        self.sublabel.config(font=("DejaVu Sans Mono", max(7, int(8 * scale))))
+
+    def _open_settings(self):
+        win = tk.Toplevel(self.root)
+        win.title("ST Overlay Settings")
+        win.geometry("400x500")
+        win.attributes("-topmost", True)
+
+        entries = {}
+        fields = [
+            ("server_url", "Server URL"),
+            ("api_token", "API Token"),
+            ("dashboard_url", "Dashboard URL"),
+            ("width", "Base width (px)"),
+            ("height", "Base height (px)"),
+            ("scale", "Scale"),
+            ("poll_interval_ms", "Poll interval (ms)"),
+            ("yt_daily_budget_seconds", "YT daily budget (s)"),
+            ("workday_goal_seconds", "Workday goal (s)"),
+            ("weekend_goal_seconds", "Weekend goal (s)"),
+        ]
+        for i, (key, label) in enumerate(fields):
+            tk.Label(win, text=label).grid(row=i, column=0, sticky="w", padx=5, pady=2)
+            e = tk.Entry(win, width=30)
+            e.insert(0, str(self.cfg.get(key, "")))
+            e.grid(row=i, column=1, padx=5, pady=2)
+            entries[key] = e
+
+        dark_var = tk.BooleanVar(value=self.cfg.get("dark_mode", True))
+        tk.Checkbutton(win, text="Dark mode", variable=dark_var).grid(row=len(fields), column=0, columnspan=2, sticky="w", padx=5, pady=5)
+
+        def save():
+            for key, e in entries.items():
+                val = e.get()
+                if key in ("width", "height", "poll_interval_ms", "yt_daily_budget_seconds", "workday_goal_seconds", "weekend_goal_seconds"):
+                    try:
+                        val = int(val)
+                    except ValueError:
+                        pass
+                elif key == "scale":
+                    try:
+                        val = float(val)
+                    except ValueError:
+                        pass
+                self.cfg[key] = val
+            self.cfg["dark_mode"] = dark_var.get()
+            save_config(self.cfg)
+            self.dark = self.cfg["dark_mode"]
+            self.bg_color = "#1a1a2e" if self.dark else "#f0f0f0"
+            self.fg_color = "#e0e0e0" if self.dark else "#1a1a1a"
+            self.root.configure(bg=self.bg_color)
+            self.label.config(bg=self.bg_color, fg=self.fg_color)
+            self.sublabel.config(bg=self.bg_color, fg=self.fg_color)
+            w = int(self.cfg["width"] * self.cfg["scale"])
+            h = int(self.cfg["height"] * self.cfg["scale"])
+            self.root.geometry(f"{w}x{h}+{self.root.winfo_x()}+{self.root.winfo_y()}")
+            self._update_fonts()
+            win.destroy()
+
+        tk.Button(win, text="Save", command=save).grid(row=len(fields) + 1, column=0, columnspan=2, pady=10)
+
+    def _poll(self):
+        threading.Thread(target=self._fetch, daemon=True).start()
+        self.root.after(self.cfg.get("poll_interval_ms", 5000), self._poll)
+
+    def _fetch(self):
+        try:
+            timer = api_get(self.cfg, "/api/timer/current")
+            today = datetime.now().strftime("%Y-%m-%d")
+            day_data = api_get(self.cfg, f"/api/dashboard/day?date={today}")
+            yt_data = api_get(self.cfg, "/api/site-usage/today?site=youtube")
+
+            self.root.after(0, lambda: self._update(timer, day_data, yt_data))
+        except Exception as e:
+            self.root.after(0, lambda: self._show_error(str(e)))
+
+    def _show_error(self, msg):
+        self.label.config(text="ERR", bg="#660000")
+        self.sublabel.config(text=msg[:30], bg="#660000")
+
+    def _update(self, timer, day_data, yt_data):
+        running = timer.get("running", False)
+        entry = timer.get("entry") or {}
+        activity = entry.get("activity") or {}
+        activity_name = (activity.get("name") or "").lower()
+        duration = entry.get("duration_seconds", 0)
+
+        # Determine category of activity
+        cat = (activity.get("category") or "").lower() if activity else ""
+        is_yt = "youtube" in activity_name or "yt" == activity_name
+        is_uni_work = any(k in activity_name for k in ["uni", "arbeit", "work", "study", "lecture", "vorlesung"])
+
+        # Total tracked today
+        total_today = day_data.get("total_seconds", 0)
+
+        lines = []
+        sublines = []
+
+        if running:
+            lines.append(fmt_duration(duration))
+            # Background color based on progress
+            if is_yt:
+                budget = self.cfg.get("yt_daily_budget_seconds", 7200)
+                yt_used = yt_data.get("watched_seconds", 0) if yt_data else 0
+                yt_remaining = max(0, budget - yt_used)
+                sublines.append(f"YT: -{fmt_remaining(yt_remaining)}")
+                frac = yt_used / budget if budget > 0 else 1
+                self.label.config(bg=color_for_progress(frac))
+                self.sublabel.config(bg=color_for_progress(frac))
+            elif is_uni_work:
+                goal = self.cfg.get("weekend_goal_seconds", 18000) if is_weekend() else self.cfg.get("workday_goal_seconds", 28800)
+                remaining = max(0, goal - total_today)
+                sublines.append(f"left: {fmt_remaining(remaining)}")
+                frac = total_today / goal if goal > 0 else 1
+                self.label.config(bg=color_for_progress(frac))
+                self.sublabel.config(bg=color_for_progress(frac))
+            else:
+                self.label.config(bg=self.bg_color)
+                self.sublabel.config(bg=self.bg_color)
+        else:
+            lines.append("--:--")
+            self.label.config(bg=self.bg_color)
+            self.sublabel.config(bg=self.bg_color)
+
+        self.label.config(text="\n".join(lines), fg=self.fg_color)
+        self.sublabel.config(text="\n".join(sublines), fg=self.fg_color)
+
+
+if __name__ == "__main__":
+    OverlayApp()

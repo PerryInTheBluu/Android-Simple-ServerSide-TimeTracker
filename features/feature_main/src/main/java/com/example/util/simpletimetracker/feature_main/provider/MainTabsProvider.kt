@@ -122,6 +122,6 @@ class MainTabsProvider @Inject constructor(
     }
 
     private fun loadMainTab(): NavigationTab {
-        return NavigationTab.Goals
+        return if (NavigationTab.Uni in tabsList) NavigationTab.Uni else NavigationTab.Goals
     }
 }
