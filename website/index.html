@@ -6302,6 +6302,15 @@ applyGapFillContextToggle();
       if (node.scrollHeight > node.clientHeight + 1) return; // scrollbarer Bereich -> nicht umschalten
       node = node.parentNode;
     }
+    // Seite soll normal scrollen; Tab-Wechsel erst, wenn die Seite am Anschlag ist
+    const doc = (typeof document !== "undefined" && (document.scrollingElement || document.documentElement)) || null;
+    if (doc) {
+      const st = doc.scrollTop || 0;
+      const sh = doc.scrollHeight || 0;
+      const ch = doc.clientHeight || 0;
+      if (delta > 0 && st + ch < sh - 1) return;   // Seite kann noch runter scrollen
+      if (delta < 0 && st > 0) return;               // Seite kann noch hoch scrollen
+    }
     const order = ["tracking", "analytics", "uni", "todos", "notes"];
     const cur = order.indexOf(currentTab);
     if (cur === -1) return;
