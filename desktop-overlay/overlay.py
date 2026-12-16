@@ -43,12 +43,13 @@ DEFAULT_CONFIG = {
     "server_url": "https://time.ts.piusdischinger.com",
     "api_token": "",
     "dashboard_url": "https://time.ts.piusdischinger.com/dashboard",
-    "width": 140,
-    "height": 48,
+    "width": 120,
+    "height": 40,
     "x": None,
     "y": None,
     "scale": 1.0,
-    "dark_mode": True,
+    "dark_mode": "auto",
+    "theme_check_ms": 30000,
     "use_websocket": True,
     "timer_interval_ms": 5000,
     "stats_interval_ms": 60000,
@@ -107,6 +108,52 @@ def is_weekend():
     return datetime.now().weekday() >= 5
 
 
+def _parse_iso(s):
+    try:
+        return datetime.fromisoformat(str(s).replace("Z", "+00:00"))
+    except Exception:
+        return None
+
+
+def detect_system_dark():
+    import subprocess
+    for cmd in (
+        ["kreadconfig6", "--file", "kdeglobals", "--group", "General", "--key", "ColorScheme"],
+        ["kreadconfig5", "--file", "kdeglobals", "--group", "General", "--key", "ColorScheme"],
+    ):
+        try:
+            out = subprocess.run(cmd, capture_output=True, text=True, timeout=3).stdout.strip()
+            if out:
+                return "dark" in out.lower()
+        except Exception:
+            pass
+    try:
+        out = subprocess.run(
+            ["gsettings", "get", "org.gnome.desktop.interface", "color-scheme"],
+            capture_output=True, text=True, timeout=3,
+        ).stdout.strip().lower()
+        if "dark" in out:
+            return True
+        if out:
+            return False
+    except Exception:
+        pass
+    return None
+
+
+def resolve_dark(cfg):
+    val = cfg.get("dark_mode", "auto")
+    if isinstance(val, bool):
+        return val
+    s = str(val).strip().lower()
+    if s in ("true", "1", "yes", "dark"):
+        return True
+    if s in ("false", "0", "no", "light"):
+        return False
+    detected = detect_system_dark()
+    return detected if detected is not None else True
+
+
 def color_for_progress(frac):
     frac = max(0.0, min(1.0, frac))
     if frac < 0.5:
@@ -133,7 +180,7 @@ class OverlayApp:
         self.root.overrideredirect(True)
         self.root.attributes("-topmost", True)
 
-        self.dark = self.cfg.get("dark_mode", True)
+        self.dark = resolve_dark(self.cfg)
         self.bg_color = "#1a1a2e" if self.dark else "#f0f0f0"
         self.fg_color = "#e0e0e0" if self.dark else "#1a1a1a"
 
@@ -158,7 +205,7 @@ class OverlayApp:
             text="--:--",
             bg=self.bg_color,
             fg=self.fg_color,
-            font=("DejaVu Sans Mono", max(8, int(11 * self.cfg.get("scale", 1.0)))),
+            font=("DejaVu Sans Mono", max(9, int(12 * self.cfg.get("scale", 1.0)))),
             justify="center",
         )
         self.label.pack(expand=True, fill="both")
@@ -168,7 +215,7 @@ class OverlayApp:
             text="",
             bg=self.bg_color,
             fg=self.fg_color,
-            font=("DejaVu Sans Mono", max(7, int(8 * self.cfg.get("scale", 1.0)))),
+            font=("DejaVu Sans Mono", max(6, int(7 * self.cfg.get("scale", 1.0)))),
             justify="center",
         )
         self.sublabel.pack(expand=True, fill="both")
@@ -192,6 +239,7 @@ class OverlayApp:
 
         self._start_polling()
         self._start_local_tick()
+        self._theme_job = self.root.after(max(5000, int(self.cfg.get("theme_check_ms", 30000))), self._theme_tick)
         self.root.mainloop()
 
     # ---- window drag/scale ----
@@ -235,8 +283,24 @@ class OverlayApp:
 
     def _update_fonts(self):
         scale = self.cfg.get("scale", 1.0)
-        self.label.config(font=("DejaVu Sans Mono", max(8, int(11 * scale))))
-        self.sublabel.config(font=("DejaVu Sans Mono", max(7, int(8 * scale))))
+        self.label.config(font=("DejaVu Sans Mono", max(9, int(12 * scale))))
+        self.sublabel.config(font=("DejaVu Sans Mono", max(6, int(7 * scale))))
+
+    def _apply_theme(self):
+        self.bg_color = "#1a1a2e" if self.dark else "#f0f0f0"
+        self.fg_color = "#e0e0e0" if self.dark else "#1a1a1a"
+        self.root.configure(bg=self.bg_color)
+        self.label.config(bg=self.bg_color, fg=self.fg_color)
+        self.sublabel.config(bg=self.bg_color, fg=self.fg_color)
+        self._render()
+
+    def _theme_tick(self):
+        if not isinstance(self.cfg.get("dark_mode", "auto"), bool):
+            new_dark = resolve_dark(self.cfg)
+            if new_dark != self.dark:
+                self.dark = new_dark
+                self._apply_theme()
+        self._theme_job = self.root.after(max(5000, int(self.cfg.get("theme_check_ms", 30000))), self._theme_tick)
 
     # ---- settings dialog ----
 
@@ -254,6 +318,8 @@ class OverlayApp:
             ("width", "Base width (px)"),
             ("height", "Base height (px)"),
             ("scale", "Scale"),
+            ("dark_mode", "Dark mode (auto/true/false)"),
+            ("theme_check_ms", "Theme check (ms)"),
             ("timer_interval_ms", "Timer poll (ms)"),
             ("stats_interval_ms", "Stats poll (ms)"),
             ("ws_reconnect_ms", "WS reconnect (ms)"),
@@ -269,9 +335,6 @@ class OverlayApp:
             entries[key] = e
 
         row = len(fields)
-        dark_var = tk.BooleanVar(value=self.cfg.get("dark_mode", True))
-        tk.Checkbutton(win, text="Dark mode", variable=dark_var).grid(row=row, column=0, columnspan=2, sticky="w", padx=5, pady=3)
-        row += 1
         ws_var = tk.BooleanVar(value=self.cfg.get("use_websocket", True))
         tk.Checkbutton(win, text="Use WebSocket (push, battery-saving)", variable=ws_var).grid(row=row, column=0, columnspan=2, sticky="w", padx=5, pady=3)
 
@@ -279,7 +342,7 @@ class OverlayApp:
             for key, e in entries.items():
                 val = e.get()
                 if key in ("width", "height", "timer_interval_ms", "stats_interval_ms",
-                           "ws_reconnect_ms", "yt_daily_budget_seconds",
+                           "ws_reconnect_ms", "theme_check_ms", "yt_daily_budget_seconds",
                            "workday_goal_seconds", "weekend_goal_seconds"):
                     try:
                         val = int(val)
@@ -291,15 +354,10 @@ class OverlayApp:
                     except ValueError:
                         pass
                 self.cfg[key] = val
-            self.cfg["dark_mode"] = dark_var.get()
             self.cfg["use_websocket"] = ws_var.get()
             save_config(self.cfg)
-            self.dark = self.cfg["dark_mode"]
-            self.bg_color = "#1a1a2e" if self.dark else "#f0f0f0"
-            self.fg_color = "#e0e0e0" if self.dark else "#1a1a1a"
-            self.root.configure(bg=self.bg_color)
-            self.label.config(bg=self.bg_color, fg=self.fg_color)
-            self.sublabel.config(bg=self.bg_color, fg=self.fg_color)
+            self.dark = resolve_dark(self.cfg)
+            self._apply_theme()
             w = int(self.cfg["width"] * self.cfg["scale"])
             h = int(self.cfg["height"] * self.cfg["scale"])
             self.root.geometry(f"{w}x{h}+{self.root.winfo_x()}+{self.root.winfo_y()}")
@@ -405,9 +463,18 @@ class OverlayApp:
     def _on_timer(self, data):
         self._timer_data = data
         entry = data.get("entry") or {}
+        fixed = data.get("fixed_entry") or {}
         if data.get("running") and entry.get("duration_seconds") is not None:
             self._timer_base_ts = time.monotonic()
             self._timer_base_dur = entry.get("duration_seconds", 0)
+        elif data.get("has_active_fixed_entry") and fixed.get("started_at"):
+            started = _parse_iso(fixed["started_at"])
+            if started is not None:
+                self._timer_base_ts = time.monotonic()
+                self._timer_base_dur = max(0, int((datetime.now(started.tzinfo) - started).total_seconds()))
+            else:
+                self._timer_base_ts = None
+                self._timer_base_dur = 0
         else:
             self._timer_base_ts = None
             self._timer_base_dur = 0
@@ -467,6 +534,20 @@ class OverlayApp:
                 bg = self.bg_color
             self.label.config(bg=bg)
             self.sublabel.config(bg=bg)
+        elif timer.get("has_active_fixed_entry"):
+            fixed = timer.get("fixed_entry") or {}
+            fact = fixed.get("activity") or {}
+            name = fact.get("name") or "Aktiv"
+            if self._timer_base_ts is not None:
+                duration = self._timer_base_dur + int(time.monotonic() - self._timer_base_ts)
+            else:
+                duration = 0
+            end_iso = timer.get("active_fixed_entry_ends_at") or fixed.get("ended_at") or ""
+            end_dt = _parse_iso(end_iso)
+            end_str = end_dt.astimezone().strftime("%H:%M") if end_dt else (end_iso[11:16] if len(end_iso) >= 16 else "")
+            self.label.config(text=f"{name} {fmt_duration(duration)}", bg=self.bg_color, fg=self.fg_color)
+            hint = f"endet {end_str} (fix)" if end_str else "(fix)"
+            self.sublabel.config(text=hint, bg=self.bg_color, fg=self.fg_color)
         else:
             self.label.config(text="--:--", bg=self.bg_color, fg=self.fg_color)
             self.sublabel.config(text="", bg=self.bg_color, fg=self.fg_color)

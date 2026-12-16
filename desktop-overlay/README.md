@@ -5,11 +5,11 @@ Minimale Linux-Overlay-App für Simple Time Tracker. Zeigt die laufende Aktivit�
 ## Start
 
 ```bash
-pip install websocket-client   # optional, für WebSocket-Push
+sudo pacman -S tk python-websocket-client   # CachyOS/Arch (kein pip systemweit, PEP 668)
 python3 overlay.py
 ```
 
-Voraussetzung: `python3-tk`. Ohne `websocket-client` läuft die App mit HTTP-Polling (Fallback).
+Ohne `websocket-client` läuft die App mit HTTP-Polling (Fallback). Alternativ venv: `python3 -m venv ~/.venv/st-overlay && source ~/.venv/st-overlay/bin/activate && pip install websocket-client`.
 
 ## Akku-Optimierung
 
@@ -31,9 +31,10 @@ Geschätzter Verbrauch: **< 0.2% Akku/8h** mit WebSocket, ~1% mit reinem 5s-Poll
 | `server_url` | `https://time.ts.piusdischinger.com` | Server URL |
 | `api_token` | `""` | API Token (Bearer) |
 | `dashboard_url` | `.../dashboard` | URL die per Klick geöffnet wird |
-| `width` / `height` | 140 / 48 | Basis-Größe (px) |
+| `width` / `height` | 120 / 40 | Basis-Größe (px) |
 | `scale` | 1.0 | Skalierung (0.4–3.0) |
-| `dark_mode` | true | Dark/Light Mode |
+| `dark_mode` | `auto` | `auto` = folgt dem System-Theme (KDE `kdeglobals` / GNOME `color-scheme`, Check alle `theme_check_ms`), `true`/`false` = manuell |
+| `theme_check_ms` | 30000 | Intervall für System-Theme-Check bei `auto` |
 | `use_websocket` | true | WebSocket-Push aktivieren |
 | `timer_interval_ms` | 5000 | Timer-Poll-Intervall (ms) |
 | `stats_interval_ms` | 60000 | Stats-Poll-Intervall (ms) |
@@ -54,4 +55,10 @@ Geschätzter Verbrauch: **< 0.2% Akku/8h** mit WebSocket, ~1% mit reinem 5s-Poll
 - Laufender Timer: `H:MM:SS` / `M:SS` (tickt lokal sekündlich)
 - YouTube-Aktivität: zusätzlich YT-Restbudget, Hintergrund grün→rot nach Fortschritt
 - Uni/Arbeit: zusätzlich Restzeit zum Tagesziel (8h werktags / 5h WE), Hintergrund grün→rot
+- Fixe Aktivität mit eingetragenem Ende (z. B. Vorlesung 90 Min): `Name H:MM:SS` + `endet HH:MM (fix)` — als getrackt sichtbar, bis das Ende erreicht ist
 - Kein Timer: `--:--`
+
+## Updates
+
+Die App liegt versioniert im TimeTracker-Repo (Branch `feat/todo-graph-planner`):
+`git pull` im Repo, dann Overlay neu starten. Config in `~/.config/st-overlay/config.json` bleibt erhalten.
