@@ -891,7 +891,7 @@ async function handleTileClick(activityId, isRunning) {
   }
   const act = state.activities.find((a) => a.id === activityId);
   const promptTags = getPromptTagsForActivity(act);
-  if (promptTags.length > 0) {
+  if (promptTags.length > 0 && !isUniActivity(act)) {
     openTagPicker(act, promptTags);
     return;
   }
