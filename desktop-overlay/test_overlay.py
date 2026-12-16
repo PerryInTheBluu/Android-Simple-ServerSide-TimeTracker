@@ -16,7 +16,7 @@ import overlay
 # Fixed clock: Monday 2024-01-01 12:00 UTC (2024-01-01 was a Monday).
 NOW = datetime(2024, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
 MONO = 1000.0
-THEME_BG = "#1a1a2e"  # dark theme background
+THEME_BG = "#000000"  # dark theme background
 
 
 def make_cfg():
@@ -292,6 +292,21 @@ class TestComputeDisplay(unittest.TestCase):
                                     kde_activity="Vibe Coding")
         self.assertTrue(d["show_vibe_corner"])
 
+    def test_toggles_disable_corner_and_grip(self):
+        cfg = make_cfg()
+        cfg["show_vibe_corner"] = False
+        cfg["show_scale_grip"] = False
+        timer = running_timer(ACT_CRT, 60)
+        d = overlay.compute_display(timer, STATS, MONO, 60, cfg, THEME_BG, MONO, NOW,
+                                    kde_activity="vibe coding")
+        self.assertFalse(d["show_vibe_corner"])
+        self.assertFalse(d["show_grip"])
+        # defaults: both on
+        d = overlay.compute_display(timer, STATS, MONO, 60, make_cfg(), THEME_BG, MONO, NOW,
+                                    kde_activity="vibe coding")
+        self.assertTrue(d["show_vibe_corner"])
+        self.assertTrue(d["show_grip"])
+
 
 class TestFindLastFinishedEntry(unittest.TestCase):
     def test_picks_latest_finished_excluding_running_activity(self):
@@ -325,6 +340,21 @@ class TestFindLastFinishedEntry(unittest.TestCase):
         self.assertIsNone(overlay.find_last_finished_entry(None, None, NOW))
 
 
+class TestDbusParsing(unittest.TestCase):
+    def test_parse_qdbus_uuid(self):
+        self.assertEqual(overlay._parse_dbus_output("{abc-123}\n"), "abc-123")
+
+    def test_parse_busctl_property(self):
+        self.assertEqual(overlay._parse_dbus_output('s "{abc-123}"'), "abc-123")
+
+    def test_parse_name(self):
+        self.assertEqual(overlay._parse_dbus_output("vibe coding\n"), "vibe coding")
+
+    def test_parse_errors(self):
+        self.assertEqual(overlay._parse_dbus_output("Error: org.freedesktop.DBus.Error.ServiceUnknown"), "")
+        self.assertEqual(overlay._parse_dbus_output(""), "")
+
+
 class TestHelpers(unittest.TestCase):
     def test_fmt_duration(self):
         self.assertEqual(overlay.fmt_duration(47 * 3600), "47:00:00")
@@ -341,7 +371,7 @@ class TestHelpers(unittest.TestCase):
         # YIQ rule like the webdash (threshold 135): green 134.6 -> white text
         self.assertEqual(overlay.fg_for_bg("#4CAF50"), "#f5f5f5")
         self.assertEqual(overlay.fg_for_bg("#FFEB3B"), "#111111")  # yellow -> dark
-        self.assertEqual(overlay.fg_for_bg("#1a1a2e"), "#f5f5f5")    # dark theme bg -> white
+        self.assertEqual(overlay.fg_for_bg("#000000"), "#f5f5f5")    # dark theme bg -> white
 
 
 if __name__ == "__main__":

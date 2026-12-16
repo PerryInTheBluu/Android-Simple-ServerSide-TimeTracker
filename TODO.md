@@ -16,6 +16,7 @@
 
 ## Offen (neu)
 
+- [x] **O1a [P2] Overlay-Layout: Vibe-Ecke nach rechts oben, Aktions-Icon (Pause/Repeat) nach links** — Skalier-Griff (rechts unten) und Icon überlappen nicht mehr.
 - [ ] **O1 [P2] Webdash Uni-Tab Klickverhalten (`website/index.html`)** — Klick auf Vorlesungs-Icon = als Vorlesung mit Standarddauer buchen (ohne Rückfrage); Klick auf Kartenfläche = als „lernen" starten, ebenfalls ohne Rückfrage. Aktuell öffnet der Kartenklick ggf. den Tag-Picker.
 - [ ] **O2 [P3] Overlay-Fenster optisch abgerundete Ecken** (X11 XShape) — aktuell nur runde Skalier-Hitbox.
 

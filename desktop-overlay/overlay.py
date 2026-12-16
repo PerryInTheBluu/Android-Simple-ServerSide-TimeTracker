@@ -68,6 +68,8 @@ DEFAULT_CONFIG = {
     "yt_daily_budget_seconds": 2 * 3600,
     "vibe_activity_keyword": "vibe",  # KDE activity name containing this -> corner accent
     "activity_check_ms": 5000,
+    "show_vibe_corner": True,   # toggle: white-green corner accent
+    "show_scale_grip": True,    # toggle: scale grip triangle bottom-right
 }
 
 # ---------------------------------------------------------------------------
@@ -391,10 +393,14 @@ def compute_display(timer, stats, base_ts, base_dur, cfg, theme_bg, mono, now, k
         show_repeat = False
     fg = fg_for_bg(bg)
     keyword = str(cfg.get("vibe_activity_keyword", "vibe")).lower()
-    show_vibe_corner = bool(kde_activity and keyword and keyword in kde_activity.lower())
+    show_vibe_corner = (
+        bool(cfg.get("show_vibe_corner", True))
+        and bool(kde_activity and keyword and keyword in kde_activity.lower())
+    )
+    show_grip = bool(cfg.get("show_scale_grip", True))
     return {"label": label, "sublabel": sublabel, "bg": bg, "fg": fg,
             "show_pause": show_pause, "show_repeat": show_repeat,
-            "show_vibe_corner": show_vibe_corner}
+            "show_vibe_corner": show_vibe_corner, "show_grip": show_grip}
 
 
 def find_last_finished_entry(stats, exclude_activity_id, now):
@@ -439,36 +445,51 @@ RESIZE_CURSORS = ("bottom_right_corner", "size_nw_se", "fleur", "")
 
 def _run(cmd, timeout=3):
     import subprocess
+    # Sanitize the environment: when the overlay is started from a terminal
+    # whose LD_LIBRARY_PATH points at an incompatible libstdc++ (e.g. editor
+    # extensions), qdbus/qdbus6 crash with GLIBCXX errors and no activity is
+    # ever detected. qdbus/busctl work fine with a clean env.
+    env = dict(os.environ)
+    env.pop("LD_LIBRARY_PATH", None)
+    env.pop("LD_PRELOAD", None)
     try:
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout).stdout.strip()
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env).stdout.strip()
     except Exception:
         return ""
 
 
+def _parse_dbus_output(out):
+    """Extract a value from qdbus/busctl output (pure, testable)."""
+    out = (out or "").strip()
+    if not out or "Error" in out or "Unknown" in out or "No such" in out:
+        return ""
+    if '"' in out:  # busctl get-property prints: s "<value>"
+        out = out.split('"')[-2]
+    return out.strip().strip("{}").strip()
+
+
 def _kde_current_activity_uuid():
-    # kactivitymanagerd (Plasma 5/6): current activity uuid
-    for qdbus in ("qdbus6", "qdbus", "busctl"):
-        if qdbus == "busctl":
-            out = _run(["busctl", "--user", "get-property", "org.kde.kactivitymanagerd",
-                        "/ActivityManager/Activities", "org.kde.ActivityManager.Activities",
-                        "CurrentActivity"])
-            # busctl prints: s "<uuid>"
-            if out:
-                return out.split('"')[-2] if '"' in out else out.split()[-1]
-        else:
-            out = _run([qdbus, "org.kde.kactivitymanagerd", "/ActivityManager/Activities",
-                        "org.kde.ActivityManager.Activities.CurrentActivity"])
-            if out and "Error" not in out:
-                return out
-            out = _run([qdbus, "org.kde.kactivitymanagerd", "/ActivityManager/Activities",
-                        "org.kde.ActivityManager.Activities.currentActivity"])
-            if out and "Error" not in out:
-                return out
-    # KWin fallback: org.kde.KWin currentActivity (uuid)
-    for qdbus in ("qdbus6", "qdbus"):
-        out = _run([qdbus, "org.kde.KWin", "/KWin", "currentActivity"])
-        if out and "Error" not in out:
-            return out
+    # Verified on Plasma 6 (kactivitymanagerd owns org.kde.ActivityManager;
+    # CurrentActivity is a METHOD, not a property). busctl first - it has no
+    # Qt deps, so it also works when qdbus is broken by a polluted LD_LIBRARY_PATH.
+    val = _parse_dbus_output(_run([
+        "busctl", "--user", "call", "org.kde.ActivityManager",
+        "/ActivityManager/Activities", "org.kde.ActivityManager.Activities",
+        "CurrentActivity",
+    ]))
+    if val:
+        return val
+    for svc in ("org.kde.ActivityManager", "org.kde.kactivitymanagerd"):
+        for qdbus in ("qdbus6", "qdbus"):
+            for member in ("org.kde.ActivityManager.Activities.CurrentActivity",
+                           "org.kde.ActivityManager.Activities.currentActivity"):
+                val = _parse_dbus_output(_run([qdbus, svc, "/ActivityManager/Activities", member]))
+                if val:
+                    return val
+    for qdbus in ("qdbus6", "qdbus"):  # KWin fallback
+        val = _parse_dbus_output(_run([qdbus, "org.kde.KWin", "/KWin", "currentActivity"]))
+        if val:
+            return val
     return ""
 
 
@@ -477,11 +498,21 @@ def kde_activity_name():
     uuid = _kde_current_activity_uuid()
     if not uuid:
         return ""
-    for qdbus in ("qdbus6", "qdbus"):
-        out = _run([qdbus, "org.kde.kactivitymanagerd", "/ActivityManager/Activities",
-                    "org.kde.ActivityManager.Activities.ActivityName", uuid])
-        if out and "Error" not in out:
-            return out
+    # busctl needs the explicit signature for method args: ActivityName s "<uuid>"
+    val = _parse_dbus_output(_run([
+        "busctl", "--user", "call", "org.kde.ActivityManager",
+        "/ActivityManager/Activities", "org.kde.ActivityManager.Activities",
+        "ActivityName", "s", uuid,
+    ]))
+    if val:
+        return val
+    for svc in ("org.kde.ActivityManager", "org.kde.kactivitymanagerd"):
+        for qdbus in ("qdbus6", "qdbus"):
+            for member in ("org.kde.ActivityManager.Activities.ActivityName",
+                           "org.kde.ActivityManager.Activities.activityName"):
+                val = _parse_dbus_output(_run([qdbus, svc, "/ActivityManager/Activities", member, uuid]))
+                if val:
+                    return val
     return ""
 
 
@@ -510,7 +541,7 @@ class OverlayApp:
         self.root.attributes("-topmost", True)
 
         self.dark = resolve_dark(self.cfg)
-        self.bg_color = "#1a1a2e" if self.dark else "#f0f0f0"
+        self.bg_color = "#000000" if self.dark else "#f0f0f0"
         self.fg_color = "#e0e0e0" if self.dark else "#1a1a1a"
 
         self.root.configure(bg=self.bg_color)
@@ -636,8 +667,12 @@ class OverlayApp:
         self.root.mainloop()
 
     def _activity_tick(self):
-        self._kde_activity = kde_activity_name()
-        self._render()
+        name = kde_activity_name()
+        if name != self._kde_activity:
+            self._kde_activity = name
+            if os.environ.get("ST_OVERLAY_DEBUG"):
+                print(f"[overlay] KDE activity: {name!r}", file=sys.stderr)
+            self._render()
         self._activity_job = self.root.after(max(1000, int(self.cfg.get("activity_check_ms", 10000))), self._activity_tick)
 
     def _draw_corner(self, bg):
@@ -723,7 +758,7 @@ class OverlayApp:
         self.grip.config(font=("DejaVu Sans", max(8, int(10 * scale)), "bold"))
 
     def _apply_theme(self):
-        self.bg_color = "#1a1a2e" if self.dark else "#f0f0f0"
+        self.bg_color = "#000000" if self.dark else "#f0f0f0"
         self.fg_color = "#e0e0e0" if self.dark else "#1a1a1a"
         # A WM theme switch can remap/resize an override-redirect window; the
         # leftover area then shows the raw root bg (black in dark mode) as a bar
@@ -763,7 +798,13 @@ class OverlayApp:
         field_bg = "#262640" if self.dark else "#ffffff"   # slightly elevated fields
         accent = "#4CAF50"
         win.configure(bg=bg)
-        for w in win.winfo_children():
+
+        def walk(w):
+            yield w
+            for child in w.winfo_children():
+                yield from walk(child)
+
+        for w in walk(win):
             cls = w.winfo_class()
             if cls == "Entry":
                 w.configure(bg=field_bg, fg=fg, insertbackground=fg,
@@ -778,12 +819,17 @@ class OverlayApp:
                             highlightthickness=0, padx=12, pady=4, font=("DejaVu Sans", 9, "bold"))
             elif cls == "Label":
                 w.configure(bg=bg, fg=fg, font=("DejaVu Sans", 9))
+            elif cls == "Frame":
+                w.configure(bg=bg)
 
     def _open_settings(self):
         win = tk.Toplevel(self.root)
         win.title("ST Overlay Settings")
-        win.geometry("420x640")
+        win.geometry("460x300")
         win.attributes("-topmost", True)
+
+        tk.Button(win, text="✕", width=2, command=win.destroy).grid(row=0, column=2, sticky="ne", padx=4, pady=4)
+        tk.Label(win, text="ST Overlay Settings", font=("DejaVu Sans", 10, "bold")).grid(row=0, column=0, columnspan=2, sticky="w", padx=8, pady=6)
 
         entries = {}
         fields = [
@@ -806,16 +852,40 @@ class OverlayApp:
             ("vibe_activity_keyword", "KDE activity keyword (corner accent)"),
             ("activity_check_ms", "KDE activity poll (ms)"),
         ]
+        # collapsible "advanced" section - collapsed by default
+        adv = tk.Frame(win)
+        adv.grid(row=2, column=0, columnspan=3, sticky="ew")
+        adv.grid_remove()
         for i, (key, label) in enumerate(fields):
-            tk.Label(win, text=label).grid(row=i, column=0, sticky="w", padx=5, pady=2)
-            e = tk.Entry(win, width=32)
+            tk.Label(adv, text=label).grid(row=i, column=0, sticky="w", padx=5, pady=2)
+            e = tk.Entry(adv, width=32)
             e.insert(0, str(self.cfg.get(key, "")))
             e.grid(row=i, column=1, padx=5, pady=2)
             entries[key] = e
 
-        row = len(fields)
+        adv_open = tk.BooleanVar(value=False)
+
+        def toggle_adv():
+            if adv_open.get():
+                adv.grid()
+                win.geometry("460x680")
+            else:
+                adv.grid_remove()
+                win.geometry("460x300")
+            adv_btn.config(text="⚙ Erweiterte Einstellungen ▾" if adv_open.get() else "⚙ Erweiterte Einstellungen ▸")
+
+        adv_btn = tk.Button(win, text="⚙ Erweiterte Einstellungen ▸", command=lambda: (adv_open.set(not adv_open.get()), toggle_adv()))
+        adv_btn.grid(row=1, column=0, columnspan=3, sticky="w", padx=8, pady=4)
+
+        row = 3
         ws_var = tk.BooleanVar(value=self.cfg.get("use_websocket", True))
         tk.Checkbutton(win, text="Use WebSocket (push, battery-saving)", variable=ws_var).grid(row=row, column=0, columnspan=2, sticky="w", padx=5, pady=3)
+        grip_var = tk.BooleanVar(value=self.cfg.get("show_scale_grip", True))
+        tk.Checkbutton(win, text="Skalier-Dreieck anzeigen (Ecke unten rechts)", variable=grip_var).grid(row=row + 1, column=0, columnspan=2, sticky="w", padx=5, pady=3)
+        corner_var = tk.BooleanVar(value=self.cfg.get("show_vibe_corner", True))
+        tk.Checkbutton(win, text="KDE-Aktivitäts-Punkt anzeigen (Ecke rechts oben)", variable=corner_var).grid(row=row + 2, column=0, columnspan=2, sticky="w", padx=5, pady=3)
+
+        status_var = tk.StringVar(value="")
 
         def save():
             for key, e in entries.items():
@@ -835,6 +905,8 @@ class OverlayApp:
                         pass
                 self.cfg[key] = val
             self.cfg["use_websocket"] = ws_var.get()
+            self.cfg["show_scale_grip"] = grip_var.get()
+            self.cfg["show_vibe_corner"] = corner_var.get()
             save_config(self.cfg)
             self.dark = resolve_dark(self.cfg)
             self._apply_theme()
@@ -845,7 +917,39 @@ class OverlayApp:
             win.destroy()
             self._restart_polling()
 
-        tk.Button(win, text="Save", command=save).grid(row=row + 1, column=0, columnspan=2, pady=10)
+        def set_status(text):
+            status_var.set(text)
+
+        def do_update():
+            set_status("Update läuft (git pull)…")
+            win.update_idletasks()
+            def work():
+                repo = Path(__file__).resolve().parent.parent
+                before = _run(["git", "-C", str(repo), "rev-parse", "--short", "HEAD"]).strip()
+                out = _run(["git", "-C", str(repo), "pull", "--ff-only"], timeout=60)
+                after = _run(["git", "-C", str(repo), "rev-parse", "--short", "HEAD"]).strip()
+                if not out:
+                    msg = "Update fehlgeschlagen (git nicht erreichbar?)"
+                elif before and after and before != after:
+                    msg = f"Update: {before} → {after} – Neustart empfohlen"
+                elif "Already up to date" in out or "Bereits aktuell" in out:
+                    msg = "Bereits aktuell ✔"
+                else:
+                    msg = "Update: " + out.splitlines()[-1][:60] if out else "Update OK"
+                self.root.after(0, lambda: set_status(msg))
+            threading.Thread(target=work, daemon=True).start()
+
+        def do_restart():
+            set_status("Neustart…")
+            win.update_idletasks()
+            save_config(self.cfg)
+            os.execv(sys.executable, [sys.executable, os.path.abspath(__file__)])
+
+        btn_row = row + 3
+        tk.Button(win, text="Save", command=save).grid(row=btn_row, column=0, pady=10, padx=5)
+        tk.Button(win, text="⬇ Update", command=do_update).grid(row=btn_row, column=1, pady=10, padx=5)
+        tk.Button(win, text="↻ Neustart", command=do_restart).grid(row=btn_row, column=2, pady=10, padx=5)
+        tk.Label(win, textvariable=status_var).grid(row=btn_row + 1, column=0, columnspan=3, sticky="w", padx=5)
 
         # footer: version + last data change ("last changed")
         stand = self._last_change.strftime("%Y-%m-%d %H:%M:%S") if self._last_change else "–"
@@ -853,7 +957,7 @@ class OverlayApp:
             win,
             text=f"ST Overlay v{APP_VERSION}  ·  Datenstand (last changed): {stand}",
             font=("DejaVu Sans Mono", 8),
-        ).grid(row=row + 2, column=0, columnspan=2, sticky="w", padx=5, pady=6)
+        ).grid(row=btn_row + 2, column=0, columnspan=3, sticky="w", padx=5, pady=6)
 
         self._theme_dialog(win)
 
@@ -1072,16 +1176,18 @@ class OverlayApp:
         c.create_line(cx, cy, cx + r * 0.55, cy - r * 0.55, fill=fg, width=lw)
 
     def _update_action_btn(self, bg, fg, mode):
-        # mode: "pause" | "repeat" | None - the two buttons are mutually exclusive
+        # mode: "pause" | "repeat" | None - the two buttons are mutually
+        # exclusive. They sit on the LEFT so they never overlap the scale
+        # grip (bottom-right) or the vibe corner (top-right).
         for btn in (self.pause_btn, self.repeat_btn):
             btn.place_forget()
         if mode == "pause":
             self.pause_btn.config(bg=bg)
             self._draw_pause_icon(fg)
-            self.pause_btn.place(relx=1.0, rely=0.5, anchor="e", x=-max(2, int(2 * self.cfg.get("scale", 1.0))))
+            self.pause_btn.place(relx=0.0, rely=0.5, anchor="w", x=max(2, int(2 * self.cfg.get("scale", 1.0))))
         elif mode == "repeat":
             self.repeat_btn.config(bg=bg, fg=fg, font=self._repeat_btn_font())
-            self.repeat_btn.place(relx=1.0, rely=0.5, anchor="e", x=-max(2, int(2 * self.cfg.get("scale", 1.0))))
+            self.repeat_btn.place(relx=0.0, rely=0.5, anchor="w", x=max(2, int(2 * self.cfg.get("scale", 1.0))))
 
     def _render_ws_status(self, connected):
         pass  # could show a tiny dot; keep minimal
@@ -1113,6 +1219,13 @@ class OverlayApp:
             self.root.configure(bg=d["bg"])
             self.label.config(text=d["label"], bg=d["bg"], fg=d["fg"])
             self.sublabel.config(text=d["sublabel"], bg=d["bg"], fg=d["fg"])
+            # grip follows the current bg (was: stuck on theme bg -> black
+            # square on colored overlay) and can be hidden via toggle
+            if d.get("show_grip"):
+                self.grip.config(bg=d["bg"])
+                self.grip.place(relx=1.0, rely=1.0, anchor="se")
+            else:
+                self.grip.place_forget()
         if d.get("show_pause"):
             mode = "pause"
         elif d.get("show_repeat"):
