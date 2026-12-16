@@ -1,3 +1,26 @@
+# TODO — aktueller Stand
+
+## Erledigt: Desktop-Overlay & Release (Overlay-Session)
+
+- [x] **Aktivitätsfarbe im Overlay** – Palette per `color_id` (`activity_color()` in `desktop-overlay/overlay.py`), YIQ-Kontrast wie im Webdash (weiß auf Grün)
+- [x] **Kategorie-Gesamtdauer der getrackten Aktivität** – Kategorie-IDs über `/api/categories` auflösen, laufende Einträge live, zeitzonensicher (aware `now`)
+- [x] **hh:mm:ss-Anzeige** überall (Label + Sublabel + Kategorie-Summe)
+- [x] **Pause-Button** (lernen/arbeit/uni) und **Repeat-Letzte-Button** sonst – monochrome Icons in Kontrastfarbe, Action-Lock gegen Doppelklick
+- [x] **Rechtsklick öffnet Einstellungen** (nicht mehr Doppelklick), Dialog folgt Gerätetheme, Fußleiste mit Version + Datenstand („last changed")
+- [x] **Ecken-Skalierung** unten rechts (runde Hitbox, Griff `◢`, dx/800), plattformsicherer Resize-Cursor
+- [x] **Kein Blinken mehr** (Render-Cache), **nur Toplevel-Bindings** (kein doppeltes Einstellungsfenster, kein Dashboard bei Icon-Klick)
+- [x] **Akku-Pass** – WS an: Timer nur noch 60s-Fallback-Poll; Activities/Kategorien 10-Min-Cache; Theme-Auto nur bei `dark_mode=auto`
+- [x] **Release-Fix** – `publish-addon.sh` bumped bei AMO-409 automatisch weiter und retried
+- [x] **Headless Tests** – `desktop-overlay/test_overlay.py`, 34 Tests gegen pure Display-Logik
+- [x] **Startbares Icon** – `~/.local/share/applications/st-overlay.desktop` ( ausführbar, validiert) + SVG-Icon; Autostart vorhanden
+
+## Offen (neu)
+
+- [ ] **O1 [P2] Webdash Uni-Tab Klickverhalten (`website/index.html`)** — Klick auf Vorlesungs-Icon = als Vorlesung mit Standarddauer buchen (ohne Rückfrage); Klick auf Kartenfläche = als „lernen" starten, ebenfalls ohne Rückfrage. Aktuell öffnet der Kartenklick ggf. den Tag-Picker.
+- [ ] **O2 [P3] Overlay-Fenster optisch abgerundete Ecken** (X11 XShape) — aktuell nur runde Skalier-Hitbox.
+
+## Flowchart-Todo-Altlasten (unverändert offen: A1–A4, B1–B6, C1–C8, G1–G2 siehe unten)
+
 # TODO (nach dem 3-Tage-Test)
 
 - [x] **1. Nicht verfolgte Zeit im Dashboard sichtbar & zuordenbar machen (`website/index.html`)**

@@ -268,6 +268,30 @@ class TestComputeDisplay(unittest.TestCase):
         d = render(running_timer(act, 60), base_dur=60)
         self.assertEqual(d["bg"], THEME_BG)
 
+    def test_vibe_corner_only_on_matching_kde_activity(self):
+        d = render(running_timer(ACT_CRT, 60), base_dur=60)
+        self.assertFalse(d["show_vibe_corner"])  # no activity name
+        cfg = make_cfg()
+        d = render(running_timer(ACT_CRT, 60), base_dur=60, cfg=cfg)
+        # render() doesn't pass activity_name -> default ""
+        self.assertFalse(d["show_vibe_corner"])
+
+    def test_vibe_corner_via_activity_name(self):
+        cfg = make_cfg()
+        timer = running_timer(ACT_CRT, 60)
+        d = overlay.compute_display(timer, STATS, MONO, 60, cfg, THEME_BG, MONO, NOW,
+                                    kde_activity="vibe coding")
+        self.assertTrue(d["show_vibe_corner"])
+        d = overlay.compute_display(timer, STATS, MONO, 60, cfg, THEME_BG, MONO, NOW,
+                                    kde_activity="Standard")
+        self.assertFalse(d["show_vibe_corner"])
+        # custom keyword
+        cfg2 = make_cfg()
+        cfg2["vibe_activity_keyword"] = "coding"
+        d = overlay.compute_display(timer, STATS, MONO, 60, cfg2, THEME_BG, MONO, NOW,
+                                    kde_activity="Vibe Coding")
+        self.assertTrue(d["show_vibe_corner"])
+
 
 class TestFindLastFinishedEntry(unittest.TestCase):
     def test_picks_latest_finished_excluding_running_activity(self):

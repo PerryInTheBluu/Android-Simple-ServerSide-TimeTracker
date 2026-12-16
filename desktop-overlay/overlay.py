@@ -66,6 +66,8 @@ DEFAULT_CONFIG = {
     "workday_goal_seconds": 8 * 3600,
     "weekend_goal_seconds": 5 * 3600,
     "yt_daily_budget_seconds": 2 * 3600,
+    "vibe_activity_keyword": "vibe",  # KDE activity name containing this -> corner accent
+    "activity_check_ms": 5000,
 }
 
 # ---------------------------------------------------------------------------
@@ -314,12 +316,13 @@ def category_seconds_today(stats, cat_keys, now):
     return total
 
 
-def compute_display(timer, stats, base_ts, base_dur, cfg, theme_bg, mono, now):
+def compute_display(timer, stats, base_ts, base_dur, cfg, theme_bg, mono, now, kde_activity=""):
     """Pure render decision for the overlay window.
 
-    Returns {"label", "sublabel", "bg", "fg"}. All time-dependent inputs are
-    passed explicitly (mono = time.monotonic(), now = datetime.now()) so the
-    result is fully deterministic in tests.
+    Returns {"label", "sublabel", "bg", "fg", "show_pause", "show_repeat",
+    "show_vibe_corner"}. All time-dependent inputs are passed explicitly
+    (mono = time.monotonic(), now = datetime.now()) so the result is fully
+    deterministic in tests. `kde_activity` = current KDE activity name.
     """
     timer = timer or {}
     stats = stats or {}
@@ -387,8 +390,11 @@ def compute_display(timer, stats, base_ts, base_dur, cfg, theme_bg, mono, now):
         show_pause = False
         show_repeat = False
     fg = fg_for_bg(bg)
+    keyword = str(cfg.get("vibe_activity_keyword", "vibe")).lower()
+    show_vibe_corner = bool(kde_activity and keyword and keyword in kde_activity.lower())
     return {"label": label, "sublabel": sublabel, "bg": bg, "fg": fg,
-            "show_pause": show_pause, "show_repeat": show_repeat}
+            "show_pause": show_pause, "show_repeat": show_repeat,
+            "show_vibe_corner": show_vibe_corner}
 
 
 def find_last_finished_entry(stats, exclude_activity_id, now):
@@ -425,6 +431,62 @@ def find_last_finished_entry(stats, exclude_activity_id, now):
 # Resize-cursor candidates per platform (X11 name first, Windows/macOS
 # fallback); an invalid name raises TclError, so try them in order.
 RESIZE_CURSORS = ("bottom_right_corner", "size_nw_se", "fleur", "")
+
+
+# ---------------------------------------------------------------------------
+# KDE activity (virtual desktop) detection via D-Bus
+# ---------------------------------------------------------------------------
+
+def _run(cmd, timeout=3):
+    import subprocess
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout).stdout.strip()
+    except Exception:
+        return ""
+
+
+def _kde_current_activity_uuid():
+    # kactivitymanagerd (Plasma 5/6): current activity uuid
+    for qdbus in ("qdbus6", "qdbus", "busctl"):
+        if qdbus == "busctl":
+            out = _run(["busctl", "--user", "get-property", "org.kde.kactivitymanagerd",
+                        "/ActivityManager/Activities", "org.kde.ActivityManager.Activities",
+                        "CurrentActivity"])
+            # busctl prints: s "<uuid>"
+            if out:
+                return out.split('"')[-2] if '"' in out else out.split()[-1]
+        else:
+            out = _run([qdbus, "org.kde.kactivitymanagerd", "/ActivityManager/Activities",
+                        "org.kde.ActivityManager.Activities.CurrentActivity"])
+            if out and "Error" not in out:
+                return out
+            out = _run([qdbus, "org.kde.kactivitymanagerd", "/ActivityManager/Activities",
+                        "org.kde.ActivityManager.Activities.currentActivity"])
+            if out and "Error" not in out:
+                return out
+    # KWin fallback: org.kde.KWin currentActivity (uuid)
+    for qdbus in ("qdbus6", "qdbus"):
+        out = _run([qdbus, "org.kde.KWin", "/KWin", "currentActivity"])
+        if out and "Error" not in out:
+            return out
+    return ""
+
+
+def kde_activity_name():
+    """Name of the currently focused KDE activity (virtual desktop), or ''."""
+    uuid = _kde_current_activity_uuid()
+    if not uuid:
+        return ""
+    for qdbus in ("qdbus6", "qdbus"):
+        out = _run([qdbus, "org.kde.kactivitymanagerd", "/ActivityManager/Activities",
+                    "org.kde.ActivityManager.Activities.ActivityName", uuid])
+        if out and "Error" not in out:
+            return out
+    return ""
+
+
+# white-green corner accent shown while the "vibe" activity is focused
+VIBE_CORNER_COLOR = "#d9f2dc"
 
 
 def set_resize_cursor(widget):
@@ -528,6 +590,18 @@ class OverlayApp:
         self.grip.bind("<B1-Motion>", self._on_motion)
         self.grip.bind("<ButtonRelease-1>", self._on_release)
 
+        # white-green corner accent (bottom-left) while the "vibe" KDE
+        # activity is focused
+        self.corner = tk.Canvas(
+            self.root,
+            width=10,
+            height=10,
+            bg=self.bg_color,
+            highlightthickness=0,
+            bd=0,
+        )
+        self.corner.place_forget()
+
         # Bind on the toplevel only: its bindtag receives events from all child
         # widgets as well, so per-widget bindings would fire multiple times
         # (double settings window, dashboard opening on icon clicks).
@@ -551,11 +625,29 @@ class OverlayApp:
         self._last_display = None     # last compute_display() result applied to widgets
         self._last_btn = None         # last (mode, bg, fg) applied to the action button
         self._action_lock = False     # guards pause/repeat against double-clicks
+        self._kde_activity = ""         # current KDE activity name (D-Bus)
+        self._last_corner = None       # last (show_vibe_corner, bg) applied
+        self._activity_job = None
 
         self._start_polling()
         self._start_local_tick()
         self._theme_job = self.root.after(max(5000, int(self.cfg.get("theme_check_ms", 120000))), self._theme_tick)
+        self._activity_job = self.root.after(500, self._activity_tick)
         self.root.mainloop()
+
+    def _activity_tick(self):
+        self._kde_activity = kde_activity_name()
+        self._render()
+        self._activity_job = self.root.after(max(1000, int(self.cfg.get("activity_check_ms", 10000))), self._activity_tick)
+
+    def _draw_corner(self, bg):
+        # top-right corner triangle (white-green)
+        c = self.corner
+        s = max(0.4, self.cfg.get("scale", 1.0))
+        w = max(8, int(10 * s))
+        c.config(width=w, height=w, bg=bg)
+        c.delete("all")
+        c.create_polygon(w, 0, 0, 0, w, w, fill=VIBE_CORNER_COLOR, outline="")
 
     # ---- window drag/scale ----
     # Drag = move. Drag from the bottom-right corner zone = scale.
@@ -647,6 +739,8 @@ class OverlayApp:
         self.grip.config(bg=self.bg_color, fg=self.fg_color)
         self.pause_btn.config(bg=self.bg_color)
         self.repeat_btn.config(bg=self.bg_color)
+        self.corner.config(bg=self.bg_color)
+        self._last_corner = None
         self.root.update_idletasks()
         self._render()
 
@@ -709,6 +803,8 @@ class OverlayApp:
             ("yt_daily_budget_seconds", "YT daily budget (s)"),
             ("workday_goal_seconds", "Workday goal (s)"),
             ("weekend_goal_seconds", "Weekend goal (s)"),
+            ("vibe_activity_keyword", "KDE activity keyword (corner accent)"),
+            ("activity_check_ms", "KDE activity poll (ms)"),
         ]
         for i, (key, label) in enumerate(fields):
             tk.Label(win, text=label).grid(row=i, column=0, sticky="w", padx=5, pady=2)
@@ -727,7 +823,7 @@ class OverlayApp:
                 if key in ("width", "height", "timer_interval_ms", "timer_poll_ws_ms",
                            "stats_interval_ms", "stats_meta_interval_ms",
                            "ws_reconnect_ms", "theme_check_ms", "yt_daily_budget_seconds",
-                           "workday_goal_seconds", "weekend_goal_seconds"):
+                           "workday_goal_seconds", "weekend_goal_seconds", "activity_check_ms"):
                     try:
                         val = int(val)
                     except ValueError:
@@ -1007,6 +1103,7 @@ class OverlayApp:
             # datetime.now() would be misread as UTC and inflate live durations
             # by the local UTC offset (e.g. +1h in CET)
             datetime.now().astimezone(),
+            kde_activity=self._kde_activity,
         )
         # Only touch the widgets when something actually changed - the local
         # tick runs every second and re-placing/redrawing the button icon each
@@ -1026,6 +1123,14 @@ class OverlayApp:
         if btn_key != self._last_btn:
             self._last_btn = btn_key
             self._update_action_btn(d["bg"], d["fg"], mode)
+        corner_key = (bool(d.get("show_vibe_corner")), d["bg"])
+        if corner_key != self._last_corner:
+            self._last_corner = corner_key
+            if d.get("show_vibe_corner"):
+                self._draw_corner(d["bg"])
+                self.corner.place(relx=1.0, rely=0.0, anchor="ne")
+            else:
+                self.corner.place_forget()
 
 
 if __name__ == "__main__":
