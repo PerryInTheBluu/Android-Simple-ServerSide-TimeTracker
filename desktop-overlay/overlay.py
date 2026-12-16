@@ -3,10 +3,14 @@
 
 A minimal always-on-top overlay that shows the current activity duration.
 Uses WebSocket push events (primary) with HTTP polling fallback.
-Click opens the tracking view (web dashboard). Drag to move, Shift+drag to scale.
+Click opens the tracking view (web dashboard). Drag to move, drag from the
+bottom-right corner to scale, right-click opens the settings window.
 
 Battery-optimized: timer display ticks locally (no poll needed while running),
-dashboard/YT stats poll only every stats_interval_ms, WebSocket pushes on changes.
+WebSocket pushes on changes; while WS is connected the HTTP timer poll only runs
+as a slow fallback (timer_poll_ws_ms), stats poll every stats_interval_ms and
+activities/categories only every stats_meta_interval_ms. System theme is only
+re-detected (subprocess) when dark_mode=auto.
 """
 
 import json
@@ -23,8 +27,9 @@ from urllib.error import URLError
 try:
     import tkinter as tk
 except ImportError:
-    print("tkinter is required (python3-tk)", file=sys.stderr)
-    sys.exit(1)
+    # Keep the module importable headless (e.g. for tests); only running the
+    # app requires tkinter.
+    tk = None
 
 try:
     import websocket  # websocket-client
@@ -39,6 +44,8 @@ except ImportError:
 CONFIG_DIR = Path.home() / ".config" / "st-overlay"
 CONFIG_FILE = CONFIG_DIR / "config.json"
 
+APP_VERSION = "1.0.0"
+
 DEFAULT_CONFIG = {
     "server_url": "https://time.ts.piusdischinger.com",
     "api_token": "",
@@ -49,10 +56,12 @@ DEFAULT_CONFIG = {
     "y": None,
     "scale": 1.0,
     "dark_mode": "auto",
-    "theme_check_ms": 30000,
+    "theme_check_ms": 120000,
     "use_websocket": True,
-    "timer_interval_ms": 5000,
-    "stats_interval_ms": 60000,
+    "timer_interval_ms": 5000,        # HTTP poll while WebSocket is disconnected
+    "timer_poll_ws_ms": 60000,         # slow fallback poll while WebSocket is connected
+    "stats_interval_ms": 60000,       # dashboard/day + site-usage poll
+    "stats_meta_interval_ms": 600000,  # activities/categories refresh (rarely change)
     "ws_reconnect_ms": 10000,
     "workday_goal_seconds": 8 * 3600,
     "weekend_goal_seconds": 5 * 3600,
@@ -88,6 +97,22 @@ def api_get(cfg, path):
         return json.loads(resp.read().decode())
 
 
+def api_post(cfg, path, payload=None):
+    url = cfg["server_url"].rstrip("/") + path
+    body = json.dumps(payload or {}).encode()
+    req = Request(
+        url,
+        data=body,
+        headers={
+            "Authorization": f"Bearer {cfg['api_token']}",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    with urlopen(req, timeout=10) as resp:
+        return json.loads(resp.read().decode())
+
+
 def fmt_duration(seconds):
     seconds = int(seconds)
     h = seconds // 3600
@@ -98,14 +123,50 @@ def fmt_duration(seconds):
     return f"{m}:{s:02d}"
 
 
+# Activity color palette indexed by color_id. Matches ColorMapper.availableColors
+# in the Android app (core/.../ColorMapper.kt) - positions are persisted in the DB,
+# do not reorder. The app stores color_id only; the "color" column is usually empty.
+PALETTE = [
+    "#000000", "#F53639", "#E91E63", "#9C27B0", "#673AB7", "#3F51B5",
+    "#2196F3", "#03A9F4", "#00BCD4", "#009688", "#4CAF50", "#8BC34A",
+    "#CDDC39", "#FFEB3B", "#FFC107", "#FF9800", "#FF5722", "#785248",
+    "#607D8B",
+]
+
+
+def activity_color(activity):
+    """Resolve an activity color: hex string, ARGB int string, or palette by color_id."""
+    if not isinstance(activity, dict) or not activity:
+        return ""
+    raw = str(activity.get("color") or "").strip()
+    if raw.startswith("#") and len(raw) in (4, 7, 9):
+        return raw
+    if raw.lstrip("-").isdigit():
+        try:
+            return "#%08X" % (int(raw) & 0xFFFFFFFF)
+        except Exception:
+            pass
+    try:
+        cid = int(activity.get("color_id") or 0)
+    except Exception:
+        cid = 0
+    if 0 <= cid < len(PALETTE):
+        return PALETTE[cid]
+    return ""
+
+
 def fmt_remaining(seconds):
     if seconds <= 0:
         return "0:00"
     return fmt_duration(seconds)
 
 
+def is_weekend_at(now):
+    return now.weekday() >= 5
+
+
 def is_weekend():
-    return datetime.now().weekday() >= 5
+    return is_weekend_at(datetime.now())
 
 
 def _parse_iso(s):
@@ -155,6 +216,9 @@ def resolve_dark(cfg):
 
 
 def fg_for_bg(hex_color):
+    # Same YIQ rule as the web dashboard (website/index.html getContrastColor):
+    # yiq >= 135 -> dark text, else white text. Green #4CAF50 has yiq ~134.6,
+    # so it correctly gets white text.
     h = str(hex_color).lstrip("#")
     if len(h) == 3:
         h = "".join(c * 2 for c in h)
@@ -162,8 +226,214 @@ def fg_for_bg(hex_color):
         r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
     except Exception:
         return "#e0e0e0"
-    lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255
-    return "#111111" if lum > 0.5 else "#f5f5f5"
+    yiq = (r * 299 + g * 587 + b * 114) / 1000
+    return "#111111" if yiq >= 135 else "#f5f5f5"
+
+
+# ---------------------------------------------------------------------------
+# Pure display logic (no tkinter, no implicit clock -> unit-testable)
+# ---------------------------------------------------------------------------
+
+def _now_in_tz(now, tz):
+    if tz is None:
+        return now.replace(tzinfo=None) if now.tzinfo else now
+    return now.astimezone(tz) if now.tzinfo else now.replace(tzinfo=tz)
+
+
+def _parse_json_list(raw):
+    if not raw or not isinstance(raw, str):
+        return []
+    trimmed = raw.strip()
+    if not trimmed.startswith("["):
+        return []
+    try:
+        parsed = json.loads(trimmed)
+        return parsed if isinstance(parsed, list) else []
+    except Exception:
+        return []
+
+
+def category_keys_of(activity, categories):
+    """Normalized keys (category ids + lowercased names) of an activity.
+
+    The server stores activity.category as a JSON list of category ids,
+    e.g. '["7"]'; GET /api/categories maps id -> {"id", "name", ...}.
+    Matching works on both ids and names so legacy name-based values still match.
+    """
+    cat_by_id = {}
+    cat_by_name = {}
+    for c in categories or []:
+        if not isinstance(c, dict):
+            continue
+        cid = str(c.get("id") or "")
+        name = str(c.get("name") or "").strip().lower()
+        if cid:
+            cat_by_id[cid] = name
+            if name:
+                cat_by_name[name] = cid
+    keys = set()
+    if isinstance(activity, dict):
+        for item in _parse_json_list(activity.get("category")):
+            s = str(item).strip()
+            if not s:
+                continue
+            keys.add(s)
+            keys.add(s.lower())
+            if s in cat_by_id and cat_by_id[s]:
+                keys.add(cat_by_id[s])
+            if s.lower() in cat_by_name:
+                keys.add(cat_by_name[s.lower()])
+    return keys
+
+
+def category_seconds_today(stats, cat_keys, now):
+    """Total seconds today for entries whose activity belongs to any of cat_keys.
+
+    Running entries (ended_at = None) count with their live duration, because
+    the server still reports duration_seconds = 0 for them. `now` is passed in
+    so tests are deterministic.
+    """
+    stats = stats or {}
+    day = stats.get("day") or {}
+    acts = stats.get("activities") or {}
+    categories = stats.get("categories") or []
+    total = 0
+    for e in day.get("entries") or []:
+        info = acts.get(e.get("activity_id")) or {}
+        if not (category_keys_of(info, categories) & cat_keys):
+            continue
+        st = _parse_iso(e.get("started_at") or "")
+        en = _parse_iso(e.get("ended_at") or "")
+        if en is None and st is not None:
+            dur = int((_now_in_tz(now, st.tzinfo) - st).total_seconds())
+        elif st and en:
+            dur = int((en - st).total_seconds())
+        else:
+            dur = int(e.get("duration_seconds") or 0)
+        total += max(0, dur)
+    return total
+
+
+def compute_display(timer, stats, base_ts, base_dur, cfg, theme_bg, mono, now):
+    """Pure render decision for the overlay window.
+
+    Returns {"label", "sublabel", "bg", "fg"}. All time-dependent inputs are
+    passed explicitly (mono = time.monotonic(), now = datetime.now()) so the
+    result is fully deterministic in tests.
+    """
+    timer = timer or {}
+    stats = stats or {}
+    running = bool(timer.get("running", False))
+    entry = timer.get("entry") or {}
+    activity = entry.get("activity") or {}
+    activity_name = str(activity.get("name") or "").lower()
+
+    # compute current duration locally (ticked between polls)
+    if running and base_ts is not None:
+        duration = base_dur + int(mono - base_ts)
+    else:
+        duration = entry.get("duration_seconds") or 0
+
+    is_yt = "youtube" in activity_name or activity_name == "yt"
+    is_uni_work = any(k in activity_name for k in ["uni", "arbeit", "work", "study", "lecture", "vorlesung"])
+
+    day_data = stats.get("day") or {}
+    yt_data = stats.get("yt") or {}
+    total_today = day_data.get("total_seconds", 0)
+    categories = stats.get("categories") or []
+
+    if running:
+        act_color = activity_color(activity)
+        # total duration of the tracked activity's category (e.g. uni)
+        tracked_keys = category_keys_of(activity, categories)
+        if tracked_keys:
+            label = fmt_duration(duration)
+            sublabel = fmt_duration(category_seconds_today(stats, tracked_keys, now))
+        else:
+            label = fmt_duration(duration)
+            if is_yt:
+                budget = cfg.get("yt_daily_budget_seconds", 7200)
+                yt_used = yt_data.get("watched_seconds", 0)
+                sublabel = f"YT: -{fmt_remaining(max(0, budget - yt_used))}"
+            elif is_uni_work:
+                goal = cfg.get("weekend_goal_seconds", 18000) if is_weekend_at(now) else cfg.get("workday_goal_seconds", 28800)
+                sublabel = f"left: {fmt_remaining(max(0, goal - total_today))}"
+            else:
+                sublabel = ""
+        bg = act_color or theme_bg
+        # pause button for learning/work activities (by name or uni category);
+        # every other running activity gets the repeat-last-activity button instead
+        is_lernen_work = any(k in activity_name for k in ["lernen", "arbeit", "work", "study"])
+        show_pause = is_lernen_work or "uni" in tracked_keys
+        show_repeat = not show_pause
+    elif timer.get("has_active_fixed_entry"):
+        fixed = timer.get("fixed_entry") or {}
+        fact = fixed.get("activity") or {}
+        act_color = activity_color(fact)
+        if base_ts is not None:
+            duration = base_dur + int(mono - base_ts)
+        else:
+            duration = 0
+        label = f"{fmt_duration(duration)} f"
+        fact_keys = category_keys_of(fact, categories)
+        sublabel = fmt_duration(category_seconds_today(stats, fact_keys, now)) if fact_keys else ""
+        bg = act_color or theme_bg
+        show_pause = False
+        show_repeat = False
+    else:
+        label = "--:--"
+        sublabel = ""
+        bg = theme_bg
+        show_pause = False
+        show_repeat = False
+    fg = fg_for_bg(bg)
+    return {"label": label, "sublabel": sublabel, "bg": bg, "fg": fg,
+            "show_pause": show_pause, "show_repeat": show_repeat}
+
+
+def find_last_finished_entry(stats, exclude_activity_id, now):
+    """Most recent finished entry (ended_at <= now) whose activity is not
+    archived/deleted and not the currently running one.
+
+    Mirrors the web dashboard's repeatLastActivity selection (findLastFinishedEntry).
+    Pure: `now` is passed in so tests are deterministic.
+    """
+    stats = stats or {}
+    day = stats.get("day") or {}
+    acts = stats.get("activities") or {}
+    best = None
+    best_end = None
+    for e in day.get("entries") or []:
+        if not e or not e.get("ended_at") or not e.get("activity_id"):
+            continue
+        if exclude_activity_id and e.get("activity_id") == exclude_activity_id:
+            continue
+        info = acts.get(e.get("activity_id")) or {}
+        if info.get("archived") or info.get("deleted_at"):
+            continue
+        en = _parse_iso(e.get("ended_at"))
+        if en is None:
+            continue
+        if en > _now_in_tz(now, en.tzinfo):
+            continue  # future-ending fixed entry
+        if best_end is None or en > best_end:
+            best = e
+            best_end = en
+    return best
+
+
+# Resize-cursor candidates per platform (X11 name first, Windows/macOS
+# fallback); an invalid name raises TclError, so try them in order.
+RESIZE_CURSORS = ("bottom_right_corner", "size_nw_se", "fleur", "")
+
+
+def set_resize_cursor(widget):
+    for name in RESIZE_CURSORS:
+        try:
+            widget.config(cursor=name)
+            return
+        except Exception:
+            continue
 
 
 # ---------------------------------------------------------------------------
@@ -194,7 +464,7 @@ class OverlayApp:
         self.root.geometry(f"{w}x{h}+{x}+{y}")
 
         self._drag_start = None
-        self._resize_start = None
+        self._corner_drag = False
         self._moved = False
 
         self.label = tk.Label(
@@ -217,13 +487,56 @@ class OverlayApp:
         )
         self.sublabel.pack(expand=True, fill="both")
 
-        for widget in (self.label, self.sublabel, self.root):
-            widget.bind("<ButtonPress-1>", self._on_press)
-            widget.bind("<B1-Motion>", self._on_motion)
-            widget.bind("<ButtonRelease-1>", self._on_release)
+        # Pause button (stopwatch icon, monochrome in fg color), shown only
+        # while a learning activity is tracked. Hidden by default via place_forget.
+        self.pause_btn = tk.Canvas(
+            self.root,
+            width=16,
+            height=16,
+            bg=self.bg_color,
+            highlightthickness=0,
+            bd=0,
+            cursor="hand2",
+        )
+        self.pause_btn.bind("<Button-1>", lambda e: self._pause_timer())
+        self.pause_btn.place_forget()
 
-        self.label.bind("<Double-Button-1>", lambda e: self._open_settings())
-        self.sublabel.bind("<Double-Button-1>", lambda e: self._open_settings())
+        # Repeat-last-activity button (↺ glyph, monochrome in fg color), shown
+        # instead of pause for non-learning running activities.
+        self.repeat_btn = tk.Label(
+            self.root,
+            text="↺",
+            bg=self.bg_color,
+            fg=self.fg_color,
+            font=("DejaVu Sans", max(10, int(14 * self.cfg.get("scale", 1.0))), "bold"),
+            cursor="hand2",
+        )
+        self.repeat_btn.bind("<Button-1>", lambda e: self._repeat_last())
+        self.repeat_btn.place_forget()
+
+        # visible scale grip in the bottom-right corner (drag it to scale)
+        self.grip = tk.Label(
+            self.root,
+            text="◢",
+            bg=self.bg_color,
+            fg=self.fg_color,
+            font=("DejaVu Sans", max(8, int(10 * self.cfg.get("scale", 1.0))), "bold"),
+        )
+        set_resize_cursor(self.grip)
+        self.grip.place(relx=1.0, rely=1.0, anchor="se")
+        self.grip.bind("<ButtonPress-1>", self._on_press)
+        self.grip.bind("<B1-Motion>", self._on_motion)
+        self.grip.bind("<ButtonRelease-1>", self._on_release)
+
+        # Bind on the toplevel only: its bindtag receives events from all child
+        # widgets as well, so per-widget bindings would fire multiple times
+        # (double settings window, dashboard opening on icon clicks).
+        self.root.bind("<ButtonPress-1>", self._on_press)
+        self.root.bind("<B1-Motion>", self._on_motion)
+        self.root.bind("<ButtonRelease-1>", self._on_release)
+        self.root.bind("<Motion>", self._on_hover)
+        # right-click opens the settings window (left click opens the dashboard)
+        self.root.bind("<Button-3>", lambda e: self._open_settings())
 
         # State
         self._timer_data = None       # last /api/timer/current response
@@ -232,22 +545,47 @@ class OverlayApp:
         self._timer_base_dur = 0      # duration at last update
         self._ws_thread = None
         self._ws_connected = False
+        self._meta_ts = None            # monotonic ts of last activities/categories fetch
         self._local_tick_job = None
+        self._last_change = None      # datetime of last server data update ("last changed")
+        self._last_display = None     # last compute_display() result applied to widgets
+        self._last_btn = None         # last (mode, bg, fg) applied to the action button
+        self._action_lock = False     # guards pause/repeat against double-clicks
 
         self._start_polling()
         self._start_local_tick()
-        self._theme_job = self.root.after(max(5000, int(self.cfg.get("theme_check_ms", 30000))), self._theme_tick)
+        self._theme_job = self.root.after(max(5000, int(self.cfg.get("theme_check_ms", 120000))), self._theme_tick)
         self.root.mainloop()
 
     # ---- window drag/scale ----
+    # Drag = move. Drag from the bottom-right corner zone = scale.
+
+    def _corner_zone(self):
+        return max(18, int(22 * self.cfg.get("scale", 1.0)))
+
+    def _in_corner(self, event):
+        # round (quarter-circle) hit zone at the bottom-right corner
+        cx = self.root.winfo_width()
+        cy = self.root.winfo_height()
+        dx = cx - event.x
+        dy = cy - event.y
+        r = self._corner_zone()
+        return dx >= 0 and dy >= 0 and (dx * dx + dy * dy) <= r * r
 
     def _on_press(self, event):
+        if event.widget in (self.pause_btn, self.repeat_btn):
+            return  # action buttons handle their own clicks
         self._drag_start = (event.x_root, event.y_root, self.root.winfo_x(), self.root.winfo_y())
-        self._resize_start = (
-            event.x_root, event.y_root,
-            self.root.winfo_width(), self.root.winfo_height(),
-        )
+        self._corner_drag = self._in_corner(event) or event.widget is self.grip
         self._moved = False
+
+    def _on_hover(self, event):
+        for w in (self.label, self.sublabel, self.root):
+            if self._in_corner(event):
+                set_resize_cursor(w)
+            else:
+                w.config(cursor="")
+        set_resize_cursor(self.grip)
 
     def _on_motion(self, event):
         if self._drag_start is None:
@@ -256,24 +594,32 @@ class OverlayApp:
         dy = event.y_root - self._drag_start[1]
         if abs(dx) + abs(dy) > 3:
             self._moved = True
-        if self._resize_start and (event.state & 0x1):
+        if self._corner_drag:
             scale = self.cfg.get("scale", 1.0)
-            new_scale = max(0.4, min(3.0, scale + dx / 200.0))
+            # quarter of the old Shift+drag sensitivity (dx/200 -> dx/800)
+            new_scale = max(0.4, min(3.0, scale + dx / 800.0))
             self.cfg["scale"] = round(new_scale, 2)
             w = int(self.cfg["width"] * new_scale)
             h = int(self.cfg["height"] * new_scale)
             self.root.geometry(f"{w}x{h}+{self.root.winfo_x()}+{self.root.winfo_y()}")
             self._update_fonts()
+            self._last_btn = None  # redraw the action icon at the new scale
+            self._render()
         else:
             new_x = self._drag_start[2] + dx
             new_y = self._drag_start[3] + dy
             self.root.geometry(f"+{new_x}+{new_y}")
 
     def _on_release(self, event):
+        if event.widget in (self.pause_btn, self.repeat_btn, self.grip):
+            # icon/grip clicks must not open the dashboard
+            self._drag_start = None
+            self._corner_drag = False
+            return
         if self._drag_start is not None and not self._moved:
             webbrowser.open(self.cfg["dashboard_url"])
         self._drag_start = None
-        self._resize_start = None
+        self._corner_drag = False
         self.cfg["x"] = self.root.winfo_x()
         self.cfg["y"] = self.root.winfo_y()
         save_config(self.cfg)
@@ -282,29 +628,67 @@ class OverlayApp:
         scale = self.cfg.get("scale", 1.0)
         self.label.config(font=("DejaVu Sans Mono", max(9, int(12 * scale))))
         self.sublabel.config(font=("DejaVu Sans Mono", max(6, int(7 * scale))))
+        self.grip.config(font=("DejaVu Sans", max(8, int(10 * scale)), "bold"))
 
     def _apply_theme(self):
         self.bg_color = "#1a1a2e" if self.dark else "#f0f0f0"
         self.fg_color = "#e0e0e0" if self.dark else "#1a1a1a"
+        # A WM theme switch can remap/resize an override-redirect window; the
+        # leftover area then shows the raw root bg (black in dark mode) as a bar
+        # below the overlay. Re-assert the configured size and force a repaint.
+        w = int(self.cfg["width"] * self.cfg.get("scale", 1.0))
+        h = int(self.cfg["height"] * self.cfg.get("scale", 1.0))
+        self.root.geometry(f"{w}x{h}+{self.root.winfo_x()}+{self.root.winfo_y()}")
+        self._last_display = None  # invalidate render cache -> full re-apply
+        self._last_btn = None
         self.root.configure(bg=self.bg_color)
         self.label.config(bg=self.bg_color, fg=self.fg_color)
         self.sublabel.config(bg=self.bg_color, fg=self.fg_color)
+        self.grip.config(bg=self.bg_color, fg=self.fg_color)
+        self.pause_btn.config(bg=self.bg_color)
+        self.repeat_btn.config(bg=self.bg_color)
+        self.root.update_idletasks()
         self._render()
 
     def _theme_tick(self):
-        if not isinstance(self.cfg.get("dark_mode", "auto"), bool):
+        # only auto-detect the system theme when dark_mode is "auto"; a fixed
+        # setting never changes, so spawning kreadconfig/gsettings is wasted
+        mode = self.cfg.get("dark_mode", "auto")
+        if isinstance(mode, str) and mode.strip().lower() == "auto":
             new_dark = resolve_dark(self.cfg)
             if new_dark != self.dark:
                 self.dark = new_dark
                 self._apply_theme()
-        self._theme_job = self.root.after(max(5000, int(self.cfg.get("theme_check_ms", 30000))), self._theme_tick)
+        self._theme_job = self.root.after(max(5000, int(self.cfg.get("theme_check_ms", 120000))), self._theme_tick)
 
     # ---- settings dialog ----
+
+    def _theme_dialog(self, win):
+        # follow the device/overlay theme (dark or light)
+        bg, fg = self.bg_color, self.fg_color
+        field_bg = "#262640" if self.dark else "#ffffff"   # slightly elevated fields
+        accent = "#4CAF50"
+        win.configure(bg=bg)
+        for w in win.winfo_children():
+            cls = w.winfo_class()
+            if cls == "Entry":
+                w.configure(bg=field_bg, fg=fg, insertbackground=fg,
+                            highlightthickness=1, highlightbackground=bg,
+                            highlightcolor=accent, relief="flat")
+            elif cls == "Checkbutton":
+                w.configure(bg=bg, fg=fg, activebackground=bg, activeforeground=fg,
+                            selectcolor=field_bg, highlightthickness=0, font=("DejaVu Sans", 9))
+            elif cls == "Button":
+                w.configure(bg=accent, fg="#111111", activebackground=accent,
+                            activeforeground="#111111", relief="flat",
+                            highlightthickness=0, padx=12, pady=4, font=("DejaVu Sans", 9, "bold"))
+            elif cls == "Label":
+                w.configure(bg=bg, fg=fg, font=("DejaVu Sans", 9))
 
     def _open_settings(self):
         win = tk.Toplevel(self.root)
         win.title("ST Overlay Settings")
-        win.geometry("420x560")
+        win.geometry("420x640")
         win.attributes("-topmost", True)
 
         entries = {}
@@ -317,8 +701,10 @@ class OverlayApp:
             ("scale", "Scale"),
             ("dark_mode", "Dark mode (auto/true/false)"),
             ("theme_check_ms", "Theme check (ms)"),
-            ("timer_interval_ms", "Timer poll (ms)"),
+            ("timer_interval_ms", "Timer poll (ms, WS aus)"),
+            ("timer_poll_ws_ms", "Timer-Fallback-Poll (ms, WS an)"),
             ("stats_interval_ms", "Stats poll (ms)"),
+            ("stats_meta_interval_ms", "Activities/Kategorien-Refresh (ms)"),
             ("ws_reconnect_ms", "WS reconnect (ms)"),
             ("yt_daily_budget_seconds", "YT daily budget (s)"),
             ("workday_goal_seconds", "Workday goal (s)"),
@@ -338,7 +724,8 @@ class OverlayApp:
         def save():
             for key, e in entries.items():
                 val = e.get()
-                if key in ("width", "height", "timer_interval_ms", "stats_interval_ms",
+                if key in ("width", "height", "timer_interval_ms", "timer_poll_ws_ms",
+                           "stats_interval_ms", "stats_meta_interval_ms",
                            "ws_reconnect_ms", "theme_check_ms", "yt_daily_budget_seconds",
                            "workday_goal_seconds", "weekend_goal_seconds"):
                     try:
@@ -364,6 +751,16 @@ class OverlayApp:
 
         tk.Button(win, text="Save", command=save).grid(row=row + 1, column=0, columnspan=2, pady=10)
 
+        # footer: version + last data change ("last changed")
+        stand = self._last_change.strftime("%Y-%m-%d %H:%M:%S") if self._last_change else "–"
+        tk.Label(
+            win,
+            text=f"ST Overlay v{APP_VERSION}  ·  Datenstand (last changed): {stand}",
+            font=("DejaVu Sans Mono", 8),
+        ).grid(row=row + 2, column=0, columnspan=2, sticky="w", padx=5, pady=6)
+
+        self._theme_dialog(win)
+
     # ---- polling (HTTP fallback + stats) ----
 
     def _start_polling(self):
@@ -381,11 +778,16 @@ class OverlayApp:
 
     def _poll_timer(self):
         threading.Thread(target=self._fetch_timer, daemon=True).start()
-        interval = max(1000, self.cfg.get("timer_interval_ms", 5000))
+        # While the WebSocket is connected it pushes timer changes, so the HTTP
+        # poll only needs to run as a slow fallback (battery saving).
+        if self._ws_connected:
+            interval = max(5000, int(self.cfg.get("timer_poll_ws_ms", 60000)))
+        else:
+            interval = max(1000, int(self.cfg.get("timer_interval_ms", 5000)))
         self._timer_job = self.root.after(interval, self._poll_timer)
 
     def _poll_stats(self):
-        threading.Thread(target=self._fetch_stats, daemon=True).start()
+        self._fetch_stats()
         interval = max(5000, self.cfg.get("stats_interval_ms", 60000))
         self._stats_job = self.root.after(interval, self._poll_stats)
 
@@ -396,14 +798,30 @@ class OverlayApp:
         except Exception as e:
             self.root.after(0, lambda: self._show_error(str(e)))
 
-    def _fetch_stats(self):
+    def _fetch_stats(self, force_meta=False):
+        threading.Thread(target=self._do_fetch_stats, args=(force_meta,), daemon=True).start()
+
+    def _do_fetch_stats(self, force_meta=False):
         try:
             today = datetime.now().strftime("%Y-%m-%d")
             day_data = api_get(self.cfg, f"/api/dashboard/day?date={today}")
             yt_data = api_get(self.cfg, "/api/site-usage/today?site=youtube")
-            acts = api_get(self.cfg, "/api/activities")
-            acts_map = {a.get("id"): a for a in acts} if isinstance(acts, list) else {}
-            self.root.after(0, lambda: self._on_stats(day_data, yt_data, acts_map))
+            # activities/categories change rarely: only refetch every
+            # stats_meta_interval_ms or when forced (e.g. sync_completed push)
+            now_m = time.monotonic()
+            meta_age = (now_m - self._meta_ts) if self._meta_ts is not None else None
+            need_meta = force_meta or meta_age is None or meta_age >= self.cfg.get("stats_meta_interval_ms", 600000) / 1000
+            if need_meta:
+                acts = api_get(self.cfg, "/api/activities")
+                acts_map = {a.get("id"): a for a in acts} if isinstance(acts, list) else {}
+                cats = api_get(self.cfg, "/api/categories")
+                cats_list = cats if isinstance(cats, list) else []
+                self._meta_ts = now_m
+            else:
+                prev = self._stats_data or {}
+                acts_map = prev.get("activities") or {}
+                cats_list = prev.get("categories") or []
+            self.root.after(0, lambda: self._on_stats(day_data, yt_data, acts_map, cats_list))
         except Exception:
             pass  # stats errors are non-critical
 
@@ -447,9 +865,10 @@ class OverlayApp:
                     elif event == "timer_stopped":
                         self.root.after(0, lambda: threading.Thread(target=self._fetch_timer, daemon=True).start())
                     elif event == "site_usage_updated":
-                        self.root.after(0, lambda: threading.Thread(target=self._fetch_stats, daemon=True).start())
+                        self.root.after(0, lambda: self._fetch_stats(force_meta=False))
                     elif event == "sync_completed":
-                        self.root.after(0, lambda: threading.Thread(target=self._fetch_stats, daemon=True).start())
+                        # sync may have changed activities/categories -> refetch meta too
+                        self.root.after(0, lambda: self._fetch_stats(force_meta=True))
                 ws.close()
             except Exception:
                 pass
@@ -477,42 +896,96 @@ class OverlayApp:
         else:
             self._timer_base_ts = None
             self._timer_base_dur = 0
+        self._last_change = datetime.now()
         self._render()
 
-    def _on_stats(self, day_data, yt_data, acts_map=None):
-        self._stats_data = {"day": day_data, "yt": yt_data, "activities": acts_map or {}}
+    def _on_stats(self, day_data, yt_data, acts_map=None, categories=None):
+        self._stats_data = {
+            "day": day_data,
+            "yt": yt_data,
+            "activities": acts_map or {},
+            "categories": categories or [],
+        }
+        self._last_change = datetime.now()
         self._render()
-
-    def _uni_seconds_today(self):
-        stats = self._stats_data or {}
-        day = stats.get("day") or {}
-        acts = stats.get("activities") or {}
-        total = 0
-        for e in day.get("entries") or []:
-            info = acts.get(e.get("activity_id")) or {}
-            cat = info.get("category")
-            if isinstance(cat, dict):
-                cat_name = str(cat.get("name") or "").lower()
-            else:
-                cat_name = str(cat or "").lower()
-            if "uni" not in cat_name:
-                continue
-            dur = e.get("duration_seconds")
-            if dur is None:
-                st = _parse_iso(e.get("started_at") or "")
-                en = _parse_iso(e.get("ended_at") or "")
-                if st and en:
-                    dur = int((en - st).total_seconds())
-                elif st:
-                    dur = int((datetime.now(st.tzinfo) - st).total_seconds())
-                else:
-                    dur = 0
-            total += max(0, dur or 0)
-        return total
 
     def _show_error(self, msg):
+        self._last_display = None  # force re-apply on next _render
         self.label.config(text="ERR", bg="#660000")
         self.sublabel.config(text=msg[:30], bg="#660000")
+
+    # ---- pause button ----
+
+    def _pause_timer(self):
+        if self._action_lock:
+            return  # ignore double-clicks while a request is in flight
+        self._action_lock = True
+        threading.Thread(target=self._do_pause, daemon=True).start()
+
+    def _do_pause(self):
+        try:
+            api_post(self.cfg, "/api/timer/stop", {})
+        except Exception as e:
+            self.root.after(0, lambda: self._show_error(str(e)))
+        finally:
+            self._action_lock = False
+        self.root.after(0, lambda: threading.Thread(target=self._fetch_timer, daemon=True).start())
+
+    def _repeat_last(self):
+        if self._action_lock:
+            return  # ignore double-clicks: a second start would flip back to
+            # the just-stopped activity and look like "tracking aborted"
+        timer = self._timer_data or {}
+        entry = timer.get("entry") or {}
+        exclude = entry.get("activity_id") if timer.get("running") else None
+        last = find_last_finished_entry(self._stats_data or {}, exclude, datetime.now().astimezone())
+        if not last:
+            return
+        self._action_lock = True
+        threading.Thread(target=self._do_repeat, args=(last.get("activity_id"),), daemon=True).start()
+
+    def _do_repeat(self, act_id):
+        if not act_id:
+            self._action_lock = False
+            return
+        try:
+            # server stops the currently running timer on start
+            api_post(self.cfg, "/api/timer/start", {"activity_id": act_id})
+        except Exception as e:
+            self.root.after(0, lambda: self._show_error(str(e)))
+        finally:
+            self._action_lock = False
+        self.root.after(0, lambda: threading.Thread(target=self._fetch_timer, daemon=True).start())
+
+    def _repeat_btn_font(self):
+        return ("DejaVu Sans", max(10, int(14 * self.cfg.get("scale", 1.0))), "bold")
+
+    def _draw_pause_icon(self, fg):
+        # monochrome stopwatch: crown, circle, hand - all in fg color
+        c = self.pause_btn
+        c.delete("all")
+        s = max(0.4, self.cfg.get("scale", 1.0))
+        w = max(14, int(16 * s))
+        c.config(width=w, height=w)
+        cx = cy = w / 2.0
+        r = w * 0.30
+        lw = max(1, int(round(1.5 * s)))
+        c.create_rectangle(cx - 2 * s, cy - r - 3 * s, cx + 2 * s, cy - r - s, fill=fg, outline=fg)
+        c.create_line(cx, cy - r - s, cx, cy - r + 1, fill=fg, width=lw)
+        c.create_oval(cx - r, cy - r, cx + r, cy + r, outline=fg, width=lw)
+        c.create_line(cx, cy, cx + r * 0.55, cy - r * 0.55, fill=fg, width=lw)
+
+    def _update_action_btn(self, bg, fg, mode):
+        # mode: "pause" | "repeat" | None - the two buttons are mutually exclusive
+        for btn in (self.pause_btn, self.repeat_btn):
+            btn.place_forget()
+        if mode == "pause":
+            self.pause_btn.config(bg=bg)
+            self._draw_pause_icon(fg)
+            self.pause_btn.place(relx=1.0, rely=0.5, anchor="e", x=-max(2, int(2 * self.cfg.get("scale", 1.0))))
+        elif mode == "repeat":
+            self.repeat_btn.config(bg=bg, fg=fg, font=self._repeat_btn_font())
+            self.repeat_btn.place(relx=1.0, rely=0.5, anchor="e", x=-max(2, int(2 * self.cfg.get("scale", 1.0))))
 
     def _render_ws_status(self, connected):
         pass  # could show a tiny dot; keep minimal
@@ -520,63 +993,43 @@ class OverlayApp:
     # ---- render ----
 
     def _render(self):
-        timer = self._timer_data or {}
-        stats = self._stats_data or {}
-        running = timer.get("running", False)
-        entry = timer.get("entry") or {}
-        activity = entry.get("activity") or {}
-        activity_name = (activity.get("name") or "").lower()
-
-        # compute current duration locally (ticked between polls)
-        if running and self._timer_base_ts is not None:
-            duration = self._timer_base_dur + int(time.monotonic() - self._timer_base_ts)
+        # All display decisions live in the pure compute_display(); here we
+        # only apply the result to the tkinter widgets.
+        d = compute_display(
+            self._timer_data or {},
+            self._stats_data or {},
+            self._timer_base_ts,
+            self._timer_base_dur,
+            self.cfg,
+            self.bg_color,
+            time.monotonic(),
+            # aware local time: server timestamps are UTC (+00:00), a naive
+            # datetime.now() would be misread as UTC and inflate live durations
+            # by the local UTC offset (e.g. +1h in CET)
+            datetime.now().astimezone(),
+        )
+        # Only touch the widgets when something actually changed - the local
+        # tick runs every second and re-placing/redrawing the button icon each
+        # tick made the overlay blink.
+        if d != self._last_display:
+            self._last_display = d
+            self.root.configure(bg=d["bg"])
+            self.label.config(text=d["label"], bg=d["bg"], fg=d["fg"])
+            self.sublabel.config(text=d["sublabel"], bg=d["bg"], fg=d["fg"])
+        if d.get("show_pause"):
+            mode = "pause"
+        elif d.get("show_repeat"):
+            mode = "repeat"
         else:
-            duration = entry.get("duration_seconds", 0)
-
-        is_yt = "youtube" in activity_name or activity_name == "yt"
-        is_uni_work = any(k in activity_name for k in ["uni", "arbeit", "work", "study", "lecture", "vorlesung"])
-
-        day_data = stats.get("day") or {}
-        yt_data = stats.get("yt") or {}
-        total_today = day_data.get("total_seconds", 0)
-
-        act_color = (activity.get("color") or "") if running else ""
-        if running:
-            self.label.config(text=fmt_duration(duration))
-            if is_yt:
-                budget = self.cfg.get("yt_daily_budget_seconds", 7200)
-                yt_used = yt_data.get("watched_seconds", 0)
-                yt_remaining = max(0, budget - yt_used)
-                self.sublabel.config(text=f"YT: -{fmt_remaining(yt_remaining)}")
-            elif is_uni_work:
-                goal = self.cfg.get("weekend_goal_seconds", 18000) if is_weekend() else self.cfg.get("workday_goal_seconds", 28800)
-                remaining = max(0, goal - total_today)
-                self.sublabel.config(text=f"left: {fmt_remaining(remaining)}")
-            else:
-                self.sublabel.config(text="")
-            bg = act_color or self.bg_color
-        elif timer.get("has_active_fixed_entry"):
-            fixed = timer.get("fixed_entry") or {}
-            fact = fixed.get("activity") or {}
-            act_color = fact.get("color") or ""
-            if self._timer_base_ts is not None:
-                duration = self._timer_base_dur + int(time.monotonic() - self._timer_base_ts)
-            else:
-                duration = 0
-            uni_secs = self._uni_seconds_today()
-            uh, um = uni_secs // 3600, (uni_secs % 3600) // 60
-            self.label.config(text=f"{fmt_duration(duration)} f")
-            self.sublabel.config(text=f"{uh}:{um:02d}")
-            bg = act_color or self.bg_color
-        else:
-            self.label.config(text="--:--")
-            self.sublabel.config(text="")
-            bg = self.bg_color
-        fg = fg_for_bg(bg)
-        self.root.configure(bg=bg)
-        self.label.config(bg=bg, fg=fg)
-        self.sublabel.config(bg=bg, fg=fg)
+            mode = None
+        btn_key = (mode, d["bg"], d["fg"])
+        if btn_key != self._last_btn:
+            self._last_btn = btn_key
+            self._update_action_btn(d["bg"], d["fg"], mode)
 
 
 if __name__ == "__main__":
+    if tk is None:
+        print("tkinter is required (python3-tk)", file=sys.stderr)
+        sys.exit(1)
     OverlayApp()
