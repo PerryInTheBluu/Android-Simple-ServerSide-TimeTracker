@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 interface DemoBarProps {
   seed: number | null;
@@ -16,11 +16,42 @@ interface DemoBarProps {
 // oder Key exakt reproduzierbar ist.
 export default function DemoBar({ seed, todoCount, edgeCount, v2, onToggleV2, onRandom, onLoadSeed, onReset }: DemoBarProps) {
   const [seedInput, setSeedInput] = useState('');
+  const [fps, setFps] = useState<number | null>(null);
+  const rafRef = useRef<number | null>(null);
+
+  // A1-Messung: FPS permanent via rAF zählen, solange v2 (Drag) aktiv ist.
+  useEffect(() => {
+    if (!v2) {
+      setFps(null);
+      if (rafRef.current != null) cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+      return;
+    }
+    let frames = 0;
+    let last = performance.now();
+    const tick = (now: number) => {
+      frames++;
+      if (now - last >= 500) {
+        setFps(Math.round((frames * 1000) / (now - last)));
+        frames = 0;
+        last = now;
+      }
+      rafRef.current = requestAnimationFrame(tick);
+    };
+    rafRef.current = requestAnimationFrame(tick);
+    return () => {
+      if (rafRef.current != null) cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    };
+  }, [v2]);
 
   return (
     <div className="demo-bar">
       <span className="demo-bar-title">Demo v1</span>
       <span className="demo-bar-stat">{todoCount} Todos · {edgeCount} Abhängigkeiten</span>
+      {v2 && fps != null && (
+        <span className="demo-bar-stat" title="Frames pro Sekunde (rAF) — während Drag ablesen">FPS: {fps}</span>
+      )}
       <span className="demo-bar-seed" title="Szenario-Key — damit kann das exakte Szenario reproduziert werden">
         Key: <code>{seed != null ? `#seed=${seed}` : '—'}</code>
       </span>
