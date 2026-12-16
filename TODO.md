@@ -128,3 +128,6 @@
 
 - [ ] **G2: Tippen filtert, Pfeiltasten navigieren.** — Gruppe: UX-Regel (global)
   - In jedem solchen Kachel-/Listen-Picker: Texteingabe filtert die Kacheln live; Pfeiltasten (↑↓←→) bewegen die Auswahl, Enter übernimmt, Esc schließt. Gilt für den Aktivitäts-Picker (C8) und alle künftigen Picker.
+
+- [x] **G3: Monochrome Icons.** — Gruppe: UX-Regel (global)
+  - Bedienelemente nutzen monochrome SVG-Icons (`currentColor`, Klasse `.monoIcon`), keine Emoji-Icons. Im Webdash umgesetzt (Edit-Modal: Stift/Löschen/Speichern/Uhr/Leeren als SVG); projektweit (App, Add-on, Overlay) noch auszurollen.

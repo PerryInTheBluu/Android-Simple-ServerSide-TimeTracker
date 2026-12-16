@@ -236,6 +236,13 @@ tr:last-child td { border-bottom: 0; }
 .activityPickerTile.selected { border-color: #fff; box-shadow: 0 0 0 2px var(--accent); }
 :root[data-theme="light"] .activityPickerTile.selected { border-color: #162634; }
 .activityPickerOpenBtn { width: 100%; display: flex; align-items: center; gap: 8px; justify-content: flex-start; }
+.clockBtn { padding: 6px 8px; display: inline-flex; align-items: center; flex-shrink: 0; }
+.clockFace { position: relative; width: 200px; height: 200px; }
+.clockHour { position: absolute; transform: translate(-50%,-50%); width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--line); background: var(--card2); color: var(--text); font-size: 12px; font-weight: 600; cursor: pointer; display: flex; align-items: center; justify-content: center; padding: 0; }
+.clockHour.inner { width: 30px; height: 30px; font-size: 11px; }
+.clockHour:hover { border-color: var(--accent); }
+.clockHour.selected { background: var(--accent); color: #111; border-color: var(--accent); }
+.clockCenterLabel { position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%); font-size: 12px; font-weight: 700; color: var(--muted); pointer-events: none; }
 .tagPickerChip .dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
 .tagBadge { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 999px; background: var(--card2); border: 1px solid var(--line); color: var(--text); vertical-align: middle; margin-left: 5px; }
 .tagBadgeDot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
@@ -750,6 +757,14 @@ tr:last-child td { border-bottom: 0; }
     </div>
 
     <div class="settingsSection">
+      <h3>Lücken auffüllen</h3>
+      <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;color:var(--text);margin:0">
+        <input type="checkbox" id="gapFillContextToggle" onchange="onGapFillContextToggleChange(this.checked)">
+        <span>Rechtsklick auf eine Aktivitäts-Kachel aktiviert den Auffüll-Modus mit dieser Aktivität (Default: an)</span>
+      </label>
+    </div>
+
+    <div class="settingsSection">
       <h3>🎓 Uni-Modus (Import-Übersetzung)</h3>
       <div class="small muted" style="margin-bottom:8px">
         Übersetzt <b>Lernen / Vorlesung</b> + Vorlesungs-Tags umkehrbar in <b>Uni</b>-Aktivitäten (zweiter Tab „🎓 Uni“ in App, Dashboard &amp; Add-on) oder wieder zurück.
@@ -823,36 +838,50 @@ tr:last-child td { border-bottom: 0; }
 </div>
 
 <!-- Modal: Zeiteintrag bearbeiten (✏️) -->
-<div id="editEntryModal" class="modalBackdrop hide">
+<div id="editEntryModal" class="modalBackdrop hide" onclick="if(event.target===this) closeEditEntryModal()">
   <div class="modalCard">
     <div class="modalHeader">
-      <h2 style="margin:0;font-size:18px">✏️ Zeiteintrag bearbeiten</h2>
+      <h2 style="margin:0;font-size:18px;display:flex;align-items:center;gap:8px">
+        <svg class="monoIcon" viewBox="0 0 24 24" style="width:18px;height:18px" aria-hidden="true"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>
+        Zeiteintrag bearbeiten
+      </h2>
       <button class="modalClose" onclick="closeEditEntryModal()" title="Schließen">✕</button>
     </div>
     <div style="display:flex;flex-direction:column;gap:14px">
       <input type="hidden" id="editEntryId">
       <div>
         <label>Aktivität:</label>
-        <select id="editEntryActivitySelect" style="width:100%" onchange="refreshModalTagPicker('editEntry')"></select>
+        <select id="editEntryActivitySelect" class="hide" onchange="refreshModalTagPicker('editEntry')"></select>
+        <div id="editEntryActivityGrid" class="activityPickerGrid" style="max-height:170px"></div>
       </div>
       <div id="editEntryTagsRow">
         <label>Tags (optional):</label>
         <div id="editEntryTags" class="tagPickerGrid"></div>
       </div>
-      <div>
-        <label>Datum:</label>
-        <input type="date" id="editEntryDate" style="width:100%">
-      </div>
-      <div style="display:flex;gap:12px">
-        <div style="flex:1">
-          <label>Von (Uhrzeit):</label>
-          <input type="time" id="editEntryStartTime" style="width:100%">
+      <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
+        <div>
+          <label>Datum:</label>
+          <input type="date" id="editEntryDate" style="width:140px">
         </div>
-        <div style="flex:1">
+        <div style="flex:1;min-width:150px">
+          <label>Von (Uhrzeit):</label>
+          <div style="display:flex;gap:6px;align-items:center">
+            <input type="time" id="editEntryStartTime" style="width:100%">
+            <button type="button" class="themeBtn clockBtn" onclick="toggleClockPopup('editEntryStartTime', this)" title="Uhrzeit per Uhr wählen (außen 1–12, innen 13–24)">
+              <svg class="monoIcon" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 10.59l4.3 2.5-.75 1.23L11 13V7h2v5.59z"/></svg>
+            </button>
+          </div>
+        </div>
+        <div style="flex:1;min-width:150px">
           <label>Bis (Uhrzeit, leer = läuft):</label>
           <div style="display:flex;gap:6px;align-items:center">
             <input type="time" id="editEntryEndTime" style="width:100%">
-            <button type="button" class="themeBtn" style="padding:6px 8px;font-size:11px;white-space:nowrap" onclick="if($('editEntryEndTime'))$('editEntryEndTime').value=''">Leeren</button>
+            <button type="button" class="themeBtn clockBtn" onclick="toggleClockPopup('editEntryEndTime', this)" title="Uhrzeit per Uhr wählen (außen 1–12, innen 13–24)">
+              <svg class="monoIcon" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 10.59l4.3 2.5-.75 1.23L11 13V7h2v5.59z"/></svg>
+            </button>
+            <button type="button" class="themeBtn" style="background:rgba(196,90,90,0.85);color:#fff;border-color:var(--red);padding:6px 8px" onclick="if($('editEntryEndTime'))$('editEntryEndTime').value=''" title="Endzeit leeren (Eintrag läuft weiter)">
+              <svg class="monoIcon" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm5 13.59L15.59 17 12 13.41 8.41 17 7 15.59 10.59 12 7 8.41 8.41 7 12 10.59 15.59 7 17 8.41 13.41 12 17 15.59z"/></svg>
+            </button>
           </div>
         </div>
       </div>
@@ -862,14 +891,21 @@ tr:last-child td { border-bottom: 0; }
       </div>
       <div id="editEntryError" class="error hide" style="margin-top:4px"></div>
       <div style="display:flex;justify-content:space-between;align-items:center;margin-top:14px">
-        <button class="themeBtn" style="color:var(--red);border-color:var(--red);background:rgba(196,90,90,0.15)" onclick="deleteEditEntry()">🗑️ Löschen</button>
-        <div style="display:flex;gap:10px">
-          <button class="themeBtn" onclick="closeEditEntryModal()">Abbrechen</button>
-          <button id="saveEditEntryBtn" onclick="saveEditEntry()" style="background:var(--accent);color:#111;font-weight:600">💾 Speichern</button>
-        </div>
+        <button class="themeBtn" style="color:var(--red);border-color:var(--red);background:rgba(196,90,90,0.15);padding:8px 10px" onclick="deleteEditEntry()" title="Eintrag löschen">
+          <svg class="monoIcon" viewBox="0 0 24 24" style="width:16px;height:16px" aria-hidden="true"><path d="M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
+        </button>
+        <button id="saveEditEntryBtn" onclick="saveEditEntry()" style="background:var(--accent);color:#111;font-weight:600;display:inline-flex;align-items:center;gap:6px">
+          <svg class="monoIcon" viewBox="0 0 24 24" style="width:15px;height:15px" aria-hidden="true"><path d="M17 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V7l-4-4zm-5 16a3 3 0 1 1 0-6 3 3 0 0 1 0 6zm3-10H5V5h10v4z"/></svg>
+          Speichern
+        </button>
       </div>
     </div>
   </div>
+</div>
+
+<!-- Uhr-Auswahl (außen 1–12, innen 13–24) -->
+<div id="clockPopup" class="hide" style="position:fixed;z-index:1200;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;box-shadow:0 12px 36px rgba(0,0,0,0.4)">
+  <div id="clockFace" class="clockFace"></div>
 </div>
 
 <!-- Modal: Aufgabe bearbeiten (✎) -->
@@ -1549,7 +1585,7 @@ function renderTileItemsHtml(sorted, currentActId, todayTracked) {
         + " ondrop=\"onTileDrop(event, '" + act.id + "', this)\""
         + " title=\"Ziehen oder Pfeile nutzen zum Sortieren\">";
     } else {
-      html += "<div class=\"tile" + activeClass + "\" " + borderStyle + " onclick=\"handleTileClick('" + act.id + "')\" title=\"" + (isRunning ? "Klick zum Stoppen" : "Starten: " + escapeHtml(act.name)) + "\">";
+      html += "<div class=\"tile" + activeClass + "\" " + borderStyle + " onclick=\"handleTileClick('" + act.id + "')\" oncontextmenu=\"return tileContextMenu(event,'" + act.id + "')\" title=\"" + (isRunning ? "Klick zum Stoppen" : "Starten: " + escapeHtml(act.name)) + " — Rechtsklick: Auffüll-Modus\">";
     }
     const showLectureBtn = !TILE_REORDER_MODE && isUniActivity(act);
     const titleHtml = "<div class=\"tileTitle\">"
@@ -1998,7 +2034,7 @@ function onActivityPickerKeydown(event) {
 }
 
 /* Text-Dropdowns für die Aktivitätswahl durch den Kachel-Grid-Picker ersetzen (G1) */
-const ACTIVITY_PICKER_SELECT_IDS = ["manualAttActivitySelect", "editEntryActivitySelect", "todoNewActivity", "todoEditActivity"];
+const ACTIVITY_PICKER_SELECT_IDS = ["manualAttActivitySelect", "todoNewActivity", "todoEditActivity"];
 
 function refreshActivityPickerButton(id) {
   const sel = $(id);
@@ -2035,6 +2071,110 @@ function setupActivityPickerButtons() {
     if (sel.parentNode) sel.parentNode.insertBefore(btn, sel.nextSibling);
     refreshActivityPickerButton(id);
   }
+}
+
+/* Uhr-Auswahl: außen 1–12, innen 13–24 (wie in der App); Tippen im Feld bleibt möglich */
+let CLOCK_TARGET_INPUT = null;
+
+function toggleClockPopup(inputId, anchorEl) {
+  const popup = $("clockPopup");
+  if (!popup) return;
+  if (CLOCK_TARGET_INPUT === inputId && popup.classList.contains("hide") === false) {
+    popup.classList.add("hide");
+    CLOCK_TARGET_INPUT = null;
+    return;
+  }
+  CLOCK_TARGET_INPUT = inputId;
+  renderClockFace();
+  popup.classList.remove("hide");
+  if (anchorEl && typeof anchorEl.getBoundingClientRect === "function") {
+    const r = anchorEl.getBoundingClientRect();
+    const pw = 224, ph = 224;
+    let left = r.left + r.width / 2 - pw / 2;
+    let top = r.bottom + 8;
+    if (typeof window !== "undefined" && window.innerWidth) {
+      left = Math.max(8, Math.min(left, window.innerWidth - pw - 8));
+      if (window.innerHeight && top + ph > window.innerHeight - 8) top = r.top - ph - 8;
+    }
+    popup.style.left = left + "px";
+    popup.style.top = top + "px";
+  }
+}
+
+function renderClockFace() {
+  const face = $("clockFace");
+  if (!face) return;
+  const input = CLOCK_TARGET_INPUT ? $(CLOCK_TARGET_INPUT) : null;
+  const curHour = input && input.value ? String(input.value).split(":")[0] : "";
+  const cx = 100, cy = 100, rOuter = 86, rInner = 50;
+  let html = "";
+  for (let h = 1; h <= 24; h++) {
+    const inner = h > 12;
+    const r = inner ? rInner : rOuter;
+    const angle = ((h % 12) / 12) * 2 * Math.PI - Math.PI / 2;
+    const x = cx + r * Math.cos(angle);
+    const y = cy + r * Math.sin(angle);
+    const sel = String(h) === String(curHour) ? " selected" : "";
+    html += `<button type="button" class="clockHour${inner ? " inner" : ""}${sel}" data-hour="${h}" style="left:${x.toFixed(1)}px;top:${y.toFixed(1)}px">${h}</button>`;
+  }
+  html += `<div class="clockCenterLabel">${escapeHtml(input && input.value ? input.value : "HH:MM")}</div>`;
+  face.innerHTML = html;
+  face.onclick = (event) => {
+    const btn = event.target && event.target.closest ? event.target.closest(".clockHour") : null;
+    if (!btn || !btn.dataset) return;
+    const h = Number(btn.dataset.hour);
+    const inp = CLOCK_TARGET_INPUT ? $(CLOCK_TARGET_INPUT) : null;
+    if (!inp) return;
+    const mm = String(inp.value || "").split(":")[1] || "00";
+    inp.value = String(h).padStart(2, "0") + ":" + mm;
+    const popup = $("clockPopup");
+    if (popup) popup.classList.add("hide");
+    CLOCK_TARGET_INPUT = null;
+  };
+}
+
+if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+  document.addEventListener("click", (event) => {
+    const popup = $("clockPopup");
+    if (!popup || !popup.classList || popup.classList.contains("hide")) return;
+    if (event.target && typeof popup.contains === "function" && popup.contains(event.target)) return;
+    if (event.target && event.target.closest && event.target.closest(".clockBtn")) return;
+    popup.classList.add("hide");
+    CLOCK_TARGET_INPUT = null;
+  });
+}
+
+/* Inline-Aktivitäts-Grid im Edit-Modal (Picker direkt offen, ohne Leiste) */
+function renderEditEntryActivityGrid() {
+  const grid = $("editEntryActivityGrid");
+  const sel = $("editEntryActivitySelect");
+  if (!grid || !sel) return;
+  const acts = sortActivitiesForTiles(active(DATA ? DATA.activities : []));
+  grid.innerHTML = acts.map((a) => {
+    const color = activityColor(a);
+    const contrast = getContrastColor(color);
+    const selCls = sel.value === a.id ? " selected" : "";
+    return `<button type="button" class="activityPickerTile${selCls}" data-act-id="${escapeHtml(a.id)}" style="background:${color};color:${contrast.text};padding:9px 6px" title="${escapeHtml(a.name)}">${escapeHtml(a.name)}</button>`;
+  }).join("");
+  grid.onclick = (event) => {
+    const tile = event.target && event.target.closest ? event.target.closest(".activityPickerTile") : null;
+    if (!tile || !tile.dataset || !tile.dataset.actId) return;
+    sel.value = tile.dataset.actId;
+    renderEditEntryActivityGrid();
+    refreshModalTagPicker("editEntry");
+  };
+}
+
+function tileContextMenu(event, actId) {
+  if (event && event.preventDefault) event.preventDefault();
+  if (!isGapFillContextMenuEnabled()) return false;
+  GAP_FILL_ACT_ID = actId;
+  GAP_FILL_MODE = true;
+  updateGapFillBtn();
+  const act = findActivity(actId);
+  showUndoToast("Auffüll-Modus an: Lücken werden mit „" + (act ? act.name : "?") + "“ gefüllt.", false);
+  renderTodayTimeline();
+  return false;
 }
 
 async function handleTileClick(actId) {
@@ -2307,6 +2447,25 @@ function isTrackingNotesEnabled() {
   } catch (e) {
     return false;
   }
+}
+
+function isGapFillContextMenuEnabled() {
+  try {
+    const v = typeof localStorage !== "undefined" ? localStorage.getItem("tt_gap_fill_contextmenu") : null;
+    return (v === null || v === "") ? true : v === "1";
+  } catch (e) { return true; }
+}
+
+function onGapFillContextToggleChange(enabled) {
+  try {
+    if (typeof localStorage !== "undefined") localStorage.setItem("tt_gap_fill_contextmenu", enabled ? "1" : "0");
+  } catch (e) {}
+  applyGapFillContextToggle();
+}
+
+function applyGapFillContextToggle() {
+  const toggle = $("gapFillContextToggle");
+  if (toggle) toggle.checked = isGapFillContextMenuEnabled();
 }
 
 function applyTrackingNotesVisibility() {
@@ -4476,8 +4635,9 @@ function openEditEntryModal(entryId) {
     const acts = sortActivitiesForTiles(active(DATA.activities));
     select.innerHTML = acts.map((a) => "<option value=\"" + a.id + "\"" + (a.id === entry.activity_id ? " selected" : "") + ">" + escapeHtml(a.name) + "</option>").join("");
     select.value = entry.activity_id || "";
-    refreshActivityPickerButton("editEntryActivitySelect");
+    select.classList.add("hide");
   }
+  renderEditEntryActivityGrid();
   EDIT_ENTRY_SELECTED_TAGS = new Set(resolveEntryTags(entry).map((t) => t.id).filter((id) => !String(id).startsWith("name:")));
   renderModalTagChips("editEntry");
   const errEl = $("editEntryError");
@@ -6094,6 +6254,7 @@ on("adjMinus5", "click", () => adjustRunningOffset(-5));
 on("adjPlus5", "click", () => adjustRunningOffset(5));
 on("saveRunningCommentBtn", "click", saveRunningComment);
 setupActivityPickerButtons();
+applyGapFillContextToggle();
 on("activityPickerSearch", "input", (e) => {
   ACTIVITY_PICKER.query = (e && e.target && e.target.value) || "";
   ACTIVITY_PICKER.selectedIndex = 0;
