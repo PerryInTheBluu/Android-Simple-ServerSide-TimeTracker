@@ -154,19 +154,16 @@ def resolve_dark(cfg):
     return detected if detected is not None else True
 
 
-def color_for_progress(frac):
-    frac = max(0.0, min(1.0, frac))
-    if frac < 0.5:
-        t = frac / 0.5
-        r = int(60 + t * (220 - 60))
-        g = int(180 - t * (180 - 140))
-        b = int(80 - t * 40)
-    else:
-        t = (frac - 0.5) / 0.5
-        r = int(220 + t * 30)
-        g = int(140 - t * 100)
-        b = int(40)
-    return f"#{r:02x}{g:02x}{b:02x}"
+def fg_for_bg(hex_color):
+    h = str(hex_color).lstrip("#")
+    if len(h) == 3:
+        h = "".join(c * 2 for c in h)
+    try:
+        r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+    except Exception:
+        return "#e0e0e0"
+    lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255
+    return "#111111" if lum > 0.5 else "#f5f5f5"
 
 
 # ---------------------------------------------------------------------------
@@ -404,7 +401,9 @@ class OverlayApp:
             today = datetime.now().strftime("%Y-%m-%d")
             day_data = api_get(self.cfg, f"/api/dashboard/day?date={today}")
             yt_data = api_get(self.cfg, "/api/site-usage/today?site=youtube")
-            self.root.after(0, lambda: self._on_stats(day_data, yt_data))
+            acts = api_get(self.cfg, "/api/activities")
+            acts_map = {a.get("id"): a for a in acts} if isinstance(acts, list) else {}
+            self.root.after(0, lambda: self._on_stats(day_data, yt_data, acts_map))
         except Exception:
             pass  # stats errors are non-critical
 
@@ -480,9 +479,36 @@ class OverlayApp:
             self._timer_base_dur = 0
         self._render()
 
-    def _on_stats(self, day_data, yt_data):
-        self._stats_data = {"day": day_data, "yt": yt_data}
+    def _on_stats(self, day_data, yt_data, acts_map=None):
+        self._stats_data = {"day": day_data, "yt": yt_data, "activities": acts_map or {}}
         self._render()
+
+    def _uni_seconds_today(self):
+        stats = self._stats_data or {}
+        day = stats.get("day") or {}
+        acts = stats.get("activities") or {}
+        total = 0
+        for e in day.get("entries") or []:
+            info = acts.get(e.get("activity_id")) or {}
+            cat = info.get("category")
+            if isinstance(cat, dict):
+                cat_name = str(cat.get("name") or "").lower()
+            else:
+                cat_name = str(cat or "").lower()
+            if "uni" not in cat_name:
+                continue
+            dur = e.get("duration_seconds")
+            if dur is None:
+                st = _parse_iso(e.get("started_at") or "")
+                en = _parse_iso(e.get("ended_at") or "")
+                if st and en:
+                    dur = int((en - st).total_seconds())
+                elif st:
+                    dur = int((datetime.now(st.tzinfo) - st).total_seconds())
+                else:
+                    dur = 0
+            total += max(0, dur or 0)
+        return total
 
     def _show_error(self, msg):
         self.label.config(text="ERR", bg="#660000")
@@ -514,43 +540,42 @@ class OverlayApp:
         yt_data = stats.get("yt") or {}
         total_today = day_data.get("total_seconds", 0)
 
+        act_color = (activity.get("color") or "") if running else ""
         if running:
-            self.label.config(text=fmt_duration(duration), fg=self.fg_color)
+            self.label.config(text=fmt_duration(duration))
             if is_yt:
                 budget = self.cfg.get("yt_daily_budget_seconds", 7200)
                 yt_used = yt_data.get("watched_seconds", 0)
                 yt_remaining = max(0, budget - yt_used)
-                self.sublabel.config(text=f"YT: -{fmt_remaining(yt_remaining)}", fg=self.fg_color)
-                frac = yt_used / budget if budget > 0 else 1
-                bg = color_for_progress(frac)
+                self.sublabel.config(text=f"YT: -{fmt_remaining(yt_remaining)}")
             elif is_uni_work:
                 goal = self.cfg.get("weekend_goal_seconds", 18000) if is_weekend() else self.cfg.get("workday_goal_seconds", 28800)
                 remaining = max(0, goal - total_today)
-                self.sublabel.config(text=f"left: {fmt_remaining(remaining)}", fg=self.fg_color)
-                frac = total_today / goal if goal > 0 else 1
-                bg = color_for_progress(frac)
+                self.sublabel.config(text=f"left: {fmt_remaining(remaining)}")
             else:
-                self.sublabel.config(text="", fg=self.fg_color)
-                bg = self.bg_color
-            self.label.config(bg=bg)
-            self.sublabel.config(bg=bg)
+                self.sublabel.config(text="")
+            bg = act_color or self.bg_color
         elif timer.get("has_active_fixed_entry"):
             fixed = timer.get("fixed_entry") or {}
             fact = fixed.get("activity") or {}
-            name = fact.get("name") or "Aktiv"
+            act_color = fact.get("color") or ""
             if self._timer_base_ts is not None:
                 duration = self._timer_base_dur + int(time.monotonic() - self._timer_base_ts)
             else:
                 duration = 0
-            end_iso = timer.get("active_fixed_entry_ends_at") or fixed.get("ended_at") or ""
-            end_dt = _parse_iso(end_iso)
-            end_str = end_dt.astimezone().strftime("%H:%M") if end_dt else (end_iso[11:16] if len(end_iso) >= 16 else "")
-            self.label.config(text=f"{name} {fmt_duration(duration)}", bg=self.bg_color, fg=self.fg_color)
-            hint = f"endet {end_str} (fix)" if end_str else "(fix)"
-            self.sublabel.config(text=hint, bg=self.bg_color, fg=self.fg_color)
+            uni_secs = self._uni_seconds_today()
+            uh, um = uni_secs // 3600, (uni_secs % 3600) // 60
+            self.label.config(text=f"{fmt_duration(duration)} f")
+            self.sublabel.config(text=f"{uh}:{um:02d}")
+            bg = act_color or self.bg_color
         else:
-            self.label.config(text="--:--", bg=self.bg_color, fg=self.fg_color)
-            self.sublabel.config(text="", bg=self.bg_color, fg=self.fg_color)
+            self.label.config(text="--:--")
+            self.sublabel.config(text="")
+            bg = self.bg_color
+        fg = fg_for_bg(bg)
+        self.root.configure(bg=bg)
+        self.label.config(bg=bg, fg=fg)
+        self.sublabel.config(bg=bg, fg=fg)
 
 
 if __name__ == "__main__":

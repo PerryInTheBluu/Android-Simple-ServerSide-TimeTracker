@@ -52,10 +52,11 @@ Geschätzter Verbrauch: **< 0.2% Akku/8h** mit WebSocket, ~1% mit reinem 5s-Poll
 
 ## Anzeige
 
+- Hintergrund ist immer die Farbe der laufenden Aktivität (aus der API), Text kontrastierend hell/dunkel
 - Laufender Timer: `H:MM:SS` / `M:SS` (tickt lokal sekündlich)
-- YouTube-Aktivität: zusätzlich YT-Restbudget, Hintergrund grün→rot nach Fortschritt
-- Uni/Arbeit: zusätzlich Restzeit zum Tagesziel (8h werktags / 5h WE), Hintergrund grün→rot
-- Fixe Aktivität mit eingetragenem Ende (z. B. Vorlesung 90 Min): `Name H:MM:SS` + `endet HH:MM (fix)` — als getrackt sichtbar, bis das Ende erreicht ist
+- YouTube-Aktivität: zusätzlich YT-Restbudget in Zeile 2
+- Uni/Arbeit: zusätzlich Restzeit zum Tagesziel (8h werktags / 5h WE) in Zeile 2
+- Fixe Aktivität mit eingetragenem Ende (z. B. Vorlesung 90 Min): Zeile 1 `M:SS f` (Dauer + `f` = fixes Ende), Zeile 2 `H:MM` = heute getrackte Zeit der Kategorie Uni
 - Kein Timer: `--:--`
 
 ## Updates
