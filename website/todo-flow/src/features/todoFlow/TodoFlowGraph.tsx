@@ -32,7 +32,13 @@ export default function TodoFlowGraph({ todos, draggable = false }: { todos: Tod
     return out;
   }, [manualPos, activeIds]);
 
-  const onNodeDrag = (_event: MouseEvent | TouchEvent, node: Node) => {
+  // A1 (Performance): Während des Drags NICHT in den State schreiben.
+  // onNodeDrag feuert bei jedem Mousemove; jedes setManualPos würde
+  // effectiveManual -> nodes -> edges neu berechnen und den ganzen Graphen
+  // (inkl. aller SVG-Kanten) re-rendern -> Flackern. React Flow bewegt den
+  // Node intern ohnehin sichtbar; erst onNodeDragStop schreibt die finale
+  // Position einmalig in den State (ein einzelnes Re-Render nach Drag-Ende).
+  const onNodeDragStop = (_event: MouseEvent | TouchEvent, node: Node) => {
     setManualPos((m) => ({ ...m, [node.id]: { x: node.position.x, y: node.position.y } }));
   };
 
@@ -104,7 +110,7 @@ export default function TodoFlowGraph({ todos, draggable = false }: { todos: Tod
         edges={edges}
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
-        onNodeDrag={draggable ? onNodeDrag : undefined}
+        onNodeDragStop={draggable ? onNodeDragStop : undefined}
         fitView
         nodesDraggable={draggable}
         nodesConnectable={false}
