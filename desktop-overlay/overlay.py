@@ -15,6 +15,7 @@ re-detected (subprocess) when dark_mode=auto.
 
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -371,7 +372,7 @@ def compute_display(timer, stats, base_ts, base_dur, cfg, theme_bg, mono, now, k
         # Exception: while the pause activity itself is tracked, offer repeat
         # instead of a second pause button.
         is_lernen_work = any(k in activity_name for k in ["lernen", "arbeit", "work", "study"])
-        is_pause_activity = any(k in activity_name for k in ["pause", "kaffee", "break"])
+        is_pause_activity = bool(PAUSE_NAME_RE.search(activity_name))
         show_pause = (is_lernen_work or "uni" in tracked_keys) and not is_pause_activity
         show_repeat = not show_pause
     elif timer.get("has_active_fixed_entry"):
@@ -435,6 +436,27 @@ def find_last_finished_entry(stats, exclude_activity_id, now):
             best = e
             best_end = en
     return best
+
+
+# Word-boundary match: "break" must not hit "breakfast" (whole word only).
+PAUSE_NAME_RE = re.compile(r"\b(pause|kaffee|break)\b")
+
+
+def find_pause_activity(stats):
+    """The break activity (whole-word name match pause/kaffee/break, not archived).
+
+    Pure; returns the activity dict (with "id") or None. The overlay's pause
+    button starts this activity, so clicking "pause" tracks a break instead
+    of silently stopping the running timer ("abgebrochen").
+    """
+    stats = stats or {}
+    acts = stats.get("activities") or {}
+    for info in acts.values():
+        if not info or info.get("archived") or info.get("deleted_at"):
+            continue
+        if PAUSE_NAME_RE.search(str(info.get("name") or "").lower()):
+            return info
+    return None
 
 
 # Resize-cursor candidates per platform (X11 name first, Windows/macOS
@@ -1126,8 +1148,16 @@ class OverlayApp:
         threading.Thread(target=self._do_pause, daemon=True).start()
 
     def _do_pause(self):
+        # Clicking "pause" starts the break activity — the server stops the
+        # currently running timer on start, so the work entry ends and the
+        # break is tracked (instead of silently aborting all tracking).
+        # Fallback: no pause activity configured -> just stop the timer.
+        pause_act = find_pause_activity(self._stats_data or {})
         try:
-            api_post(self.cfg, "/api/timer/stop", {})
+            if pause_act and pause_act.get("id"):
+                api_post(self.cfg, "/api/timer/start", {"activity_id": pause_act["id"]})
+            else:
+                api_post(self.cfg, "/api/timer/stop", {})
         except Exception as e:
             self.root.after(0, lambda: self._show_error(str(e)))
         finally:

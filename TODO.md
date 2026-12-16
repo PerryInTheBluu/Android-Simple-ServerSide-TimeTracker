@@ -13,6 +13,8 @@
 - [x] **Release-Fix** – `publish-addon.sh` bumped bei AMO-409 automatisch weiter und retried
 - [x] **Headless Tests** – `desktop-overlay/test_overlay.py`, 34 Tests gegen pure Display-Logik
 - [x] **Startbares Icon** – `~/.local/share/applications/st-overlay.desktop` ( ausführbar, validiert) + SVG-Icon; Autostart vorhanden
+- [x] **Pause-Button startet „Pause"** – statt nur zu stoppen wird die Pause-Aktivität via `/api/timer/start` getrackt (`find_pause_activity`, Wortgrenzen-Match `\b(pause|kaffee|break)\b` gegen „breakfast"); Fallback ohne Pause-Aktivität: Stop
+- [x] **Zuletzt-Button während Pause** – läuft die Pause-Aktivität selbst, zeigt das Overlay „zuletzt" statt eines zweiten Pause-Buttons (beides gegen Live-Serverdaten verifiziert)
 
 ## Offen (neu)
 

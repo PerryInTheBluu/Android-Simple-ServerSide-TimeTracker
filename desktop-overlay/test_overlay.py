@@ -263,6 +263,14 @@ class TestComputeDisplay(unittest.TestCase):
         self.assertFalse(d["show_pause"])
         self.assertTrue(d["show_repeat"])
 
+    def test_breakfast_gets_pause_button_not_repeat(self):
+        # "breakfast" contains "break" but is NOT the pause activity:
+        # while tracking it (uni category) the pause button must show
+        act = {"id": "a-b", "name": "breakfast", "color": "", "color_id": 18, "category": '["7"]'}
+        d = render(running_timer(act, 600), base_dur=600)
+        self.assertTrue(d["show_pause"])
+        self.assertFalse(d["show_repeat"])
+
     def test_pause_hidden_for_yt_and_fixed(self):
         d = render(running_timer(ACT_YT, 600), base_dur=600)
         self.assertFalse(d["show_pause"])
@@ -346,6 +354,44 @@ class TestFindLastFinishedEntry(unittest.TestCase):
     def test_empty(self):
         self.assertIsNone(overlay.find_last_finished_entry({}, None, NOW))
         self.assertIsNone(overlay.find_last_finished_entry(None, None, NOW))
+
+
+class TestFindPauseActivity(unittest.TestCase):
+    def test_finds_pause_by_name(self):
+        stats = dict(STATS)
+        stats["activities"] = {**STATS["activities"],
+                             "a-pause": {"id": "a-pause", "name": "Pause", "category": '["7"]'}}
+        act = overlay.find_pause_activity(stats)
+        self.assertIsNotNone(act)
+        self.assertEqual(act["id"], "a-pause")
+
+    def test_matches_kaffee_break_case_insensitive(self):
+        stats = {"activities": {"a1": {"id": "a1", "name": "Kaffee"}}}
+        self.assertEqual(overlay.find_pause_activity(stats)["id"], "a1")
+
+    def test_breakfast_is_not_a_pause(self):
+        # "break" must match as a whole word only - "breakfast" is a different
+        # activity and must not be picked (regression: pause btn started
+        # breakfast instead of Pause)
+        stats = {"activities": {
+            "a-b": {"id": "a-b", "name": "breakfast"},
+            "a-p": {"id": "a-p", "name": "Pause"},
+        }}
+        self.assertEqual(overlay.find_pause_activity(stats)["id"], "a-p")
+        stats_only_breakfast = {"activities": {"a-b": {"id": "a-b", "name": "breakfast"}}}
+        self.assertIsNone(overlay.find_pause_activity(stats_only_breakfast))
+
+    def test_ignores_archived_and_deleted(self):
+        stats = {"activities": {
+            "a1": {"id": "a1", "name": "Pause", "archived": True},
+            "a2": {"id": "a2", "name": "break", "deleted_at": "2024-01-01"},
+        }}
+        self.assertIsNone(overlay.find_pause_activity(stats))
+
+    def test_none_when_no_pause_activity(self):
+        self.assertIsNone(overlay.find_pause_activity(STATS))
+        self.assertIsNone(overlay.find_pause_activity({}))
+        self.assertIsNone(overlay.find_pause_activity(None))
 
 
 class TestDbusParsing(unittest.TestCase):
