@@ -394,7 +394,6 @@ tr:last-child td { border-bottom: 0; }
               <button class="zoomBtn" onclick="zoomDayCalendar(-0.25)" title="Verkleinern (mehr Übersicht)">🔍-</button>
               <button class="zoomBtn" onclick="zoomDayCalendar(0, true)" title="Ganzen Tag einpassen">↺ Ganzer Tag</button>
             </div>
-            <button id="gapFillBtn" class="zoomBtn" onclick="toggleGapFillMode()" title="Lücken auffüllen (einrastend): Klick auf eine ‚Nicht verfolgt‘-Lücke füllt sie mit der gewählten Aktivität">⇩ Auffüllen</button>
             <div style="font-size:12px;color:var(--muted);cursor:pointer" onclick="openSettingsModal()" title="Schichtzeiten in den Einstellungen anpassen">
               Schicht: <span id="shiftDisplay" style="color:var(--text);font-weight:600">06:00 – 23:00</span>
             </div>
@@ -413,6 +412,7 @@ tr:last-child td { border-bottom: 0; }
           <h2 style="margin:0;font-size:15px;font-weight:600">Aktivität aufzeichnen</h2>
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
             <button id="repeatLastActBtn" type="button" class="offsetBtn" onclick="repeatLastActivity()" title="Letzte Aktivität erneut tracken" disabled>↺ Letzte</button>
+            <button id="fillGapBtn" type="button" class="offsetBtn" onclick="toggleFillGapMode()" title="Auffüllen (einrastend): nächste Aktivität startet rückwirkend am Ende der letzten Erfassung und läuft weiter">⇪ Auffüllen</button>
             <input type="text" id="tileCommentInput" placeholder="Notiz (optional)…" style="width:120px;padding:5px 8px;font-size:12px">
           </div>
         </div>
@@ -765,7 +765,7 @@ tr:last-child td { border-bottom: 0; }
       <h3>Lücken auffüllen</h3>
       <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;color:var(--text);margin:0">
         <input type="checkbox" id="gapFillContextToggle" onchange="onGapFillContextToggleChange(this.checked)">
-        <span>Rechtsklick auf eine Aktivitäts-Kachel aktiviert den Auffüll-Modus mit dieser Aktivität (Default: an)</span>
+        <span>Rechtsklick auf eine Aktivitäts-Kachel startet das Tracking rückwirkend am Ende der letzten Erfassung (Auffüllen, Default: an)</span>
       </label>
     </div>
 
@@ -1590,7 +1590,7 @@ function renderTileItemsHtml(sorted, currentActId, todayTracked) {
         + " ondrop=\"onTileDrop(event, '" + act.id + "', this)\""
         + " title=\"Ziehen oder Pfeile nutzen zum Sortieren\">";
     } else {
-      html += "<div class=\"tile" + activeClass + "\" " + borderStyle + " onclick=\"handleTileClick('" + act.id + "')\" oncontextmenu=\"return tileContextMenu(event,'" + act.id + "')\" title=\"" + (isRunning ? "Klick zum Stoppen" : "Starten: " + escapeHtml(act.name)) + " — Rechtsklick: Auffüll-Modus\">";
+      html += "<div class=\"tile" + activeClass + "\" " + borderStyle + " onclick=\"handleTileClick('" + act.id + "')\" oncontextmenu=\"return tileContextMenu(event,'" + act.id + "')\" title=\"" + (isRunning ? "Klick zum Stoppen" : "Starten: " + escapeHtml(act.name)) + " — Rechtsklick: rückwirkend starten (Auffüllen)\">";
     }
     const showLectureBtn = !TILE_REORDER_MODE && isUniActivity(act);
     const titleHtml = "<div class=\"tileTitle\">"
@@ -2215,18 +2215,15 @@ function renderEditEntryActivityGrid() {
 function tileContextMenu(event, actId) {
   if (event && event.preventDefault) event.preventDefault();
   if (!isGapFillContextMenuEnabled()) return false;
-  GAP_FILL_ACT_ID = actId;
-  GAP_FILL_MODE = true;
-  updateGapFillBtn();
-  const act = findActivity(actId);
-  showUndoToast("Auffüll-Modus an: Lücken werden mit „" + (act ? act.name : "?") + "“ gefüllt.", false);
-  renderTodayTimeline();
+  startTimerBackdated(actId);
   return false;
 }
 
 async function handleTileClick(actId) {
   if (CURRENT_TIMER && CURRENT_TIMER.running && CURRENT_TIMER.entry && CURRENT_TIMER.entry.activity_id === actId) {
     await stopTimer();
+  } else if (FILL_GAP_MODE) {
+    await startTimerBackdated(actId);
   } else if (isUniActivity(findActivity(actId)) || getPromptTagsForActivity(actId).length === 0) {
     await startTimer(actId);
   } else {
@@ -2744,13 +2741,16 @@ async function fallbackFetchCurrentTimer(token) {
 async function startTimer(actId, opts = {}) {
   clearError();
   const token = $("token") ? $("token").value.trim() : "";
-  if (!token) { showError("Bitte API-Token eintragen."); return; }
+  if (!token) { showError("Bitte API-Token eintragen."); return false; }
   const selectedActId = actId || ($("timerActivitySelect") ? $("timerActivitySelect").value : "");
-  if (!selectedActId) { showError("Bitte eine Aktivität zum Starten auswählen."); return; }
+  if (!selectedActId) { showError("Bitte eine Aktivität zum Starten auswählen."); return false; }
 
   let startedAt = null;
   if (startOffsetMinutes > 0) {
     startedAt = new Date(Date.now() - startOffsetMinutes * 60 * 1000).toISOString();
+  }
+  if (opts && typeof opts.startedAt === "string" && opts.startedAt) {
+    startedAt = opts.startedAt;
   }
   const comment = isTrackingNotesEnabled()
     ? ((opts && typeof opts.comment === "string")
@@ -2777,7 +2777,7 @@ async function startTimer(actId, opts = {}) {
     });
     if (res.status === 404) {
       await fallbackStartTimer(token, selectedActId, comment, startedAt, tagsJson);
-      return;
+      return true;
     }
     if (!res.ok) {
       const text = await res.text();
@@ -2789,8 +2789,10 @@ async function startTimer(actId, opts = {}) {
     if ($("timerCommentInput")) $("timerCommentInput").value = "";
     renderTimerState(data);
     if (DATA) load();
+    return true;
   } catch (err) {
     showError("Timer-Start fehlgeschlagen: " + err.message);
+    return false;
   }
 }
 
@@ -3887,79 +3889,60 @@ function computeUntrackedGaps(entries, rangeStartMin, rangeEndMin, minGapMinutes
   return gaps;
 }
 
-/* Einrastender Auffüll-Modus: Klick auf eine „Nicht verfolgt“-Lücke füllt sie direkt mit der gewählten Aktivität. */
-let GAP_FILL_MODE = false;
-let GAP_FILL_ACT_ID = null;
+/* Einrastender One-Shot-Auffüll-Modus (wie in der Android-App, FillGapModeInteractor):
+   Startet die gewählte Aktivität rückwirkend am Ende der zuletzt beendeten Erfassung
+   und läuft weiter. Der Modus rastet nach erfolgreichem Start wieder aus.
+   Rechtsklick auf eine Kachel macht dasselbe direkt mit dieser Aktivität. */
+let FILL_GAP_MODE = false;
 
-function toggleGapFillMode() {
-  if (GAP_FILL_MODE) {
-    GAP_FILL_MODE = false;
-    updateGapFillBtn();
-    showUndoToast("Auffüll-Modus aus.", false);
-    renderTodayTimeline();
-    return;
+function getLastFinishedEntryEndIso() {
+  const entries = DATA && Array.isArray(DATA.time_entries) ? active(DATA.time_entries) : [];
+  const now = Date.now();
+  let endMs = null;
+  for (const e of entries) {
+    if (!e || !e.ended_at) continue;
+    const t = new Date(e.ended_at).getTime();
+    if (Number.isFinite(t) && t < now && (endMs === null || t > endMs)) endMs = t;
   }
-  openActivityPickerModal({
-    title: "Aktivität zum Auffüllen wählen",
-    onSelect: (actId) => {
-      GAP_FILL_ACT_ID = actId;
-      GAP_FILL_MODE = true;
-      updateGapFillBtn();
-      const act = findActivity(actId);
-      showUndoToast("Auffüll-Modus an: Lücken werden mit „" + (act ? act.name : "?") + "“ gefüllt.", false);
-      renderTodayTimeline();
-    },
-  });
+  return endMs === null ? null : new Date(endMs).toISOString();
 }
 
-function updateGapFillBtn() {
-  const btn = $("gapFillBtn");
+function toggleFillGapMode() {
+  FILL_GAP_MODE = !FILL_GAP_MODE;
+  updateFillGapBtn();
+  showUndoToast(FILL_GAP_MODE
+    ? "Auffüllen an: nächste Aktivität startet rückwirkend am Ende der letzten Erfassung."
+    : "Auffüllen aus.", false);
+}
+
+function updateFillGapBtn() {
+  const btn = $("fillGapBtn");
   if (!btn || !btn.classList) return;
-  btn.classList.toggle("on", GAP_FILL_MODE);
-  const act = GAP_FILL_ACT_ID ? findActivity(GAP_FILL_ACT_ID) : null;
-  btn.textContent = GAP_FILL_MODE ? "⇩ Auffüllen: " + (act ? act.name : "…") : "⇩ Auffüllen";
+  btn.classList.toggle("on", FILL_GAP_MODE);
 }
 
-function onGapClick(dateStr, startStr, endStr) {
-  if (GAP_FILL_MODE && GAP_FILL_ACT_ID) {
-    fillGap(dateStr, startStr, endStr);
-  } else {
-    openManualAttendanceModal("", dateStr, startStr, endStr, "");
-  }
+function disarmFillGapMode() {
+  if (!FILL_GAP_MODE) return;
+  FILL_GAP_MODE = false;
+  updateFillGapBtn();
 }
 
-async function fillGap(dateStr, startStr, endStr) {
-  const token = $("token") ? $("token").value.trim() : "";
-  if (!token) { showError("Bitte API-Token eintragen."); return; }
-  const startedAt = new Date(dateStr + "T" + startStr + ":00").toISOString();
-  const endedAt = new Date(dateStr + "T" + endStr + ":00").toISOString();
-  const dur = Math.max(0, Math.round((new Date(endedAt) - new Date(startedAt)) / 1000));
-  const act = findActivity(GAP_FILL_ACT_ID);
-  try {
-    const res = await fetch("/api/time-entries", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
-      body: JSON.stringify({
-        activity_id: GAP_FILL_ACT_ID,
-        started_at: startedAt,
-        ended_at: endedAt,
-        duration_seconds: dur,
-        comment: "",
-        tags: "",
-      }),
-    });
-    if (!res.ok) throw new Error(res.status + " " + (await res.text()));
-    const createdData = await res.json().catch(() => ({}));
-    const newId = createdData.id || createdData.entry_id;
-    if (newId) {
-      UNDO_STACK.push({ type: "create", entryId: newId, desc: (act ? act.name : "Lücke") + " (" + startStr + "–" + endStr + ")" });
-      updateUndoUI();
-    }
-    showUndoToast("Lücke gefüllt: " + (act ? act.name : "?") + " (" + startStr + "–" + endStr + ").", true);
-    await load();
-  } catch (err) {
-    showError("Lücke konnte nicht gefüllt werden: " + err.message);
+async function startTimerBackdated(actId) {
+  const startedAt = getLastFinishedEntryEndIso();
+  const act = findActivity(actId);
+  if (!startedAt) {
+    showUndoToast("Auffüllen: keine vorherige Erfassung gefunden.", false);
+    return false;
   }
+  const ok = await startTimer(actId, { startedAt });
+  if (ok) {
+    const backMin = Math.max(0, Math.round((Date.now() - new Date(startedAt).getTime()) / 60000));
+    showUndoToast("Rückwirkend gestartet: „" + (act ? act.name : "?") + "“ seit " +
+      new Date(startedAt).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }) +
+      " (" + backMin + " Min) — läuft weiter.", true);
+    disarmFillGapMode();
+  }
+  return ok;
 }
 
 let DAY_CAL_MEASURE_CTX = null;
@@ -4157,8 +4140,8 @@ function renderDayCalendar(entries, actById) {
       const gStartStr = fmtMin(gap.sMinutes);
       const gEndStr = fmtMin(gap.eMinutes);
       const gDurText = formatDuration((gap.eMinutes - gap.sMinutes) * 60);
-      const gTitle = "Nicht verfolgt (" + gStartStr + "–" + gEndStr + ", " + gDurText + ") — Klick zum Zuordnen" + (GAP_FILL_MODE && GAP_FILL_ACT_ID ? " (Auffüllen: " + ((actById[GAP_FILL_ACT_ID] && actById[GAP_FILL_ACT_ID].name) || "…") + ")" : "");
-      trackHtml += "<div class='dayCalSlot dayCalSlotUntracked" + gCompact + "' style='top:" + gTop.toFixed(1) + "px;height:" + gBoxH.toFixed(1) + "px;left:3px;right:3px;' onclick=\"onGapClick('" + calDateStr + "','" + gStartStr + "','" + gEndStr + "')\" title=\"" + escapeHtml(gTitle) + "\">" +
+      const gTitle = "Nicht verfolgt (" + gStartStr + "–" + gEndStr + ", " + gDurText + ") — Klick zum Zuordnen";
+      trackHtml += "<div class='dayCalSlot dayCalSlotUntracked" + gCompact + "' style='top:" + gTop.toFixed(1) + "px;height:" + gBoxH.toFixed(1) + "px;left:3px;right:3px;' onclick=\"openManualAttendanceModal('','" + calDateStr + "','" + gStartStr + "','" + gEndStr + "','')\" title=\"" + escapeHtml(gTitle) + "\">" +
         "<div style='font-weight:600;display:flex;align-items:center;justify-content:space-between;gap:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap'>" +
         "<span>Nicht verfolgt (" + gDurText + ")</span>" +
         "<span style='font-size:10px;opacity:0.85'>+ Zuordnen</span>" +
