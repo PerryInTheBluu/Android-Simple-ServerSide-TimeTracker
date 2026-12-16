@@ -25,6 +25,7 @@ function makeEl(id) {
         toggle(c, force) { if (force !== undefined) { if (force) this.add(c); else this.remove(c); } else { if (this.contains(c)) this.remove(c); else this.add(c); } }
       },
       addEventListener() {},
+      querySelector(sel) { if (!this._qs) this._qs = {}; if (!this._qs[sel]) { this._qs[sel] = makeEl(this.id + " " + sel); } return this._qs[sel]; },
       style: {}
     };
   }
@@ -774,7 +775,7 @@ async function runEdgeCaseTests() {
     ]) {
       assert(makeEl(id).classList.contains("hide"), id + " must be hidden when tracking notes are OFF");
     }
-    assert.strictEqual(makeEl("tabBtnNotes").textContent, "📜 Verlauf", "Notes tab must read Verlauf when notes are OFF");
+    assert.strictEqual(makeEl("tabBtnNotes").querySelector(".tabLabel").textContent, "Verlauf", "Notes tab label must read Verlauf when notes are OFF");
     assert(!makeEl("timerActivityDisplay").innerHTML.includes("LaufendeNotiz"), "Running banner must hide comment when notes OFF");
     assert(!makeEl("dayCalInner").innerHTML.includes("GeheimeTestNotiz"), "Day calendar must hide comment when notes OFF");
     assert(!makeEl("historyAccordionList").innerHTML.includes("GeheimeTestNotiz"), "History must hide comment when notes OFF");
@@ -797,7 +798,7 @@ async function runEdgeCaseTests() {
     ]) {
       assert(!makeEl(id).classList.contains("hide"), id + " must be visible when tracking notes are ON");
     }
-    assert.strictEqual(makeEl("tabBtnNotes").textContent, "📝 Notizen & Verlauf", "Notes tab must include Notizen when notes ON");
+    assert.strictEqual(makeEl("tabBtnNotes").querySelector(".tabLabel").textContent, "Notizen & Verlauf", "Notes tab label must include Notizen when notes ON");
     assert(makeEl("timerActivityDisplay").innerHTML.includes("LaufendeNotiz"), "Running banner must display comment when notes ON");
     assert(makeEl("dayCalInner").innerHTML.includes("GeheimeTestNotiz"), "Day calendar must display comment when notes ON");
     assert(makeEl("historyAccordionList").innerHTML.includes("GeheimeTestNotiz"), "History must display comment when notes ON");
