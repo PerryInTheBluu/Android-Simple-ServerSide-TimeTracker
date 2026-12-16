@@ -137,7 +137,7 @@ async function runEdgeCaseTests() {
     // Untracked gaps on Oct 2 must render as clickable 'Nicht verfolgt' blocks
     assert(dayCalOct2.includes("dayCalSlotUntracked"), "Day calendar must render untracked gaps");
     assert(dayCalOct2.includes("Nicht verfolgt"), "Untracked gap must display 'Nicht verfolgt'");
-    assert(dayCalOct2.includes("openManualAttendanceModal('','2026-10-02'"), "Untracked gap must open assign modal");
+    assert(dayCalOct2.includes("onGapClick('2026-10-02'"), "Untracked gap must route through onGapClick (assign modal, or fill mode when latched)");
     console.log("  ✓ Test 3 Passed: Micro slots stay single-column and untracked gaps are clickable.");
   }
 

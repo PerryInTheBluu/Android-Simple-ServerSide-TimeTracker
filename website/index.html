@@ -230,6 +230,12 @@ tr:last-child td { border-bottom: 0; }
 .tagPickerChip { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--card2, var(--bg)); color: var(--text); font-size: 13px; font-weight: 600; cursor: pointer; transition: transform 0.1s, border-color 0.14s, background 0.14s; user-select: none; }
 .tagPickerChip:hover { border-color: var(--accent); transform: translateY(-1px); }
 .tagPickerChip.selected { background: var(--accent); color: #111; border-color: var(--accent); box-shadow: 0 2px 10px rgba(212, 168, 79, 0.35); }
+.activityPickerGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px; max-height: 320px; overflow-y: auto; padding: 2px; }
+.activityPickerTile { border-radius: 8px; padding: 12px 8px; font-size: 13px; font-weight: 700; text-align: center; cursor: pointer; border: 2px solid transparent; overflow-wrap: anywhere; user-select: none; transition: transform 0.1s, border-color 0.12s; }
+.activityPickerTile:hover { transform: translateY(-1px); }
+.activityPickerTile.selected { border-color: #fff; box-shadow: 0 0 0 2px var(--accent); }
+:root[data-theme="light"] .activityPickerTile.selected { border-color: #162634; }
+.activityPickerOpenBtn { width: 100%; display: flex; align-items: center; gap: 8px; justify-content: flex-start; }
 .tagPickerChip .dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
 .tagBadge { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 999px; background: var(--card2); border: 1px solid var(--line); color: var(--text); vertical-align: middle; margin-left: 5px; }
 .tagBadgeDot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
@@ -342,6 +348,7 @@ tr:last-child td { border-bottom: 0; }
           </div>
           <input type="text" id="runningCommentInput" placeholder="Notiz ändern…" style="width:140px;padding:6px 10px;font-size:13px">
           <button id="saveRunningCommentBtn" class="offsetBtn" title="Notiz auf laufendem Eintrag speichern">Speichern</button>
+          <button id="runningRefreshBtn" class="offsetBtn" title="Daten aktualisieren" onclick="load()">↻</button>
           <button id="timerStopBtn" title="Timer stoppen" style="background:var(--red);color:#fff;padding:8px 16px;border-radius:8px;font-weight:700;font-size:16px;line-height:1">⏹</button>
         </div>
       </div>
@@ -375,6 +382,7 @@ tr:last-child td { border-bottom: 0; }
               <button class="zoomBtn" onclick="zoomDayCalendar(-0.25)" title="Verkleinern (mehr Übersicht)">🔍-</button>
               <button class="zoomBtn" onclick="zoomDayCalendar(0, true)" title="Ganzen Tag einpassen">↺ Ganzer Tag</button>
             </div>
+            <button id="gapFillBtn" class="zoomBtn" onclick="toggleGapFillMode()" title="Lücken auffüllen (einrastend): Klick auf eine ‚Nicht verfolgt‘-Lücke füllt sie mit der gewählten Aktivität">⇩ Auffüllen</button>
             <div style="font-size:12px;color:var(--muted);cursor:pointer" onclick="openSettingsModal()" title="Schichtzeiten in den Einstellungen anpassen">
               Schicht: <span id="shiftDisplay" style="color:var(--text);font-weight:600">06:00 – 23:00</span>
             </div>
@@ -947,6 +955,23 @@ tr:last-child td { border-bottom: 0; }
         <button id="tagPickerStartBtn" onclick="confirmTagPickerStart(false)" style="background:var(--accent);color:#111;font-weight:700">▶ Starten</button>
       </div>
     </div>
+  </div>
+</div>
+
+<!-- Wiederverwendbarer Aktivitäts-Picker: Kachel-Grid statt Text-Dropdown (G1/G2) -->
+<div id="activityPickerModal" class="modalBackdrop hide" onclick="if(event.target===this) closeActivityPickerModal()">
+  <div class="modalCard" style="max-width:560px">
+    <div class="modalHeader">
+      <h2 id="activityPickerTitle" style="margin:0;font-size:18px">Aktivität wählen</h2>
+      <button class="modalClose" onclick="closeActivityPickerModal()" title="Schließen (Esc)">✕</button>
+    </div>
+    <input type="text" id="activityPickerSearch" placeholder="Tippen filtert… (Pfeiltasten navigieren, Enter übernimmt, Esc schließt)" style="width:100%;margin-bottom:10px;padding:8px 10px;font-size:14px">
+    <div id="activityPickerTabs" class="tileTabsBar hide">
+      <button type="button" id="activityPickerTabMain" class="tileTabBtn active" onclick="setActivityPickerTab('main')">Alltag</button>
+      <button type="button" id="activityPickerTabUni" class="tileTabBtn" onclick="setActivityPickerTab('uni')">🎓 Uni</button>
+    </div>
+    <div id="activityPickerGrid" class="activityPickerGrid"></div>
+    <div id="activityPickerEmpty" class="small muted hide" style="padding:12px 0;text-align:center">Keine Aktivität gefunden.</div>
   </div>
 </div>
 
@@ -1789,7 +1814,7 @@ function openTagPickerModal(actId, presetComment = "") {
   const hintEl = $("tagPickerHint");
   if (hintEl) {
     const offsetNote = startOffsetMinutes > 0 ? ` (Start vor ${startOffsetMinutes} Min)` : "";
-    hintEl.textContent = "Tag auswählen (Doppelklick startet direkt)" + offsetNote + ":";
+    hintEl.textContent = "Tag auswählen startet sofort" + offsetNote + ":";
   }
   const commentEl = $("tagPickerCommentInput");
   if (commentEl) {
@@ -1822,10 +1847,6 @@ function renderTagPickerChips(tags) {
   }).join("");
   chipsEl.onclick = (event) => {
     const btn = event.target && event.target.closest ? event.target.closest(".tagPickerChip") : null;
-    if (btn && btn.dataset && btn.dataset.tagId) toggleTagPickerSelection(btn.dataset.tagId);
-  };
-  chipsEl.ondblclick = (event) => {
-    const btn = event.target && event.target.closest ? event.target.closest(".tagPickerChip") : null;
     if (btn && btn.dataset && btn.dataset.tagId) quickStartWithTag(btn.dataset.tagId);
   };
 }
@@ -1857,13 +1878,172 @@ async function confirmTagPickerStart(withoutTags) {
   await startTimer(actId, { tagIds, comment });
 }
 
+/* Wiederverwendbarer Aktivitäts-Grid-Picker (G1/G2: keine Text-Dropdowns; Tippen filtert, Pfeiltasten navigieren, Enter übernimmt, Esc schließt) */
+const ACTIVITY_PICKER = { onSelect: null, tab: "main", query: "", items: [], selectedIndex: 0 };
+
+function openActivityPickerModal(opts = {}) {
+  ACTIVITY_PICKER.onSelect = typeof opts.onSelect === "function" ? opts.onSelect : null;
+  ACTIVITY_PICKER.query = "";
+  ACTIVITY_PICKER.selectedIndex = 0;
+  const split = splitActivitiesByTab(active(DATA ? DATA.activities : []));
+  const titleEl = $("activityPickerTitle");
+  if (titleEl) titleEl.textContent = opts.title || "Aktivität wählen";
+  const search = $("activityPickerSearch");
+  if (search) search.value = "";
+  const tabs = $("activityPickerTabs");
+  if (tabs && tabs.classList) tabs.classList.toggle("hide", split.uni.length === 0);
+  setActivityPickerTab("main");
+  const modal = $("activityPickerModal");
+  if (modal) modal.classList.remove("hide");
+  renderActivityPickerGrid();
+  if (search && typeof search.focus === "function") search.focus();
+}
+
+function closeActivityPickerModal() {
+  ACTIVITY_PICKER.onSelect = null;
+  const modal = $("activityPickerModal");
+  if (modal) modal.classList.add("hide");
+}
+
+function setActivityPickerTab(tab) {
+  ACTIVITY_PICKER.tab = tab;
+  ACTIVITY_PICKER.selectedIndex = 0;
+  const main = $("activityPickerTabMain");
+  const uni = $("activityPickerTabUni");
+  if (main && main.classList) main.classList.toggle("active", tab === "main");
+  if (uni && uni.classList) uni.classList.toggle("active", tab === "uni");
+  renderActivityPickerGrid();
+}
+
+function activityPickerItems() {
+  const split = splitActivitiesByTab(active(DATA ? DATA.activities : []));
+  const list = ACTIVITY_PICKER.tab === "uni" ? split.uni : split.main;
+  const sorted = sortActivitiesForTiles(list);
+  const q = ACTIVITY_PICKER.query.trim().toLowerCase();
+  if (!q) return sorted;
+  return sorted.filter((a) => String(a.name || "").toLowerCase().includes(q));
+}
+
+function renderActivityPickerGrid() {
+  const grid = $("activityPickerGrid");
+  const empty = $("activityPickerEmpty");
+  if (!grid) return;
+  const items = activityPickerItems();
+  ACTIVITY_PICKER.items = items;
+  if (ACTIVITY_PICKER.selectedIndex >= items.length) ACTIVITY_PICKER.selectedIndex = Math.max(0, items.length - 1);
+  grid.innerHTML = items.map((a, i) => {
+    const color = activityColor(a);
+    const contrast = getContrastColor(color);
+    const sel = i === ACTIVITY_PICKER.selectedIndex ? " selected" : "";
+    return `<button type="button" class="activityPickerTile${sel}" data-idx="${i}" style="background:${color};color:${contrast.text}" title="${escapeHtml(a.name)}">${escapeHtml(a.name)}</button>`;
+  }).join("");
+  if (empty && empty.classList) empty.classList.toggle("hide", items.length > 0);
+  grid.onclick = (event) => {
+    const tile = event.target && event.target.closest ? event.target.closest(".activityPickerTile") : null;
+    if (tile && tile.dataset && tile.dataset.idx != null) pickActivityIndex(Number(tile.dataset.idx));
+  };
+  grid.onmousemove = (event) => {
+    const tile = event.target && event.target.closest ? event.target.closest(".activityPickerTile") : null;
+    if (tile && tile.dataset && tile.dataset.idx != null) {
+      const idx = Number(tile.dataset.idx);
+      if (idx !== ACTIVITY_PICKER.selectedIndex) {
+        ACTIVITY_PICKER.selectedIndex = idx;
+        highlightActivityPickerSelection();
+      }
+    }
+  };
+}
+
+function highlightActivityPickerSelection() {
+  const grid = $("activityPickerGrid");
+  if (!grid || !grid.children) return;
+  for (let i = 0; i < grid.children.length; i++) {
+    grid.children[i].classList.toggle("selected", i === ACTIVITY_PICKER.selectedIndex);
+  }
+}
+
+function pickActivityIndex(idx) {
+  const items = ACTIVITY_PICKER.items;
+  if (!items || !items[idx]) return;
+  const act = items[idx];
+  const cb = ACTIVITY_PICKER.onSelect;
+  closeActivityPickerModal();
+  if (cb) cb(act.id);
+}
+
+function onActivityPickerKeydown(event) {
+  const items = ACTIVITY_PICKER.items || [];
+  if (event.key === "Escape") { event.preventDefault(); closeActivityPickerModal(); return; }
+  if (!items.length) return;
+  const grid = $("activityPickerGrid");
+  let cols = 1;
+  if (grid && typeof getComputedStyle === "function") {
+    try {
+      const gtc = getComputedStyle(grid).gridTemplateColumns;
+      if (gtc) cols = Math.max(1, gtc.split(" ").length);
+    } catch (e) {}
+  }
+  let idx = ACTIVITY_PICKER.selectedIndex;
+  if (event.key === "ArrowRight") idx = Math.min(items.length - 1, idx + 1);
+  else if (event.key === "ArrowLeft") idx = Math.max(0, idx - 1);
+  else if (event.key === "ArrowDown") idx = Math.min(items.length - 1, idx + cols);
+  else if (event.key === "ArrowUp") idx = Math.max(0, idx - cols);
+  else if (event.key === "Enter") { event.preventDefault(); pickActivityIndex(idx); return; }
+  else return;
+  event.preventDefault();
+  ACTIVITY_PICKER.selectedIndex = idx;
+  highlightActivityPickerSelection();
+  const sel = grid && grid.children ? grid.children[idx] : null;
+  if (sel && typeof sel.scrollIntoView === "function") sel.scrollIntoView({ block: "nearest" });
+}
+
+/* Text-Dropdowns für die Aktivitätswahl durch den Kachel-Grid-Picker ersetzen (G1) */
+const ACTIVITY_PICKER_SELECT_IDS = ["manualAttActivitySelect", "editEntryActivitySelect", "todoNewActivity", "todoEditActivity"];
+
+function refreshActivityPickerButton(id) {
+  const sel = $(id);
+  const btn = $(id + "Btn");
+  if (!sel || !btn) return;
+  const act = sel.value ? findActivity(sel.value) : null;
+  if (act) {
+    const color = activityColor(act);
+    btn.innerHTML = `<span style="width:10px;height:10px;border-radius:50%;background:${color};flex-shrink:0"></span><span>${escapeHtml(act.name)}</span>`;
+  } else {
+    btn.textContent = "Aktivität wählen…";
+  }
+}
+
+function setupActivityPickerButtons() {
+  for (const id of ACTIVITY_PICKER_SELECT_IDS) {
+    const sel = $(id);
+    if (!sel || sel._pickerWired) continue;
+    sel._pickerWired = true;
+    sel.classList.add("hide");
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "themeBtn activityPickerOpenBtn";
+    btn.id = id + "Btn";
+    btn.onclick = () => openActivityPickerModal({
+      title: "Aktivität wählen",
+      onSelect: (actId) => {
+        sel.value = actId;
+        refreshActivityPickerButton(id);
+        try { sel.dispatchEvent(new Event("change")); }
+        catch (e) { if (sel.onchange) sel.onchange({ target: sel }); }
+      },
+    });
+    if (sel.parentNode) sel.parentNode.insertBefore(btn, sel.nextSibling);
+    refreshActivityPickerButton(id);
+  }
+}
+
 async function handleTileClick(actId) {
   if (CURRENT_TIMER && CURRENT_TIMER.running && CURRENT_TIMER.entry && CURRENT_TIMER.entry.activity_id === actId) {
     await stopTimer();
-  } else if (getPromptTagsForActivity(actId).length > 0) {
-    openTagPickerModal(actId);
-  } else {
+  } else if (isUniActivity(findActivity(actId)) || getPromptTagsForActivity(actId).length === 0) {
     await startTimer(actId);
+  } else {
+    openTagPickerModal(actId);
   }
 }
 
@@ -2869,6 +3049,7 @@ function populateTodoFormSelects() {
       const prev = sel.value;
       sel.innerHTML = actHtml;
       if (prev) sel.value = prev;
+      refreshActivityPickerButton(id);
     }
   }
 }
@@ -2880,6 +3061,7 @@ function syncTodoActivityFromEvent(evSelectId, actSelectId) {
   const ev = active(DATA.timetable_events).find((e) => e.id === evSel.value);
   if (ev && ev.activity_sync_id && !actSel.value) {
     actSel.value = ev.activity_sync_id;
+    refreshActivityPickerButton(actSelectId);
   }
 }
 
@@ -2938,6 +3120,7 @@ function openTodoEditModal(todoId) {
   $("todoEditDate").value = todo.date || "";
   $("todoEditEvent").value = todo.event_sync_id || "";
   $("todoEditActivity").value = todo.activity_sync_id || "";
+  refreshActivityPickerButton("todoEditActivity");
   const modal = $("todoEditModal");
   if (modal) modal.classList.remove("hide");
 }
@@ -3495,6 +3678,81 @@ function computeUntrackedGaps(entries, rangeStartMin, rangeEndMin, minGapMinutes
   return gaps;
 }
 
+/* Einrastender Auffüll-Modus: Klick auf eine „Nicht verfolgt“-Lücke füllt sie direkt mit der gewählten Aktivität. */
+let GAP_FILL_MODE = false;
+let GAP_FILL_ACT_ID = null;
+
+function toggleGapFillMode() {
+  if (GAP_FILL_MODE) {
+    GAP_FILL_MODE = false;
+    updateGapFillBtn();
+    showUndoToast("Auffüll-Modus aus.", false);
+    renderTodayTimeline();
+    return;
+  }
+  openActivityPickerModal({
+    title: "Aktivität zum Auffüllen wählen",
+    onSelect: (actId) => {
+      GAP_FILL_ACT_ID = actId;
+      GAP_FILL_MODE = true;
+      updateGapFillBtn();
+      const act = findActivity(actId);
+      showUndoToast("Auffüll-Modus an: Lücken werden mit „" + (act ? act.name : "?") + "“ gefüllt.", false);
+      renderTodayTimeline();
+    },
+  });
+}
+
+function updateGapFillBtn() {
+  const btn = $("gapFillBtn");
+  if (!btn || !btn.classList) return;
+  btn.classList.toggle("on", GAP_FILL_MODE);
+  const act = GAP_FILL_ACT_ID ? findActivity(GAP_FILL_ACT_ID) : null;
+  btn.textContent = GAP_FILL_MODE ? "⇩ Auffüllen: " + (act ? act.name : "…") : "⇩ Auffüllen";
+}
+
+function onGapClick(dateStr, startStr, endStr) {
+  if (GAP_FILL_MODE && GAP_FILL_ACT_ID) {
+    fillGap(dateStr, startStr, endStr);
+  } else {
+    openManualAttendanceModal("", dateStr, startStr, endStr, "");
+  }
+}
+
+async function fillGap(dateStr, startStr, endStr) {
+  const token = $("token") ? $("token").value.trim() : "";
+  if (!token) { showError("Bitte API-Token eintragen."); return; }
+  const startedAt = new Date(dateStr + "T" + startStr + ":00").toISOString();
+  const endedAt = new Date(dateStr + "T" + endStr + ":00").toISOString();
+  const dur = Math.max(0, Math.round((new Date(endedAt) - new Date(startedAt)) / 1000));
+  const act = findActivity(GAP_FILL_ACT_ID);
+  try {
+    const res = await fetch("/api/time-entries", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+      body: JSON.stringify({
+        activity_id: GAP_FILL_ACT_ID,
+        started_at: startedAt,
+        ended_at: endedAt,
+        duration_seconds: dur,
+        comment: "",
+        tags: "",
+      }),
+    });
+    if (!res.ok) throw new Error(res.status + " " + (await res.text()));
+    const createdData = await res.json().catch(() => ({}));
+    const newId = createdData.id || createdData.entry_id;
+    if (newId) {
+      UNDO_STACK.push({ type: "create", entryId: newId, desc: (act ? act.name : "Lücke") + " (" + startStr + "–" + endStr + ")" });
+      updateUndoUI();
+    }
+    showUndoToast("Lücke gefüllt: " + (act ? act.name : "?") + " (" + startStr + "–" + endStr + ").", true);
+    await load();
+  } catch (err) {
+    showError("Lücke konnte nicht gefüllt werden: " + err.message);
+  }
+}
+
 let DAY_CAL_MEASURE_CTX = null;
 function measureDayCalLabelPx(text) {
   const str = String(text || "");
@@ -3690,8 +3948,8 @@ function renderDayCalendar(entries, actById) {
       const gStartStr = fmtMin(gap.sMinutes);
       const gEndStr = fmtMin(gap.eMinutes);
       const gDurText = formatDuration((gap.eMinutes - gap.sMinutes) * 60);
-      const gTitle = "Nicht verfolgt (" + gStartStr + "–" + gEndStr + ", " + gDurText + ") — Klick zum Zuordnen";
-      trackHtml += "<div class='dayCalSlot dayCalSlotUntracked" + gCompact + "' style='top:" + gTop.toFixed(1) + "px;height:" + gBoxH.toFixed(1) + "px;left:3px;right:3px;' onclick=\"openManualAttendanceModal('','" + calDateStr + "','" + gStartStr + "','" + gEndStr + "','')\" title=\"" + escapeHtml(gTitle) + "\">" +
+      const gTitle = "Nicht verfolgt (" + gStartStr + "–" + gEndStr + ", " + gDurText + ") — Klick zum Zuordnen" + (GAP_FILL_MODE && GAP_FILL_ACT_ID ? " (Auffüllen: " + ((actById[GAP_FILL_ACT_ID] && actById[GAP_FILL_ACT_ID].name) || "…") + ")" : "");
+      trackHtml += "<div class='dayCalSlot dayCalSlotUntracked" + gCompact + "' style='top:" + gTop.toFixed(1) + "px;height:" + gBoxH.toFixed(1) + "px;left:3px;right:3px;' onclick=\"onGapClick('" + calDateStr + "','" + gStartStr + "','" + gEndStr + "')\" title=\"" + escapeHtml(gTitle) + "\">" +
         "<div style='font-weight:600;display:flex;align-items:center;justify-content:space-between;gap:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap'>" +
         "<span>Nicht verfolgt (" + gDurText + ")</span>" +
         "<span style='font-size:10px;opacity:0.85'>+ Zuordnen</span>" +
@@ -4218,6 +4476,7 @@ function openEditEntryModal(entryId) {
     const acts = sortActivitiesForTiles(active(DATA.activities));
     select.innerHTML = acts.map((a) => "<option value=\"" + a.id + "\"" + (a.id === entry.activity_id ? " selected" : "") + ">" + escapeHtml(a.name) + "</option>").join("");
     select.value = entry.activity_id || "";
+    refreshActivityPickerButton("editEntryActivitySelect");
   }
   EDIT_ENTRY_SELECTED_TAGS = new Set(resolveEntryTags(entry).map((t) => t.id).filter((id) => !String(id).startsWith("name:")));
   renderModalTagChips("editEntry");
@@ -5541,6 +5800,7 @@ function openManualAttendanceModal(actId, date, startTime, endTime, comment) {
     const acts = sortActivitiesForTiles(active(DATA.activities));
     actSelect.innerHTML = acts.map((a) => `<option value="${a.id}">${escapeHtml(a.name)}</option>`).join("");
     if (actId) actSelect.value = actId;
+    refreshActivityPickerButton("manualAttActivitySelect");
   }
   const dateInput = $("manualAttDateInput");
   if (dateInput) dateInput.value = date || localDateStr(new Date());
@@ -5833,6 +6093,13 @@ on("adjMinus15", "click", () => adjustRunningOffset(-15));
 on("adjMinus5", "click", () => adjustRunningOffset(-5));
 on("adjPlus5", "click", () => adjustRunningOffset(5));
 on("saveRunningCommentBtn", "click", saveRunningComment);
+setupActivityPickerButtons();
+on("activityPickerSearch", "input", (e) => {
+  ACTIVITY_PICKER.query = (e && e.target && e.target.value) || "";
+  ACTIVITY_PICKER.selectedIndex = 0;
+  renderActivityPickerGrid();
+});
+on("activityPickerSearch", "keydown", onActivityPickerKeydown);
 on("timerActivityDisplay", "click", () => {
   if (CURRENT_TIMER && CURRENT_TIMER.running && CURRENT_TIMER.entry && CURRENT_TIMER.entry.id) {
     openEditEntryModal(CURRENT_TIMER.entry.id);

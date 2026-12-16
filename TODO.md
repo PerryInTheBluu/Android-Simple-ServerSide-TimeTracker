@@ -17,7 +17,7 @@
 ## Offen (neu)
 
 - [x] **O1a [P2] Overlay-Layout: Vibe-Ecke nach rechts oben, Aktions-Icon (Pause/Repeat) nach links** — Skalier-Griff (rechts unten) und Icon überlappen nicht mehr.
-- [ ] **O1 [P2] Webdash Uni-Tab Klickverhalten (`website/index.html`)** — Klick auf Vorlesungs-Icon = als Vorlesung mit Standarddauer buchen (ohne Rückfrage); Klick auf Kartenfläche = als „lernen" starten, ebenfalls ohne Rückfrage. Aktuell öffnet der Kartenklick ggf. den Tag-Picker.
+- [x] **O1 [P2] Webdash Uni-Tab Klickverhalten (`website/index.html`)** — Klick auf Vorlesungs-Icon = als Vorlesung mit Standarddauer buchen (ohne Rückfrage); Klick auf Kartenfläche = als „lernen" starten, ebenfalls ohne Rückfrage. `handleTileClick` startet bei Uni-Aktivitäten direkt den Timer (Tag-Picker entfällt); Nicht-Uni-Kacheln mit Prompt-Tags öffnen den Picker wie bisher.
 - [ ] **O2 [P3] Overlay-Fenster optisch abgerundete Ecken** (X11 XShape) — aktuell nur runde Skalier-Hitbox.
 
 ## Flowchart-Todo-Altlasten (unverändert offen: A1–A4, B1–B6, C1–C8, G1–G2 siehe unten)
