@@ -484,6 +484,75 @@ async function runChromium() {
   report('chromium', 'D7b C2 Shift-Drag selektiert + Delete löscht Selektion (d inkl. Kante a->d)',
     selBefore.length === 1 && selBefore[0] === 'd' && nc2 === 3 && ec5 === 2 && chkC2b.failures.length === 0,
     `sel=${JSON.stringify(selBefore)}, nodes ${nc1}->${nc2}, edges ${ec4}->${ec5}, failures=[${chkC2b.failures.slice(0, 2).join('; ')}]`);
+  // D6d/e: Whole-Node-Drop (ganze Box = Hitbox). Frischer Base-Stand, damit
+  // D7/D8 unveraendert bleiben. Echter Reload noetig: lokale States
+  // (deletedIds etc.) ueberleben __setTodos nicht.
+  await page.goto(BASE, { waitUntil: 'networkidle0' });
+  await page.waitForSelector('.react-flow__node');
+  await load(SCENARIOS.base.todos, 5, 3);
+  await wrappedExec(`window.__setV2(true); return 1`);
+  await new Promise((r) => setTimeout(r, 400));
+  const fitBtn2 = await page.$('.react-flow__controls-fitview');
+  if (fitBtn2) { await fitBtn2.click(); await new Promise((r) => setTimeout(r, 400)); }
+  const nodeCenter = async (id) => JSON.parse(await wrappedExec(`return (() => {
+    const b = document.querySelector('.react-flow__node[data-id="' + ${JSON.stringify(id)} + '"]').getBoundingClientRect();
+    return JSON.stringify({ x: b.left + b.width / 2, y: b.top + b.height / 2 });
+  })()`));
+  const dragHandleToNode = async (fromId, sel, toId) => {
+    const from = await handlePos(fromId, sel);
+    const to = await nodeCenter(toId);
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    for (let i = 1; i <= 8; i++) await page.mouse.move(from.x + ((to.x - from.x) * i) / 8, from.y + ((to.y - from.y) * i) / 8);
+    await page.mouse.up();
+    await new Promise((r) => setTimeout(r, 700));
+  };
+  const edgeIds = () => wrappedExec(`return JSON.stringify(Array.from(document.querySelectorAll('.react-flow__edge')).map(e => e.dataset.id).sort())`);
+  // D6d: Start RECHTS (out) an a, Loslassen auf der ganzen Box e
+  // -> Automat: a(out) -> e(in), also a->e
+  await dragHandleToNode('a', 'source', 'e');
+  const idsD = JSON.parse(await edgeIds());
+  report('chromium', 'D6d Whole-Node-Drop rechts->links: a(out) auf Box e gelassen -> a->e',
+    idsD.includes('a->e') && idsD.length === 4, `edges=${JSON.stringify(idsD)}`);
+  // D6e: Start LINKS (in) an e, Loslassen auf der ganzen Box b
+  // -> Automat: b(out) -> e(in), also b->e (Richtung umgekehrt!)
+  await dragHandleToNode('e', 'target', 'b');
+  const idsE = JSON.parse(await edgeIds());
+  report('chromium', 'D6e Whole-Node-Drop links->rechts: e(in) auf Box b gelassen -> b->e',
+    idsE.includes('b->e') && idsE.length === 5, `edges=${JSON.stringify(idsE)}`);
+
+  // D9: Gruppen-Leiste — Alle / Singles (grupppiert) / Button pro Band.
+  // Frischer Base-Stand: Band {a,b,c,d} + Single e.
+  await page.goto(BASE, { waitUntil: 'networkidle0' });
+  await page.waitForSelector('.react-flow__node');
+  await load(SCENARIOS.base.todos, 5, 3);
+  await new Promise((r) => setTimeout(r, 500));
+  const groupButtons = JSON.parse(await wrappedExec(`return JSON.stringify(
+    Array.from(document.querySelectorAll('.todo-group-btn')).map(b => b.textContent.trim()))`));
+  const clickGroup = async (label) => {
+    await wrappedExec(`return (() => {
+      const btn = Array.from(document.querySelectorAll('.todo-group-btn')).find(b => b.textContent.trim().startsWith(${JSON.stringify(label)}));
+      if (btn) btn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      return 1;
+    })()`);
+    await new Promise((r) => setTimeout(r, 500));
+  };
+  const focusedIds = () => wrappedExec(`return JSON.stringify(
+    Array.from(document.querySelectorAll('.react-flow__node.group-focus')).map(n => n.dataset.id).sort())`);
+  const clickSingles = async () => clickGroup('Singles');
+  const clickBand = async () => clickGroup('Band');
+  const clickAlle = async () => clickGroup('Alle');
+  const focusSingles = JSON.parse(await (async () => { await clickSingles(); return focusedIds(); })());
+  const focusBand = JSON.parse(await (async () => { await clickBand(); return focusedIds(); })());
+  await clickAlle();
+  const focusAlle = JSON.parse(await focusedIds());
+  report('chromium', 'D9 Gruppen-Leiste: Singles-Button grupppiert Single-Notes, Band-Button markiert Band, Alle zurueck',
+    JSON.stringify(groupButtons) === JSON.stringify(['Alle (5)', 'Singles (1)', 'Band (4)'])
+      && JSON.stringify(focusSingles) === JSON.stringify(['e'])
+      && JSON.stringify(focusBand) === JSON.stringify(['a', 'b', 'band:a', 'c', 'd'])
+      && focusAlle.length === 0,
+    `buttons=${JSON.stringify(groupButtons)}, singles=${JSON.stringify(focusSingles)}, band=${JSON.stringify(focusBand)}, alle=${focusAlle.length}`);
+
   // D8: B5 kein offen/erledigt-Sublabel mehr; erledigt nur über .done (grün/durchgestrichen)
   const subCount = await wrappedExec(`return document.querySelectorAll('.todo-node-sub').length`);
   const doneInfo = JSON.parse(await wrappedExec(`return (() => {
