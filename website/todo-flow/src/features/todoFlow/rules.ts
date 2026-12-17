@@ -1,0 +1,124 @@
+// Rules-Engine: prüft bei jeder Zustandsänderung die invarianten Regeln des
+// Graphen und liefert eine Liste von Violations. Regeln sind erweiterbar.
+import type { FlowPoint } from './types';
+import { NODE_WIDTH, NODE_HEIGHT } from './types';
+
+export interface RuleViolation {
+  rule: string;
+  detail: string;
+}
+
+export interface EngineNode {
+  id: string;
+  x: number;
+  y: number;
+  w?: number;
+  h?: number;
+}
+
+export interface EngineEdge {
+  id: string;
+  source: string;
+  target: string;
+  cyclic?: boolean;
+  pts: FlowPoint[];
+  hops?: { x: number; y: number }[];
+}
+
+export interface EngineState {
+  nodes: EngineNode[];
+  edges: EngineEdge[];
+}
+
+// --- Geometrie-Helfer ---
+function segIntersectsRect(
+  x1: number, y1: number, x2: number, y2: number,
+  r: { x1: number; y1: number; x2: number; y2: number },
+): boolean {
+  const dx = x2 - x1, dy = y2 - y1;
+  let t0 = 0, t1 = 1;
+  const p = [-dx, dx, -dy, dy];
+  const q = [x1 - r.x1, r.x2 - x1, y1 - r.y1, r.y2 - y1];
+  for (let i = 0; i < 4; i++) {
+    if (p[i] === 0) { if (q[i] < 0) return false; }
+    else {
+      const t = q[i] / p[i];
+      if (p[i] < 0) { if (t > t1) return false; if (t > t0) t0 = t; }
+      else { if (t < t0) return false; if (t < t1) t1 = t; }
+    }
+  }
+  return true;
+}
+
+function segsCross(
+  a1: FlowPoint, a2: FlowPoint, b1: FlowPoint, b2: FlowPoint,
+): { x: number; y: number } | null {
+  const d = (p1: FlowPoint, p2: FlowPoint, p3: FlowPoint) =>
+    (p2.x - p1.x) * (p3.y - p1.y) - (p2.y - p1.y) * (p3.x - p1.x);
+  const d1 = d(b1, b2, a1), d2 = d(b1, b2, a2), d3 = d(a1, a2, b1), d4 = d(a1, a2, b2);
+  if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) {
+    const t = d3 / (d3 - d4);
+    return { x: a1.x + t * (a2.x - a1.x), y: a1.y + t * (a2.y - a1.y) };
+  }
+  return null;
+}
+
+// --- Regeln ---
+
+// „nur Pfeil": jede Kante muss ein gerichteter Pfeil out->in sein — kein
+// Self-Loop, beide Enden müssen existieren, und der Pfad braucht Punkte.
+function ruleNurPfeil(s: EngineState): RuleViolation[] {
+  const out: RuleViolation[] = [];
+  const ids = new Set(s.nodes.map((n) => n.id));
+  for (const e of s.edges) {
+    if (e.source === e.target) out.push({ rule: 'nur-pfeil', detail: `${e.id}: Self-Loop` });
+    if (!ids.has(e.source) || !ids.has(e.target)) out.push({ rule: 'nur-pfeil', detail: `${e.id}: Ende fehlt` });
+    if (!e.pts || e.pts.length < 2) out.push({ rule: 'nur-pfeil', detail: `${e.id}: kein Pfeilpfad` });
+  }
+  return out;
+}
+
+// Kante darf keine fremde Karte durchschneiden (eigene End-Boxen ausgenommen,
+// dort clippt sie am Rand).
+function ruleKeineKanteDurchKarte(s: EngineState): RuleViolation[] {
+  const out: RuleViolation[] = [];
+  const boxes = s.nodes.map((n) => ({ id: n.id, x1: n.x, y1: n.y, x2: n.x + (n.w ?? NODE_WIDTH), y2: n.y + (n.h ?? NODE_HEIGHT) }));
+  for (const e of s.edges) {
+    if (e.cyclic) continue;
+    for (let i = 0; i < e.pts.length - 1; i++) {
+      for (const b of boxes) {
+        if (b.id === e.source || b.id === e.target) continue;
+        if (segIntersectsRect(e.pts[i].x, e.pts[i].y, e.pts[i + 1].x, e.pts[i + 1].y, b)) {
+          out.push({ rule: 'keine-kante-durch-karte', detail: `${e.id} Segment ${i} schneidet ${b.id}` });
+        }
+      }
+    }
+  }
+  return out;
+}
+
+// Kreuzung zweier Kanten braucht einen Hop (ausgenommen zyklische Kanten).
+function ruleHopBeiKreuzung(s: EngineState): RuleViolation[] {
+  const out: RuleViolation[] = [];
+  const active = s.edges.filter((e) => !e.cyclic);
+  for (let i = 0; i < active.length; i++) {
+    for (let j = i + 1; j < active.length; j++) {
+      const a = active[i], b = active[j];
+      for (let si = 0; si < a.pts.length - 1; si++) {
+        for (let sj = 0; sj < b.pts.length - 1; sj++) {
+          const c = segsCross(a.pts[si], a.pts[si + 1], b.pts[sj], b.pts[sj + 1]);
+          if (!c) continue;
+          const hasHop = [...(a.hops ?? []), ...(b.hops ?? [])].some((h) => Math.hypot(h.x - c.x, h.y - c.y) < 10);
+          if (!hasHop) out.push({ rule: 'hop-bei-kreuzung', detail: `${a.id} x ${b.id} bei ${Math.round(c.x)},${Math.round(c.y)}` });
+        }
+      }
+    }
+  }
+  return out;
+}
+
+export const ALL_RULES = [ruleNurPfeil, ruleKeineKanteDurchKarte, ruleHopBeiKreuzung];
+
+export function checkRules(s: EngineState): RuleViolation[] {
+  return ALL_RULES.flatMap((r) => r(s));
+}

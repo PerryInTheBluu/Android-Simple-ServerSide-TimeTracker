@@ -4,6 +4,7 @@ import type { FlowPoint, TodoEdgeData, TodoItem } from './types';
 import { NODE_HEIGHT, NODE_WIDTH } from './types';
 import { useElkLayout } from './useElkLayout';
 import { computeHops } from './hops';
+import { checkRules, type EngineState, type RuleViolation } from './rules';
 import CustomNode from './CustomNode';
 import CustomEdge from './CustomEdge';
 import BandNode, { bandColor } from './BandNode';
@@ -100,6 +101,7 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
       addedDeps,
       removedDeps: [...removedDeps],
       selected: [...selectedActive],
+      violations,
       actions: ((window as unknown as { __actions?: unknown[] }).__actions ?? []).slice(-30),
       viewport: (window as unknown as { __getViewport?: () => unknown }).__getViewport?.(),
     });
@@ -438,11 +440,32 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
     }
     const hops = computeHops(edgePts);
 
-    return mapped.map((e) => ({
+    const withPts = mapped.map((e) => ({
       ...e,
-      data: { ...e.data, hops: hops.get(e.id) ?? [], showId: debug },
+      data: { ...e.data, hops: hops.get(e.id) ?? [], pts: edgePts.get(e.id)?.pts ?? [], showId: debug },
     }));
+    return withPts;
   }, [layoutEdges, effectiveManual, layoutNodes, debug]);
+
+  // Rules-Engine: läuft bei jeder State-Änderung (durchgehend), meldet Violations
+  // an window.__violations, __debugState und (im Debug-Modus) ans Debug-Panel.
+  const violations: RuleViolation[] = useMemo(() => {
+    const es: EngineState = {
+      nodes: nodes.map((n) => ({ id: n.id, x: n.position.x, y: n.position.y })),
+      edges: edges.map((e) => ({
+        id: e.id,
+        source: e.source,
+        target: e.target,
+        cyclic: Boolean((e.data as { cyclic?: boolean }).cyclic),
+        pts: ((e.data as { pts?: { x: number; y: number }[] }).pts ?? []) as { x: number; y: number }[],
+        hops: ((e.data as { hops?: { x: number; y: number }[] }).hops ?? []) as { x: number; y: number }[],
+      })),
+    };
+    return checkRules(es);
+  }, [nodes, edges]);
+  useEffect(() => {
+    (window as unknown as { __violations?: RuleViolation[] }).__violations = violations;
+  }, [violations]);
 
   const graphRootRef = useRef<HTMLDivElement>(null);
 
@@ -591,8 +614,15 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
         <div className="todo-debug-panel">
           <div className="todo-debug-title">DEBUG — f = fit view · window.__debugState() / __actions</div>
           <div className="todo-debug-state">
-            nodes={nodes.length} edges={edges.length} sel={selectedActive.size} del={deletedIds.size}
+            nodes={nodes.length} edges={edges.length} sel={selectedActive.size} del={deletedIds.size} violations={violations.length}
           </div>
+          {violations.length > 0 && (
+            <div className="todo-debug-violations">
+              {violations.slice(0, 6).map((v, i) => (
+                <div key={i} className="todo-debug-violation">! [{v.rule}] {v.detail}</div>
+              ))}
+            </div>
+          )}
           <div className="todo-debug-actions">
             {(((window as unknown as { __actions?: { t: string; action: string }[] }).__actions ?? []).slice(-8).map((a, i) => (
               <div key={i} className="todo-debug-action">{a.t.slice(11, 19)} {a.action}</div>

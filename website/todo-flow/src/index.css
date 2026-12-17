@@ -536,3 +536,15 @@ body,
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* Rules-Engine: Violations im Debug-Panel (rot) */
+.todo-debug-violations {
+  margin-top: 4px;
+  color: #ff6b70;
+}
+
+.todo-debug-violation {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
