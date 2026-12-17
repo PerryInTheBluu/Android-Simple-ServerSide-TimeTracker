@@ -81,8 +81,9 @@
 - [ ] **B1 [P1] Bug: Selection-Window lässt sich ziehen, selektiert aber nichts (`TodoFlowGraph.tsx`)** — Gruppe: Bug/Interaktion
   - Rubber-Band-Selection implementieren/fixen: Drag auf leerem Canvas zeichnet Rechteck, alle Todos im Rechteck werden selektiert (visuell markiert), Drag auf einem Todo verschiebt weiterhin nur dieses. Test: Drag über mehrere Nodes → Selection-Klasse gesetzt.
 
-- [ ] **B2 [P2] Gruppieren in Bänder (`TodoFlowGraph.tsx`, neues `Band`-Konzept; Sections erstmal weg)** — Gruppe: Bänder/Gruppierung
+- [x] **B2 [P2] Gruppieren in Bänder (`TodoFlowGraph.tsx`, neues `Band`-Konzept; Sections erstmal weg)** — erledigt 2026-02-17 (Branch feat/todo-flow-s2)
   - Band = benannte Gruppe von Todos, visuell als umschließende Box/Region. Band-Zugehörigkeit per Todo-Feld (z. B. `band`), per Drag oder Kontextmenü zuweisbar. **Ausführlich testen:** große Bänder erzeugen, indem Abhängigkeiten zwischen Todos verschiedener (großer) Bänder hinzugefügt werden — Band-Box muss mitwachsen/alle Mitglieder umschließen, keine Überlappung mit anderen Bändern, Kanten dürfen Band-Grenzen kreuzen ohne Band-Box zu schneiden. ELK-Layout mit Hierarchie (compound graph) oder Band-Boxen nachträglich um die ELK-Positionen.
+  - **Erledigt:** Feld `band` am Todo; ELK-Compound-Layout (`hierarchyHandling: INCLUDE_CHILDREN`, Band als Container) — Band-Box wächst mit, keine Band-Überlappung garantiert; React-Flow-Parent-Nodes (`parentId`) mit zIndex 0/1; Kanten zwischen Bändern kreuzen Grenzen (Edge-Punkte um Container-Offset korrigiert); Zuweisung per Kontextmenü (Rechtsklick Todo/Pane, inkl. "Neues Band"); ReactFlow remountet bei Band-Struktur-Wechsel (Ghost-Node-Fix). Tests B2a–B2d in test/run.mjs (Chromium 34/34 PASS, fuzz 200/200, fuzzdrag 40/40).
 
 - [ ] **B3 [P2] Serien hinzufügen (Bulk-Create)** — Gruppe: Bänder/Gruppierung (Erzeugung)
   - Dialog „Serie anlegen": Titel mit `{n}`, Von/Bis, Schritt → erzeugt n Todos (optional mit gegenseitigen deps als Kette oder unabhängig), ggf. direkt einem Band zugeordnet. Siehe `website/demo-todo-graph-v8.html` (`POST /api/todos/bulk`) als Vorlage.

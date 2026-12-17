@@ -7,6 +7,9 @@ export interface TodoItem {
   title: string;
   done: boolean;
   deps: string[];
+  // B2: Optionaler Band-Name — Todos mit gleichem Band werden als
+  // umschließende Box (Band) gruppiert und per ELK compound layoutet.
+  band?: string;
 }
 
 // Eine gerichtete Abhängigkeit: source muss vor target erledigt sein.
