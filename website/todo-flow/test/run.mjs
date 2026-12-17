@@ -523,6 +523,38 @@ async function runChromium() {
   report('chromium', 'D6e Whole-Node-Drop links->rechts: e(in) auf Box b gelassen -> b->e',
     idsE.includes('b->e') && idsE.length === 5, `edges=${JSON.stringify(idsE)}`);
 
+  // D9: Gruppen-Leiste — Alle / Singles (grupppiert) / Button pro Band.
+  // Frischer Base-Stand: Band {a,b,c,d} + Single e.
+  await page.goto(BASE, { waitUntil: 'networkidle0' });
+  await page.waitForSelector('.react-flow__node');
+  await load(SCENARIOS.base.todos, 5, 3);
+  await new Promise((r) => setTimeout(r, 500));
+  const groupButtons = JSON.parse(await wrappedExec(`return JSON.stringify(
+    Array.from(document.querySelectorAll('.todo-group-btn')).map(b => b.textContent.trim()))`));
+  const clickGroup = async (label) => {
+    await wrappedExec(`return (() => {
+      const btn = Array.from(document.querySelectorAll('.todo-group-btn')).find(b => b.textContent.trim().startsWith(${JSON.stringify(label)}));
+      if (btn) btn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      return 1;
+    })()`);
+    await new Promise((r) => setTimeout(r, 500));
+  };
+  const focusedIds = () => wrappedExec(`return JSON.stringify(
+    Array.from(document.querySelectorAll('.react-flow__node.group-focus')).map(n => n.dataset.id).sort())`);
+  const clickSingles = async () => clickGroup('Singles');
+  const clickBand = async () => clickGroup('Band');
+  const clickAlle = async () => clickGroup('Alle');
+  const focusSingles = JSON.parse(await (async () => { await clickSingles(); return focusedIds(); })());
+  const focusBand = JSON.parse(await (async () => { await clickBand(); return focusedIds(); })());
+  await clickAlle();
+  const focusAlle = JSON.parse(await focusedIds());
+  report('chromium', 'D9 Gruppen-Leiste: Singles-Button grupppiert Single-Notes, Band-Button markiert Band, Alle zurueck',
+    JSON.stringify(groupButtons) === JSON.stringify(['Alle (5)', 'Singles (1)', 'Band (4)'])
+      && JSON.stringify(focusSingles) === JSON.stringify(['e'])
+      && JSON.stringify(focusBand) === JSON.stringify(['a', 'b', 'band:a', 'c', 'd'])
+      && focusAlle.length === 0,
+    `buttons=${JSON.stringify(groupButtons)}, singles=${JSON.stringify(focusSingles)}, band=${JSON.stringify(focusBand)}, alle=${focusAlle.length}`);
+
   // D8: B5 kein offen/erledigt-Sublabel mehr; erledigt nur über .done (grün/durchgestrichen)
   const subCount = await wrappedExec(`return document.querySelectorAll('.todo-node-sub').length`);
   const doneInfo = JSON.parse(await wrappedExec(`return (() => {

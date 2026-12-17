@@ -654,3 +654,37 @@ body,
   font-size: 11px;
   padding: 0 4px;
 }
+
+/* Gruppen-Leiste (Alle / Singles / Baender) */
+.todo-group-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 10px;
+  background: #1c1c1c;
+  border-bottom: 1px solid #333;
+}
+.todo-group-btn {
+  background: #2a2a2a;
+  color: #ccc;
+  border: 1px solid #444;
+  border-radius: 6px;
+  padding: 3px 10px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.todo-group-btn:hover {
+  border-color: #8a6fc4;
+}
+.todo-group-btn.active {
+  background: #8a6fc4;
+  color: #fff;
+  border-color: #8a6fc4;
+}
+
+/* Highlight der aktiven Gruppe */
+.react-flow__node.group-focus {
+  outline: 2px solid #8a6fc4;
+  outline-offset: 3px;
+  border-radius: 12px;
+}

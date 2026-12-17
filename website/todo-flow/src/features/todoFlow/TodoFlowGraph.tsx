@@ -9,6 +9,7 @@ import CustomNode from './CustomNode';
 import CustomEdge from './CustomEdge';
 import BandNode, { bandColor } from './BandNode';
 import BlackboxNode from './BlackboxNode';
+import { computeBands } from './bands';
 
 // nodeTypes/edgeTypes gehören bewusst auf Modulebene, damit React Flow sie
 // nicht bei jedem Rendern als "neu" interpretiert.
@@ -47,6 +48,18 @@ function FitViewHotkey({ ready }: { ready: boolean }) {
   useEffect(() => {
     (window as unknown as { __getViewport?: () => unknown }).__getViewport = () => getViewport();
   }, [getViewport]);
+  return null;
+}
+
+// Gruppen-Focus: Beim Wechsel der aktiven Gruppe (Alle / Singles / Band)
+// fitet die View auf die Nodes dieser Gruppe.
+function GroupFocus({ activeGroup, nodeIds, ready }: { activeGroup: string | null; nodeIds: string[]; ready: boolean }) {
+  const { fitView } = useReactFlow();
+  useEffect(() => {
+    if (!ready) return;
+    if (activeGroup === null) fitView({ padding: 0.15, duration: 300 });
+    else if (nodeIds.length > 0) fitView({ nodes: nodeIds.map((id) => ({ id })), padding: 0.2, duration: 300 });
+  }, [activeGroup, nodeIds, ready, fitView]);
   return null;
 }
 
@@ -148,6 +161,18 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
       return next;
     });
   }, [logAction]);
+  // Gruppen-Leiste: Alle / Singles (grupppiert) / ein Button pro Band.
+  const [activeGroup, setActiveGroup] = useState<string | null>(null);
+  const allBandsInfo = useMemo(() => computeBands(todosForLayout), [todosForLayout]);
+  const bandOfTodoAll = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const b of allBandsInfo) for (const id of b.members) m.set(id, b.id);
+    return m;
+  }, [allBandsInfo]);
+  const singles = useMemo(
+    () => todosForLayout.filter((t) => !bandOfTodoAll.has(t.id)).map((t) => t.id),
+    [todosForLayout, bandOfTodoAll],
+  );
   const { nodes: layoutNodes, edges: layoutEdges, bands: layoutBands, blackboxes, collapsed, ready } = useElkLayout(todosForLayout, collapsedIds);
   const [manualPos, setManualPos] = useState<ManualPos>({});
   // Live-Positionen während des Drags (onNodeDrag): getrennt von manualPos,
@@ -280,9 +305,16 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
     }
     // B2: Band-Nodes zuerst in den Array (niedriger zIndex), damit die
     // Todo-Child-Nodes darüber gerendert werden.
+    const inGroup = (id: string): boolean => {
+      if (!activeGroup) return false;
+      if (activeGroup === 'singles') return singles.includes(id);
+      const b = allBandsInfo.find((x) => x.id === activeGroup);
+      return Boolean(b && (b.members.includes(id) || id === activeGroup));
+    };
     const bandNodes: Node[] = layoutBands.map((b) => ({
       id: b.id,
       type: 'band',
+      className: inGroup(b.id) ? 'group-focus' : undefined,
       position: { x: b.x, y: b.y },
       width: b.width,
       height: b.height,
@@ -293,6 +325,7 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
     }));
     const todoNodes: Node[] = layoutNodes.map((n) => ({
       ...n,
+      className: inGroup(n.id) ? 'group-focus' : undefined,
       position: livePos[n.id] ?? effectiveManual[n.id] ?? n.position,
       zIndex: 1,
       draggable,
@@ -307,6 +340,7 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
     const blackboxNodes: Node[] = blackboxes.map((b) => ({
       id: b.id,
       type: 'blackbox',
+      className: inGroup(b.id) ? 'group-focus' : undefined,
       position: { x: b.x, y: b.y },
       width: 180,
       height: 72,
@@ -323,7 +357,7 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
       },
     }));
     return [...bandNodes, ...blackboxNodes, ...todoNodes];
-  }, [layoutNodes, layoutBands, blackboxes, effectiveManual, livePos, draggable, layoutEdges, deleteTodos, debugIds, toggleCollapse]);
+  }, [layoutNodes, layoutBands, blackboxes, effectiveManual, livePos, draggable, layoutEdges, deleteTodos, debugIds, toggleCollapse, activeGroup, singles, allBandsInfo]);
 
   // C2: Delete/Backspace löscht die selektierten Todos (B1-Rubber-Band);
   // nur im Edit-Modus und nie während der Eingabe in einem Textfeld.
@@ -529,6 +563,18 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
     return withPts;
   }, [layoutEdges, effectiveManual, layoutNodes, debug]);
 
+  // Sichtbare Nodes der aktiven Gruppe (fuer Fit-View)
+  const groupNodeIds = useMemo(() => {
+    const visible = new Set(nodes.map((n) => n.id));
+    if (activeGroup === 'singles') return singles.filter((id) => visible.has(id));
+    if (activeGroup) {
+      const b = allBandsInfo.find((x) => x.id === activeGroup);
+      if (!b) return [];
+      return [...b.members.filter((id) => visible.has(id)), ...(visible.has(activeGroup) ? [activeGroup] : [])];
+    }
+    return nodes.map((n) => n.id);
+  }, [nodes, activeGroup, singles, allBandsInfo]);
+
   // Rules-Engine: läuft bei jeder State-Änderung (durchgehend), meldet Violations
   // an window.__violations, __debugState und (im Debug-Modus) ans Debug-Panel.
   const violations: RuleViolation[] = useMemo(() => {
@@ -602,6 +648,29 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
 
   return (
     <div className="todo-flow-graph" ref={graphRootRef}>
+      <div className="todo-group-bar">
+        <button
+          className={`todo-group-btn${activeGroup === null ? ' active' : ''}`}
+          onClick={() => setActiveGroup(null)}
+        >
+          Alle ({todosForLayout.length})
+        </button>
+        <button
+          className={`todo-group-btn${activeGroup === 'singles' ? ' active' : ''}`}
+          onClick={() => setActiveGroup('singles')}
+        >
+          Singles ({singles.length})
+        </button>
+        {allBandsInfo.map((b) => (
+          <button
+            key={b.id}
+            className={`todo-group-btn${activeGroup === b.id ? ' active' : ''}`}
+            onClick={() => setActiveGroup(b.id)}
+          >
+            {b.name} ({b.members.length})
+          </button>
+        ))}
+      </div>
       {!ready && <div className="todo-flow-loading">Layout wird berechnet…</div>}
       {menu && (
         <div
@@ -681,6 +750,7 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
         <Background gap={24} size={1} />
         <Controls />
         <FitViewHotkey ready={ready} />
+        <GroupFocus activeGroup={activeGroup} nodeIds={groupNodeIds} ready={ready} />
       </ReactFlow>
       {debug && (
         <div className="todo-debug-panel">
