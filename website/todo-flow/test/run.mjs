@@ -305,24 +305,27 @@ async function runChromium() {
   const sel0 = await wrappedExec(`return document.querySelectorAll('.react-flow__node.selected').length`);
   const band = JSON.parse(await wrappedExec(`return (() => {
     const p = document.querySelector('.react-flow__pane').getBoundingClientRect();
-    let minL = Infinity, maxR = -Infinity, midY = 0, n = 0;
+    let minT = Infinity, maxB = -Infinity;
     for (const el of document.querySelectorAll('.react-flow__node')) {
       const b = el.getBoundingClientRect();
-      minL = Math.min(minL, b.left); maxR = Math.max(maxR, b.right); midY += b.top + b.height / 2; n++;
+      minT = Math.min(minT, b.top); maxB = Math.max(maxB, b.bottom);
     }
-    midY = n ? midY / n : p.top + p.height / 2;
-    return JSON.stringify({ x1: p.left + 4, x2: p.right - 4, y: midY });
+    const y1 = isFinite(minT) ? Math.max(p.top + 4, minT - 20) : p.top + 4;
+    const y2 = isFinite(maxB) ? Math.min(p.bottom - 4, maxB + 20) : p.bottom - 4;
+    return JSON.stringify({ x1: p.left + 4, x2: p.right - 4, y1, y2 });
   })()`));
   await page.keyboard.down('Shift');
-  await page.mouse.move(band.x1, band.y);
+  await page.mouse.move(band.x1, band.y1);
   await page.mouse.down();
-  for (let i = 1; i <= 10; i++) await page.mouse.move(band.x1 + ((band.x2 - band.x1) * i) / 10, band.y);
+  for (let i = 1; i <= 10; i++) {
+    await page.mouse.move(band.x1 + ((band.x2 - band.x1) * i) / 10, band.y1 + ((band.y2 - band.y1) * i) / 10);
+  }
   await page.mouse.up();
   await page.keyboard.up('Shift');
   await new Promise((r) => setTimeout(r, 400));
   const sel1 = await wrappedExec(`return document.querySelectorAll('.react-flow__node.selected').length`);
   report('chromium', 'D5 B1 Rubber-Band: Shift+Drag selektiert mehrere Todos (.selected)',
-    sel0 === 0 && sel1 >= 2, `selected ${sel0} -> ${sel1} @y=${band.y.toFixed(0)}`);
+    sel0 === 0 && sel1 >= 2, `selected ${sel0} -> ${sel1}`);
   // D5b: Plain click auf leerem Canvas raeumt die Selektion — Punkt dynamisch
   // oberhalb aller Nodes innerhalb der Pane waehlen (fern von Controls/MiniMap)
   const panePt = JSON.parse(await wrappedExec(`return (() => {
@@ -339,6 +342,10 @@ async function runChromium() {
   const sel2 = await wrappedExec(`return document.querySelectorAll('.react-flow__node.selected').length`);
   report('chromium', 'D5b B1 Plain-Click auf Pane cleart Selektion', sel2 === 0, `selected=${sel2} @(${panePt.x.toFixed(0)},${panePt.y.toFixed(0)})`);
   // D6: C1 Kanten per Drag verbinden / per Klick entfernen (v2 aktiv aus D1)
+  // Vorher fitView klicken, damit alle Nodes sicher im Viewport liegen (Re-Layout
+  // nach Kanten-Aenderung fitten nicht automatisch neu).
+  const fitBtn = await page.$('.react-flow__controls-fitview');
+  if (fitBtn) { await fitBtn.click(); await new Promise((r) => setTimeout(r, 400)); }
   const edgeCount = () => wrappedExec(`return document.querySelectorAll('.react-flow__edge').length`);
   const ec0 = await edgeCount();
   // Handle-Positionen jeweils frisch abfragen (Re-Layout nach jeder neuen Kante!)
@@ -362,6 +369,8 @@ async function runChromium() {
   report('chromium', 'D6a C1 Kante per Drag verbinden: a->e, Kanten 3->4, Layout fehlerfrei',
     ec0 === 3 && ec1 === 4 && chkC1a.failures.length === 0, `edges ${ec0}->${ec1}, failures=[${chkC1a.failures.slice(0, 2).join('; ')}]`);
   // D6b: c -> a verbinden (Zyklus a->b->c->a): Kante wird als Zyklus markiert (gestrichelt)
+  // Re-Layout nach D6a fitten, sonst liegen Nodes ausserhalb des Viewports
+  if (fitBtn) { await fitBtn.click(); await new Promise((r) => setTimeout(r, 400)); }
   await dragHandle('c', 'a');
   const ec2 = await edgeCount();
   const cycCount = await wrappedExec(`return Array.from(document.querySelectorAll('.react-flow__edge path')).filter((p) => (p.getAttribute('style') || '').includes('dasharray')).length`);
@@ -393,6 +402,7 @@ async function runChromium() {
   report('chromium', 'D7a C2 ×-Button löscht Todo b inkl. Kanten', delClicked === 'ok' && nc1 === 4 && ec4 === 3 && chkC2a.failures.length === 0,
     `clicked=${delClicked}, nodes=${nc1}, edges=${ec4}, failures=[${chkC2a.failures.slice(0, 2).join('; ')}]`);
   // D7b: Rubber-Band selektiert Todo d, Delete-Taste löscht die Selektion
+  if (fitBtn) { await fitBtn.click(); await new Promise((r) => setTimeout(r, 400)); }
   const dBox = JSON.parse(await wrappedExec(`return (() => { const b = document.querySelector('.react-flow__node[data-id="d"]').getBoundingClientRect(); return JSON.stringify({ x1: b.left - 12, y1: b.top - 12, x2: b.right + 12, y2: b.bottom + 12 }); })()`));
   await page.keyboard.down('Shift');
   await page.mouse.move(dBox.x1, dBox.y1);
