@@ -29,20 +29,32 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
   // gehabt als cyclic markiert (rot gestrichelt + Label).
   const [addedDeps, setAddedDeps] = useState<string[]>([]);
   const [removedDeps, setRemovedDeps] = useState<ReadonlySet<string>>(new Set());
+  // C2: lokal gelöschte Todos — Kanten fallen automatisch weg, da das Layout
+  // nur noch die sichtbaren Todos kennt.
+  const [deletedIds, setDeletedIds] = useState<ReadonlySet<string>>(new Set());
+  const deleteTodos = useCallback((ids: Iterable<string>) => {
+    setDeletedIds((s) => {
+      const n = new Set(s);
+      for (const id of ids) n.add(id);
+      return n;
+    });
+  }, []);
   const todosForLayout = useMemo(() => {
-    const out = todos.map((t) => ({ ...t, deps: t.deps.filter((d) => !removedDeps.has(`${d}->${t.id}`)) }));
+    const out = todos
+      .filter((t) => !deletedIds.has(t.id))
+      .map((t) => ({ ...t, deps: t.deps.filter((d) => !removedDeps.has(`${d}->${t.id}`)) }));
     for (const key of addedDeps) {
       const [src, tgt] = key.split('->');
       const t = out.find((x) => x.id === tgt);
       if (t && src !== tgt && !t.deps.includes(src)) t.deps = [...t.deps, src];
     }
     return out;
-  }, [todos, addedDeps, removedDeps]);
+  }, [todos, addedDeps, removedDeps, deletedIds]);
   const { nodes: layoutNodes, edges: layoutEdges, ready } = useElkLayout(todosForLayout);
   const [manualPos, setManualPos] = useState<ManualPos>({});
 
   // Verwaiste manuelle Positionen (Todo gelöscht) verwerfen.
-  const activeIds = useMemo(() => new Set(todos.map((t) => t.id)), [todos]);
+  const activeIds = useMemo(() => new Set(todosForLayout.map((t) => t.id)), [todosForLayout]);
   const effectiveManual = useMemo(() => {
     const out: ManualPos = {};
     for (const id of Object.keys(manualPos)) if (activeIds.has(id)) out[id] = manualPos[id];
@@ -120,9 +132,31 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
       ...n,
       position: effectiveManual[n.id] ?? n.position,
       draggable,
-      data: { ...n.data, inCount: inCount[n.id] ?? 0, outCount: outCount[n.id] ?? 0 },
+      data: {
+        ...n.data,
+        inCount: inCount[n.id] ?? 0,
+        outCount: outCount[n.id] ?? 0,
+        onRequestDelete: draggable ? deleteTodos : undefined,
+      },
     }));
-  }, [layoutNodes, effectiveManual, draggable, layoutEdges]);
+  }, [layoutNodes, effectiveManual, draggable, layoutEdges, deleteTodos]);
+
+  // C2: Delete/Backspace löscht die selektierten Todos (B1-Rubber-Band);
+  // nur im Edit-Modus und nie während der Eingabe in einem Textfeld.
+  useEffect(() => {
+    if (!draggable) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Delete' && e.key !== 'Backspace') return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+      if (selectedActive.size === 0) return;
+      e.preventDefault();
+      deleteTodos(selectedActive);
+      setSelectedIds(new Set());
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [draggable, selectedActive, deleteTodos]);
 
   // A3: Highlight als DOM-Klassen per useEffect — absichtlich NICHT ueber
   // nodes-data, denn jedes Re-Render des nodes-Arrays wuerde einen laufenden

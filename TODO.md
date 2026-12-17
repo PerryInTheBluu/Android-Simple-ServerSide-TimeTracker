@@ -101,7 +101,7 @@
 - [x] **C1 [P2] Manuelles Pfeile ziehen (Todos verbinden/lösen per Drag vom Handle) (`TodoFlowGraph.tsx`, `CustomNode.tsx`)** — Gruppe: Interaktion — erledigt in `feat/todo-flow-s1`
   - `nodesConnectable` aktivieren, `onConnect` → dep hinzufügen (mit Zyklusprüfung, Zyklus ablehnen oder als Zyklus markieren), Doppelklick/Klick auf Pfeil → dep entfernen. Handles nutzbar machen (Hover sichtbar).
 
-- [ ] **C2 [P2] Löschen von Todos** — Gruppe: Interaktion
+- [x] **C2 [P2] Löschen von Todos** — Gruppe: Interaktion — erledigt in `feat/todo-flow-s1` (Commit 4693617f1)
   - Delete-Taste / Kontextmenü / ×-Button auf der Box; inkl. Kanten automatisch mit entfernen; Undo optional (v8 hatte 30-Schritte-Undo).
 
 - [ ] **C3 [P2] Bänder einklappbar — reduziert auf Start- und End-Todos (`TodoFlowGraph.tsx`, Band-Komponente)** — Gruppe: Bänder

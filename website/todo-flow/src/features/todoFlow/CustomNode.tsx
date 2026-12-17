@@ -9,11 +9,25 @@ import type { TodoNode } from './types';
 // React Flow clippt Kanten automatisch exakt an diesen Handle-Positionen,
 // also exakt am Boxrand — unabhängig von der Boxhöhe. Mehrere Handles
 // verhindern, dass sich Kanten am selben Punkt überlagern.
-function CustomNode({ data, selected }: NodeProps<TodoNode>) {
+function CustomNode({ id, data, selected }: NodeProps<TodoNode>) {
   const inCount = Math.max(1, data.inCount ?? 1);
   const outCount = Math.max(1, data.outCount ?? 1);
+  // C2: ×-Button nur im Edit-Modus (Handler wird nur dann durchgereicht).
+  const onRequestDelete = data.onRequestDelete as ((ids: Iterable<string>) => void) | undefined;
   return (
     <div className={`todo-node${data.done ? ' done' : ''}${selected ? ' selected' : ''}`}>
+      {onRequestDelete && (
+        <button
+          className="todo-node-delete"
+          title="Todo löschen"
+          onClick={(e) => {
+            e.stopPropagation();
+            onRequestDelete([id]);
+          }}
+        >
+          ×
+        </button>
+      )}
       {Array.from({ length: inCount }, (_, i) => (
         <Handle
           key={`in-${i}`}

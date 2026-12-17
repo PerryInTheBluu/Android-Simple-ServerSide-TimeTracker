@@ -110,6 +110,37 @@ body,
   cursor: pointer;
 }
 
+/* C2: ×-Button der Todo-Box — nur on hover sichtbar, sitzt oben rechts. */
+.todo-node {
+  position: relative;
+}
+
+.todo-node-delete {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #9a9a9a;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.todo-node:hover .todo-node-delete {
+  opacity: 1;
+}
+
+.todo-node-delete:hover {
+  background: rgba(229, 72, 77, 0.18);
+  color: #ff6b70;
+}
+
 .todo-node.done {
   border-color: #7bb661;
   opacity: 0.6;

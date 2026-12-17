@@ -315,6 +315,39 @@ async function runChromium() {
   await new Promise((r) => setTimeout(r, 600));
   const ec3 = await edgeCount();
   report('chromium', 'D6c C1 Klick auf Kante a->b entfernt dep', edgeClicked === 'ok' && ec3 === ec2 - 1, `clicked=${edgeClicked}, edges ${ec2}->${ec3}`);
+  // D7: C2 Todos löschen — Zustand nach D6: nodes {a,b,c,d,e}, edges {b->c, a->d, a->e, c->a}
+  const nodeCount = () => wrappedExec(`return document.querySelectorAll('.react-flow__node').length`);
+  // D7a: ×-Button auf Todo b klicken -> Todo weg, seine Kante (b->c) auch
+  const delClicked = await wrappedExec(`return (() => {
+    const b = document.querySelector('.react-flow__node[data-id="b"] .todo-node-delete');
+    if (!b) return 'no-btn';
+    b.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    return 'ok';
+  })()`);
+  await new Promise((r) => setTimeout(r, 600));
+  const nc1 = await nodeCount();
+  const ec4 = await edgeCount();
+  const chkC2a = await wrappedExec(`return (${CHECK_SRC})(${JSON.stringify({ expectNodes: 4, expectEdges: 3 })})`);
+  report('chromium', 'D7a C2 ×-Button löscht Todo b inkl. Kanten', delClicked === 'ok' && nc1 === 4 && ec4 === 3 && chkC2a.failures.length === 0,
+    `clicked=${delClicked}, nodes=${nc1}, edges=${ec4}, failures=[${chkC2a.failures.slice(0, 2).join('; ')}]`);
+  // D7b: Rubber-Band selektiert Todo d, Delete-Taste löscht die Selektion
+  const dBox = JSON.parse(await wrappedExec(`return (() => { const b = document.querySelector('.react-flow__node[data-id="d"]').getBoundingClientRect(); return JSON.stringify({ x1: b.left - 12, y1: b.top - 12, x2: b.right + 12, y2: b.bottom + 12 }); })()`));
+  await page.keyboard.down('Shift');
+  await page.mouse.move(dBox.x1, dBox.y1);
+  await page.mouse.down();
+  for (let i = 1; i <= 6; i++) await page.mouse.move(dBox.x1 + ((dBox.x2 - dBox.x1) * i) / 6, dBox.y1 + ((dBox.y2 - dBox.y1) * i) / 6);
+  await page.mouse.up();
+  await page.keyboard.up('Shift');
+  await new Promise((r) => setTimeout(r, 400));
+  const selBefore = JSON.parse(await wrappedExec(`return JSON.stringify(Array.from(document.querySelectorAll('.react-flow__node.selected')).map((n) => n.dataset.id))`));
+  await page.keyboard.press('Delete');
+  await new Promise((r) => setTimeout(r, 600));
+  const nc2 = await nodeCount();
+  const ec5 = await edgeCount();
+  const chkC2b = await wrappedExec(`return (${CHECK_SRC})(${JSON.stringify({ expectNodes: 4 - selBefore.length, expectEdges: 2 })})`);
+  report('chromium', 'D7b C2 Shift-Drag selektiert + Delete löscht Selektion (d inkl. Kante a->d)',
+    selBefore.length === 1 && selBefore[0] === 'd' && nc2 === 3 && ec5 === 2 && chkC2b.failures.length === 0,
+    `sel=${JSON.stringify(selBefore)}, nodes ${nc1}->${nc2}, edges ${ec4}->${ec5}, failures=[${chkC2b.failures.slice(0, 2).join('; ')}]`);
   await wrappedExec(`window.__setV2(false); return 1`);
   await browser.close();
 }
