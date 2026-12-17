@@ -60,6 +60,19 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
     return new Set(todos.filter((t) => t.deps.includes(hoveredId)).map((t) => t.id));
   }, [hoveredId, todos]);
 
+  // B1: Rubber-Band-Mehrfachselektion — Shift+Drag auf leerem Canvas (Pane)
+  // zieht ein Rechteck; alle Nodes, die es schneidet, werden selektiert.
+  // Selektion wird als DOM-Klasse .selected appliziert (analog A3), damit der
+  // nodes-Array waehrend des Ziehens nicht neu berechnet wird (siehe A1).
+  const [selRect, setSelRect] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
+  const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
+  // Selektion an lebende Todos koppeln (geloeschte Todos fallen heraus).
+  const selectedActive = useMemo(() => {
+    const out = new Set<string>();
+    for (const id of selectedIds) if (activeIds.has(id)) out.add(id);
+    return out;
+  }, [selectedIds, activeIds]);
+
   const nodes: Node[] = useMemo(() => {
     const outCount: Record<string, number> = {};
     const inCount: Record<string, number> = {};
@@ -91,6 +104,70 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
       else if (dependentIds.has(id)) el.classList.add('hl-dependent');
     }
   }, [hoveredId, prereqIds, dependentIds, layoutNodes]);
+
+  // B1: .selected-Klasse per DOM applizieren (kein nodes-Re-Render, siehe A1/A3).
+  useEffect(() => {
+    const root = graphRootRef.current;
+    if (!root) return;
+    for (const el of root.querySelectorAll('.react-flow__node')) {
+      const id = el.getAttribute('data-id');
+      el.classList.toggle('selected', id !== null && selectedActive.has(id));
+    }
+  }, [selectedActive, layoutNodes]);
+
+  // B1: Pointer-Handler fuer das Rubber-Band. Shift+Pointerdown auf der Pane
+  // startet das Rechteck; Move/Up laufen auf window (auch ausserhalb des
+  // Canvas). Selektion in client-Koordinaten gegen Node-bounding-Boxes.
+  useEffect(() => {
+    const root = graphRootRef.current;
+    if (!root) return;
+    let rect: { x1: number; y1: number; x2: number; y2: number } | null = null;
+    const idsFromRect = (r: { x1: number; y1: number; x2: number; y2: number }) => {
+      const x1 = Math.min(r.x1, r.x2);
+      const x2 = Math.max(r.x1, r.x2);
+      const y1 = Math.min(r.y1, r.y2);
+      const y2 = Math.max(r.y1, r.y2);
+      const out = new Set<string>();
+      for (const el of root.querySelectorAll('.react-flow__node')) {
+        const b = el.getBoundingClientRect();
+        if (b.left < x2 && b.right > x1 && b.top < y2 && b.bottom > y1) {
+          const id = el.getAttribute('data-id');
+          if (id) out.add(id);
+        }
+      }
+      return out;
+    };
+    const onDown = (e: PointerEvent) => {
+      const t = e.target as Element;
+      if (t.closest('button')) return;
+      if (!e.shiftKey) {
+        // Plain click raeumt die Selektion.
+        setSelectedIds(new Set());
+        return;
+      }
+      // Rubber-Band nur auf wirklich leerem Canvas (nicht auf einer Node).
+      if (!t.closest('.react-flow__pane') || t.closest('.react-flow__node')) return;
+      e.preventDefault();
+      rect = { x1: e.clientX, y1: e.clientY, x2: e.clientX, y2: e.clientY };
+      setSelRect(rect);
+      const onMove = (ev: PointerEvent) => {
+        if (!rect) return;
+        rect = { ...rect, x2: ev.clientX, y2: ev.clientY };
+        setSelRect(rect);
+        setSelectedIds(idsFromRect(rect));
+      };
+      const onUp = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        rect = null;
+        setSelRect(null);
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+    };
+    root.addEventListener('pointerdown', onDown);
+    return () => root.removeEventListener('pointerdown', onDown);
+  }, []);
 
   const edges = useMemo(() => {
     // Live-Kanten (an manuell verschobenen Todos) bekommen pro Source-Gruppe
@@ -183,6 +260,17 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
         <button className="demo-btn auto-layout-btn" onClick={() => setManualPos({})}>
           Auto-Layout ({Object.keys(effectiveManual).length} manuell verschoben)
         </button>
+      )}
+      {selRect && (
+        <div
+          className="todo-selection-rect"
+          style={{
+            left: Math.min(selRect.x1, selRect.x2),
+            top: Math.min(selRect.y1, selRect.y2),
+            width: Math.abs(selRect.x2 - selRect.x1),
+            height: Math.abs(selRect.y2 - selRect.y1),
+          }}
+        />
       )}
       <ReactFlow
         nodes={nodes}

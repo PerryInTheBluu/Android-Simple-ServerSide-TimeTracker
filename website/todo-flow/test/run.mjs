@@ -237,6 +237,45 @@ async function runChromium() {
   report('chromium', 'D4 A4 Runde Ecken an Bends (Arc r=8), Clipping am Boxrand unberuehrt',
     arcCount > 0 && chkD4.failures.length === 0,
     `arcs=${arcCount}, failures=[${chkD4.failures.slice(0, 2).join('; ')}]`);
+  // D5: B1 Rubber-Band — Shift+Drag ueber mehrere Nodes selektiert sie (.selected)
+  // Start/Ziel dynamisch: horizontale Linie auf Node-Mittelhoehe, von links
+  // ausserhalb aller Nodes bis rechts ausserhalb (nur Pane, keine Node).
+  const sel0 = await wrappedExec(`return document.querySelectorAll('.react-flow__node.selected').length`);
+  const band = JSON.parse(await wrappedExec(`return (() => {
+    const p = document.querySelector('.react-flow__pane').getBoundingClientRect();
+    let minL = Infinity, maxR = -Infinity, midY = 0, n = 0;
+    for (const el of document.querySelectorAll('.react-flow__node')) {
+      const b = el.getBoundingClientRect();
+      minL = Math.min(minL, b.left); maxR = Math.max(maxR, b.right); midY += b.top + b.height / 2; n++;
+    }
+    midY = n ? midY / n : p.top + p.height / 2;
+    return JSON.stringify({ x1: p.left + 4, x2: p.right - 4, y: midY });
+  })()`));
+  await page.keyboard.down('Shift');
+  await page.mouse.move(band.x1, band.y);
+  await page.mouse.down();
+  for (let i = 1; i <= 10; i++) await page.mouse.move(band.x1 + ((band.x2 - band.x1) * i) / 10, band.y);
+  await page.mouse.up();
+  await page.keyboard.up('Shift');
+  await new Promise((r) => setTimeout(r, 400));
+  const sel1 = await wrappedExec(`return document.querySelectorAll('.react-flow__node.selected').length`);
+  report('chromium', 'D5 B1 Rubber-Band: Shift+Drag selektiert mehrere Todos (.selected)',
+    sel0 === 0 && sel1 >= 2, `selected ${sel0} -> ${sel1} @y=${band.y.toFixed(0)}`);
+  // D5b: Plain click auf leerem Canvas raeumt die Selektion — Punkt dynamisch
+  // oberhalb aller Nodes innerhalb der Pane waehlen (fern von Controls/MiniMap)
+  const panePt = JSON.parse(await wrappedExec(`return (() => {
+    const p = document.querySelector('.react-flow__pane').getBoundingClientRect();
+    let minTop = Infinity;
+    for (const n of document.querySelectorAll('.react-flow__node')) minTop = Math.min(minTop, n.getBoundingClientRect().top);
+    const y = isFinite(minTop) ? Math.max(p.top + 8, minTop - 30) : p.top + p.height / 2;
+    return JSON.stringify({ x: p.left + p.width / 2, y });
+  })()`));
+  await page.mouse.move(panePt.x, panePt.y);
+  await page.mouse.down();
+  await page.mouse.up();
+  await new Promise((r) => setTimeout(r, 300));
+  const sel2 = await wrappedExec(`return document.querySelectorAll('.react-flow__node.selected').length`);
+  report('chromium', 'D5b B1 Plain-Click auf Pane cleart Selektion', sel2 === 0, `selected=${sel2} @(${panePt.x.toFixed(0)},${panePt.y.toFixed(0)})`);
   await wrappedExec(`window.__setV2(false); return 1`);
   await browser.close();
 }

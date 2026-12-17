@@ -78,7 +78,7 @@
 
 # Flowchart-Todo (`website/todo-flow/`) — Teil 2: Fehlende Funktionen 1
 
-- [ ] **B1 [P1] Bug: Selection-Window lässt sich ziehen, selektiert aber nichts (`TodoFlowGraph.tsx`)** — Gruppe: Bug/Interaktion
+- [x] **B1 [P1] Bug: Selection-Window lässt sich ziehen, selektiert aber nichts (`TodoFlowGraph.tsx`)** — Gruppe: Bug/Interaktion — erledigt in `feat/todo-flow-s1`
   - Rubber-Band-Selection implementieren/fixen: Drag auf leerem Canvas zeichnet Rechteck, alle Todos im Rechteck werden selektiert (visuell markiert), Drag auf einem Todo verschiebt weiterhin nur dieses. Test: Drag über mehrere Nodes → Selection-Klasse gesetzt.
 
 - [ ] **B2 [P2] Gruppieren in Bänder (`TodoFlowGraph.tsx`, neues `Band`-Konzept; Sections erstmal weg)** — Gruppe: Bänder/Gruppierung
