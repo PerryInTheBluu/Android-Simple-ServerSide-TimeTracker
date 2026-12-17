@@ -15,6 +15,8 @@ export interface EngineNode {
   w?: number;
   h?: number;
   tags?: string[];
+  // Debug-Tag-Position (absolut, deoverlapt aus tagLayout.ts)
+  tagPos?: FlowPoint;
 }
 
 export interface EngineBand {
@@ -29,6 +31,8 @@ export interface EngineEdge {
   cyclic?: boolean;
   pts: FlowPoint[];
   hops?: { x: number; y: number }[];
+  // Debug-Tag-Position (absolut, deoverlapt aus tagLayout.ts)
+  tagPos?: FlowPoint;
 }
 
 export interface EngineState {
@@ -64,8 +68,15 @@ function segsCross(
     (p2.x - p1.x) * (p3.y - p1.y) - (p2.y - p1.y) * (p3.x - p1.x);
   const d1 = d(b1, b2, a1), d2 = d(b1, b2, a2), d3 = d(a1, a2, b1), d4 = d(a1, a2, b2);
   if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) {
-    const t = d3 / (d3 - d4);
-    return { x: a1.x + t * (a2.x - a1.x), y: a1.y + t * (a2.y - a1.y) };
+    // Fix Roadmap Punkt 2: Schnittpunkt mit korrektem Parameter t berechnen.
+    // Bisher: t = d3/(d3-d4) — nur in symmetrischen Faellen richtig, sonst
+    // falsche Koordinate (False-Violations von hop-bei-kreuzung).
+    // Korrekt: t = cross(b1-a1, db) / cross(da, db)
+    const dax = a2.x - a1.x, day = a2.y - a1.y;
+    const dbx = b2.x - b1.x, dby = b2.y - b1.y;
+    const denom = dax * dby - day * dbx;
+    const t = ((b1.x - a1.x) * dby - (b1.y - a1.y) * dbx) / denom;
+    return { x: a1.x + t * dax, y: a1.y + t * day };
   }
   return null;
 }
@@ -185,15 +196,16 @@ function ruleKeineTagUeberdeckung(s: EngineState): RuleViolation[] {
   const MIN_DIST = 26;
   const anchors: { kind: string; id: string; x: number; y: number }[] = [];
   for (const n of s.nodes) {
-    anchors.push({ kind: 'node-tag', id: n.id, x: n.x + (n.w ?? NODE_WIDTH) - 22, y: n.y + (n.h ?? NODE_HEIGHT) - 8 });
+    const p = n.tagPos ?? { x: n.x + (n.w ?? NODE_WIDTH) - 22, y: n.y + (n.h ?? NODE_HEIGHT) - 8 };
+    anchors.push({ kind: 'node-tag', id: n.id, x: p.x, y: p.y });
   }
   for (const e of s.edges) {
     const pts = e.pts;
     if (!pts || pts.length < 2) continue;
     const tip = pts[pts.length - 1];
-    const prev = pts[pts.length - 2];
-    const ang = Math.atan2(tip.y - prev.y, tip.x - prev.x);
-    anchors.push({ kind: 'edge-tag', id: e.id, x: tip.x - Math.cos(ang) * 18, y: tip.y - Math.sin(ang) * 18 });
+    // Finale deoverlapt position aus tagLayout.ts — identisch zum Renderer.
+    const p = e.tagPos ?? { x: tip.x - 24, y: tip.y };
+    anchors.push({ kind: 'edge-tag', id: e.id, x: p.x, y: p.y });
   }
   for (let i = 0; i < anchors.length; i++) {
     for (let j = i + 1; j < anchors.length; j++) {

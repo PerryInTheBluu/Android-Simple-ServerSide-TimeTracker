@@ -10,6 +10,7 @@ import CustomEdge from './CustomEdge';
 import BandNode, { bandColor } from './BandNode';
 import BlackboxNode from './BlackboxNode';
 import { computeBands } from './bands';
+import { layoutTags, desiredTagAnchors } from './tagLayout';
 
 // nodeTypes/edgeTypes gehören bewusst auf Modulebene, damit React Flow sie
 // nicht bei jedem Rendern als "neu" interpretiert.
@@ -111,7 +112,14 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
       bands: layoutBands.map((b) => ({ id: b.id, members: b.members, tags: b.tags })),
       blackboxes: blackboxes.map((b) => ({ id: b.id, title: b.title, count: b.count })),
       collapsed: collapsed.map((c) => ({ id: c.id, visibleMembers: c.visibleMembers, blackboxId: c.blackboxId })),
-      edges: edges.map((e) => ({ id: e.id, source: e.source, target: e.target, cyclic: Boolean((e.data as { cyclic?: boolean }).cyclic) })),
+      edges: edges.map((e) => ({
+        id: e.id,
+        source: e.source,
+        target: e.target,
+        cyclic: Boolean((e.data as { cyclic?: boolean }).cyclic),
+        pts: ((e.data as { pts?: { x: number; y: number }[] }).pts ?? []),
+        hops: ((e.data as { hops?: { x: number; y: number; r?: number }[] }).hops ?? []),
+      })),
       manualPos: effectiveManual,
       deletedIds: [...deletedIds],
       addedDeps,
@@ -296,7 +304,7 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
     return out;
   }, [selectedIds, activeIds]);
 
-  const nodes: Node[] = useMemo(() => {
+  const baseNodes: Node[] = useMemo(() => {
     const outCount: Record<string, number> = {};
     const inCount: Record<string, number> = {};
     for (const e of layoutEdges) {
@@ -458,7 +466,7 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
     return () => root.removeEventListener('pointerdown', onDown);
   }, [logAction]);
 
-  const edges = useMemo(() => {
+  const baseEdges = useMemo(() => {
     // Live-Kanten (an manuell verschobenen Todos) bekommen pro Source-Gruppe
     // versetzte Bend-X-Offsets, damit sie sich nicht eine Strecke teilen.
     const posOf = (id: string) => effectiveManual[id] ?? layoutNodes.find((n) => n.id === id)?.position ?? blackboxes.find((b) => b.id === id) ?? { x: 0, y: 0 };
@@ -565,15 +573,32 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
 
   // Sichtbare Nodes der aktiven Gruppe (fuer Fit-View)
   const groupNodeIds = useMemo(() => {
-    const visible = new Set(nodes.map((n) => n.id));
+    const visible = new Set(baseNodes.map((n) => n.id));
     if (activeGroup === 'singles') return singles.filter((id) => visible.has(id));
     if (activeGroup) {
       const b = allBandsInfo.find((x) => x.id === activeGroup);
       if (!b) return [];
       return [...b.members.filter((id) => visible.has(id)), ...(visible.has(activeGroup) ? [activeGroup] : [])];
     }
-    return nodes.map((n) => n.id);
-  }, [nodes, activeGroup, singles, allBandsInfo]);
+    return baseNodes.map((n) => n.id);
+  }, [baseNodes, activeGroup, singles, allBandsInfo]);
+
+  // Debug-Tags: Wunschpositionen + Deoverlap. Renderer und Rules-Engine
+  // verwenden dieselben finalen Positionen (data.tagPos).
+  const tagPositions = useMemo(() => {
+    const bandPositions = new Map(
+      baseNodes.filter((n) => n.type === 'band').map((n) => [n.id, n.position]),
+    );
+    return layoutTags(desiredTagAnchors(baseNodes, baseEdges, bandPositions));
+  }, [baseNodes, baseEdges]);
+  const nodes = useMemo(
+    () => baseNodes.map((n) => ({ ...n, data: { ...n.data, tagPos: tagPositions.get(`node:${n.id}`) } })),
+    [baseNodes, tagPositions],
+  );
+  const edges = useMemo(
+    () => baseEdges.map((e) => ({ ...e, data: { ...e.data, tagPos: tagPositions.get(`edge:${e.id}`) } })),
+    [baseEdges, tagPositions],
+  );
 
   // Rules-Engine: läuft bei jeder State-Änderung (durchgehend), meldet Violations
   // an window.__violations, __debugState und (im Debug-Modus) ans Debug-Panel.
@@ -592,6 +617,7 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
             x: n.position.x + (parent?.position.x ?? 0),
             y: n.position.y + (parent?.position.y ?? 0),
             tags: (n.data as { tags?: string[] }).tags ?? [],
+            tagPos: (n.data as { tagPos?: { x: number; y: number } }).tagPos,
           };
         }),
       bands: [
@@ -608,6 +634,7 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
         cyclic: Boolean((e.data as { cyclic?: boolean }).cyclic),
         pts: ((e.data as { pts?: { x: number; y: number }[] }).pts ?? []) as { x: number; y: number }[],
         hops: ((e.data as { hops?: { x: number; y: number }[] }).hops ?? []) as { x: number; y: number }[],
+        tagPos: (e.data as { tagPos?: { x: number; y: number } }).tagPos,
       })),
     };
     return checkRules(es);

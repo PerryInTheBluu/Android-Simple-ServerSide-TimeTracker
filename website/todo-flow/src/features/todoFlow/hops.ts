@@ -8,23 +8,37 @@
 // die Kante mit der lexikographisch groesseren id einen Hop am Schnittpunkt.
 // Endpunkt-Beruehrungen (T-Junctions) werden NICHT behandelt — die sind vom
 // Checker verboten. Zyklische Kanten werden uebersprungen.
+//
+// WICHTIG (Fix Roadmap Punkt 2): Jeder echte Schnitt bekommt einen Hop EXAKT
+// AUF der Kreuzung — kein Clamping der Position weg von der Kreuzung und kein
+// Auslassen bei kurzen Segmenten. Der Radius ist adaptiv:
+//   r = min(HOP_RADIUS, Abstand zum Segmentanfang, Abstand zum Segmentende)
+// damit der Bogen immer auf dem Segment passt. So erfuellt die Rules-Engine
+// (hop-bei-kreuzung, Toleranz 10 px) jede Kreuzung konstruktiv.
 
-import type { FlowPoint } from './types';
-
-export interface Hop {
-  x: number;
-  y: number;
-}
+import type { FlowPoint, Hop } from './types';
 
 export const HOP_RADIUS = 8;
+// Minimaler Radius — darunter waere der Bogen kaum sichtbar. Die Rules-Engine
+// akzeptiert Hops bis 10 px von der Kreuzung, also ist selbst ein winziger
+// Bogen an der exakten Position gueltig.
+const MIN_R = 1;
+
+export type { Hop } from './types';
 
 interface Seg {
   edge: string;
   cyclic: boolean;
+  idx: number; // Segment-Index innerhalb der Kante
   x1: number;
   y1: number;
   x2: number;
   y2: number;
+}
+
+interface PositionedHop extends Hop {
+  seg: number; // Segment-Index innerhalb der Kante (fuer Segment-lokales Merge)
+  t: number; // Abstand vom Segmentanfang
 }
 
 // Proper intersection: liefert den Schnittpunkt, wenn beide Segmente sich
@@ -41,26 +55,27 @@ function properIntersection(a: Seg, b: Seg): Hop | null {
   const u = ((b.x1 - a.x1) * d1y - (b.y1 - a.y1) * d1x) / denom;
   const EPS = 1e-6;
   if (t <= EPS || t >= 1 - EPS || u <= EPS || u >= 1 - EPS) return null;
-  return { x: a.x1 + t * d1x, y: a.y1 + t * d1y };
+  return { x: a.x1 + t * d1x, y: a.y1 + t * d1y, r: HOP_RADIUS };
 }
 
 // edgePts: Map edgeId -> effektive Punkte der gezeichneten Kante (mind. 2).
-// Rueckgabe: Map edgeId -> Hops auf dieser Kante.
+// Rueckgabe: Map edgeId -> Hops auf dieser Kante (Position exakt an Kreuzung,
+// Radius adaptiv an die Segmentlaenge).
 export function computeHops(
   edgePts: Map<string, { pts: FlowPoint[]; cyclic: boolean }>,
 ): Map<string, Hop[]> {
   const segs: Seg[] = [];
   for (const [id, e] of edgePts) {
     for (let i = 0; i < e.pts.length - 1; i++) {
-      segs.push({ edge: id, cyclic: e.cyclic, x1: e.pts[i].x, y1: e.pts[i].y, x2: e.pts[i + 1].x, y2: e.pts[i + 1].y });
+      segs.push({ edge: id, cyclic: e.cyclic, idx: i, x1: e.pts[i].x, y1: e.pts[i].y, x2: e.pts[i + 1].x, y2: e.pts[i + 1].y });
     }
   }
-  const hops = new Map<string, Hop[]>();
-  const addHop = (edge: string, p: Hop) => {
-    const arr = hops.get(edge) ?? [];
+  const positioned = new Map<string, PositionedHop[]>();
+  const addHop = (edge: string, h: PositionedHop) => {
+    const arr = positioned.get(edge) ?? [];
     // Duplikate (gleicher Schnittpunkt mehrfach) vermeiden
-    if (!arr.some((h) => Math.abs(h.x - p.x) < 1 && Math.abs(h.y - p.y) < 1)) arr.push(p);
-    hops.set(edge, arr);
+    if (!arr.some((q) => Math.abs(q.x - h.x) < 1 && Math.abs(q.y - h.y) < 1 && q.seg === h.seg)) arr.push(h);
+    positioned.set(edge, arr);
   };
   for (let i = 0; i < segs.length; i++) {
     for (let j = i + 1; j < segs.length; j++) {
@@ -70,34 +85,61 @@ export function computeHops(
       if (a.cyclic || b.cyclic) continue;
       const p = properIntersection(a, b);
       if (!p) continue;
-      // deterministisch: groessere id bekommt den Hop; Position wird auf dem
-      // Segment auf [r+2, len-r-2] geclampt, damit der Bogen nie ueber einen
-      // Bend hinausragt (jeder echte Schnitt bekommt so einen Hop — der Checker
-      // muss nie wegen "zu nah am Ende" ausnehmen).
+      // deterministisch: groessere id bekommt den Hop
       const winner = a.edge > b.edge ? a : b;
       const segLen = Math.hypot(winner.x2 - winner.x1, winner.y2 - winner.y1);
-      if (segLen < 2 * HOP_RADIUS + 4) continue; // Segment zu kurz fuer einen Bogen
       const ux = (winner.x2 - winner.x1) / segLen;
       const uy = (winner.y2 - winner.y1) / segLen;
-      const t = Math.max(HOP_RADIUS + 2, Math.min(segLen - HOP_RADIUS - 2, (p.x - winner.x1) * ux + (p.y - winner.y1) * uy));
-      addHop(winner.edge, { x: winner.x1 + t * ux, y: winner.y1 + t * uy });
+      const tCross = (p.x - winner.x1) * ux + (p.y - winner.y1) * uy;
+      // Adaptiver Radius: Bogen passt auf das Segment, Position bleibt exakt
+      // auf der Kreuzung (kein Clamping weg von der Kreuzung!).
+      const r = Math.max(MIN_R, Math.min(HOP_RADIUS, tCross, segLen - tCross));
+      addHop(winner.edge, { x: p.x, y: p.y, r, seg: winner.idx, t: tCross });
     }
   }
-  // Hops auf derselben Kante, die naeher als 2r+2 beieinander liegen, kollidieren
-  // (ihre Boegen wuerden sich ueberlappen) -> zu einem Hop in der Mitte mergen.
-  for (const [edge, arr] of hops) {
-    arr.sort((a, b) => a.x - b.x || a.y - b.y);
-    const merged: Hop[] = [];
+  // Kollisionsaufloesung NUR innerhalb desselben Segments: Hops auf
+  // verschiedenen Segmenten (z. B. um eine Ecke) duerfen nie mergeden — ihr
+  // Mittelpunkt lying ausserhalb beider Segmente waere vom Renderer nicht
+  // zeichbar. Innerhalb eines Segments: Erst Radien verkleinern, erst wenn
+  // das nicht mehr reicht (Abstand < 4 px), zu einem Hop in der Mitte mergen
+  // (Max. 2 px von beiden Kreuzungen entfernt -> Checker-Toleranzen eingehalten).
+  const hops = new Map<string, Hop[]>();
+  for (const [edge, arr] of positioned) {
+    const bySeg = new Map<number, PositionedHop[]>();
     for (const h of arr) {
-      const last = merged[merged.length - 1];
-      if (last && Math.hypot(h.x - last.x, h.y - last.y) < 2 * HOP_RADIUS + 2) {
-        last.x = (last.x + h.x) / 2;
-        last.y = (last.y + h.y) / 2;
-      } else {
-        merged.push({ ...h });
+      const list = bySeg.get(h.seg) ?? [];
+      list.push(h);
+      bySeg.set(h.seg, list);
+    }
+    const result: Hop[] = [];
+    for (const list of bySeg.values()) {
+      list.sort((a, b) => a.t - b.t);
+      for (let k = 0; k < list.length; k++) {
+        const h = list[k];
+        const next = list[k + 1];
+        if (next) {
+          const gap = next.t - h.t;
+          if (gap < 4) {
+            // Zu eng fuer zwei Boegen -> ein Hop in der Mitte (max. 2 px entfernt)
+            const mid: PositionedHop = {
+              x: (h.x + next.x) / 2,
+              y: (h.y + next.y) / 2,
+              r: Math.max(MIN_R, gap / 2 - 1),
+              seg: h.seg,
+              t: (h.t + next.t) / 2,
+            };
+            result.push(mid);
+            k++; // next ueberspringen
+            continue;
+          }
+          const maxR = Math.max(MIN_R, (gap - 2) / 2);
+          h.r = Math.min(h.r, maxR);
+          next.r = Math.min(next.r, maxR);
+        }
+        result.push({ x: h.x, y: h.y, r: h.r });
       }
     }
-    hops.set(edge, merged);
+    hops.set(edge, result);
   }
   return hops;
 }

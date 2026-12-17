@@ -9,7 +9,7 @@ import type { TodoNode } from './types';
 // React Flow clippt Kanten automatisch exakt an diesen Handle-Positionen,
 // also exakt am Boxrand — unabhängig von der Boxhöhe. Mehrere Handles
 // verhindern, dass sich Kanten am selben Punkt überlagern.
-function CustomNode({ id, data, selected }: NodeProps<TodoNode>) {
+function CustomNode({ id, data, selected, positionAbsoluteX, positionAbsoluteY }: NodeProps<TodoNode>) {
   const inCount = Math.max(1, data.inCount ?? 1);
   const outCount = Math.max(1, data.outCount ?? 1);
   // C2: ×-Button nur im Edit-Modus (Handler wird nur dann durchgereicht).
@@ -45,7 +45,22 @@ function CustomNode({ id, data, selected }: NodeProps<TodoNode>) {
           ))}
         </div>
       )}
-      {(data.showId as boolean) && <div className="todo-node-id">#{id}</div>}
+      {(data.showId as boolean) && (
+        <div
+          className="todo-node-id"
+          style={
+            data.tagPos
+              ? {
+                  left: data.tagPos.x - positionAbsoluteX,
+                  top: data.tagPos.y - positionAbsoluteY,
+                  transform: 'translate(-50%, -50%)',
+                }
+              : undefined
+          }
+        >
+          #{id}
+        </div>
+      )}
       {Array.from({ length: outCount }, (_, i) => (
         <Handle
           key={`out-${i}`}

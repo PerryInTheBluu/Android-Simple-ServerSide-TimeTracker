@@ -143,8 +143,10 @@ async function main() {
 
       for (const tc of cases) {
         const todos = tc.todos;
-        const n = todos.length;
-        const e = todos.reduce((s, t) => s + t.deps.length, 0);
+        // expectNodes/expectEdges aus dem Fall verwenden (defensive Faelle wie
+        // E3/E13 haben sanitize-Zahlen, nicht die rohen dep-Zahlen).
+        const n = tc.expectNodes ?? todos.length;
+        const e = tc.expectEdges ?? todos.reduce((s, t) => s + t.deps.length, 0);
 
         process.stdout.write(`  ${tc.name} (${tc.desc}) ... `);
 

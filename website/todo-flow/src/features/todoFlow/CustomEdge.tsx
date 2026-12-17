@@ -1,6 +1,6 @@
 import { EdgeLabelRenderer, type Edge, type EdgeProps } from '@xyflow/react';
 import type { FlowPoint, TodoEdgeData } from './types';
-import { HOP_RADIUS, type Hop } from './hops';
+import type { Hop } from './hops';
 
 type TodoEdge = Edge<TodoEdgeData, 'todoEdge'>;
 
@@ -70,7 +70,10 @@ function buildPath(
     // A4: innere Ecke an p1 runden (Radius ~8, gekuerzt auf halbe Segmentlaengen).
     // Erster/letzter Punkt bleiben exakt -> Clipping am Boxrand unberuehrt.
     let corner: { e1: FlowPoint; e2: FlowPoint; r: number; sweep: number } | null = null;
-    if (i < pts.length - 2) {
+    // Fix Roadmap Punkt 2: Segmente mit Hops bekommen KEINEN Corner-Arc —
+    // Hops haben Vorrang (Korrektheit vor Aesthetik), der Pfad laeuft dort
+    // gerade durch den Bend.
+    if (i < pts.length - 2 && segHops.length === 0) {
       const p2 = pts[i + 2];
       const nextLen = Math.hypot(p2.x - p1.x, p2.y - p1.y);
       const r = Math.min(CORNER_RADIUS, segLen / 2, nextLen / 2);
@@ -96,12 +99,13 @@ function buildPath(
       d += endCmd;
     } else {
       for (const h of segHops) {
-        // Teilstück -> Hop: bis E1, dann Halbkreis-Arc bis E2
+        // Teilstück -> Hop: bis E1, dann Halbkreis-Arc bis E2.
+        // Radius adaptiv aus den Hop-Daten (h.r), Position exakt an Kreuzung.
         const ux = (p1.x - p0.x) / (segLen || 1);
         const uy = (p1.y - p0.y) / (segLen || 1);
-        const e1 = { x: h.x - HOP_RADIUS * ux, y: h.y - HOP_RADIUS * uy };
-        const e2 = { x: h.x + HOP_RADIUS * ux, y: h.y + HOP_RADIUS * uy };
-        d += ` L${e1.x.toFixed(2)},${e1.y.toFixed(2)} A${HOP_RADIUS} ${HOP_RADIUS} 0 0 1 ${e2.x.toFixed(2)},${e2.y.toFixed(2)}`;
+        const e1 = { x: h.x - h.r * ux, y: h.y - h.r * uy };
+        const e2 = { x: h.x + h.r * ux, y: h.y + h.r * uy };
+        d += ` L${e1.x.toFixed(2)},${e1.y.toFixed(2)} A${h.r} ${h.r} 0 0 1 ${e2.x.toFixed(2)},${e2.y.toFixed(2)}`;
       }
       d += endCmd;
     }
@@ -160,20 +164,26 @@ function CustomEdge(props: EdgeProps<TodoEdge>) {
           </div>
         </EdgeLabelRenderer>
       )}
-      {(data?.showId as boolean) && (
-        <EdgeLabelRenderer>
-          <div
-            className="todo-edge-id"
-            style={{
-              position: 'absolute',
-              // Tag neben die Pfeilspitze (etwas hinter der Spitze entgegen der Laufrichtung)
-              transform: `translate(-50%, -50%) translate(${endX - Math.cos(angle) * 18}px, ${endY - Math.sin(angle) * 18}px)`,
-            }}
-          >
-            {props.id}
-          </div>
-        </EdgeLabelRenderer>
-      )}
+      {(data?.showId as boolean) && (() => {
+        // Finale deoverlapt position aus tagLayout.ts (absolut).
+        // Fallback: links neben der Pfeilspitze.
+        const tagPos = data?.tagPos as FlowPoint | undefined;
+        const tagX = tagPos?.x ?? endX - 24;
+        const tagY = tagPos?.y ?? endY;
+        return (
+          <EdgeLabelRenderer>
+            <div
+              className="todo-edge-id"
+              style={{
+                position: 'absolute',
+                transform: `translate(-50%, -50%) translate(${tagX}px, ${tagY}px)`,
+              }}
+            >
+              {props.id}
+            </div>
+          </EdgeLabelRenderer>
+        );
+      })()}
     </>
   );
 }
