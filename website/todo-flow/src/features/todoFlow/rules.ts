@@ -63,6 +63,26 @@ function segsCross(
   return null;
 }
 
+// Segment ∩ Rechteck als t-Intervall [t0,t1] auf dem Segment (0=start, 1=ende).
+function segRectInterval(
+  x1: number, y1: number, x2: number, y2: number,
+  r: { x1: number; y1: number; x2: number; y2: number },
+): [number, number] | null {
+  const dx = x2 - x1, dy = y2 - y1;
+  let t0 = 0, t1 = 1;
+  const p = [-dx, dx, -dy, dy];
+  const q = [x1 - r.x1, r.x2 - x1, y1 - r.y1, r.y2 - y1];
+  for (let i = 0; i < 4; i++) {
+    if (p[i] === 0) { if (q[i] < 0) return null; }
+    else {
+      const t = q[i] / p[i];
+      if (p[i] < 0) { if (t > t1) return null; if (t > t0) t0 = t; }
+      else { if (t < t0) return null; if (t < t1) t1 = t; }
+    }
+  }
+  return [t0, t1];
+}
+
 // --- Regeln ---
 
 // „nur Pfeil": jede Kante muss ein gerichteter Pfeil out->in sein — kein
@@ -117,7 +137,41 @@ function ruleHopBeiKreuzung(s: EngineState): RuleViolation[] {
   return out;
 }
 
-export const ALL_RULES = [ruleNurPfeil, ruleKeineKanteDurchKarte, ruleHopBeiKreuzung];
+// „nur Strichstart und Pfeilspitze": Nur Anfang (Strichstart am Source) und
+// Ende (Pfeilspitze am Target) eines Pfeils dürfen dessen Boxen berühren.
+// Jeglicher weiterer Kontakt mit einer Box — punktuell, seitlich anliegend
+// (kollinear) oder durchquerend — ist ein Verstoß.
+function ruleNurStrichstartUndPfeilspitze(s: EngineState): RuleViolation[] {
+  const out: RuleViolation[] = [];
+  const EPS = 2.5; // px Toleranz am Boxrand (Handle-Mitte sitzt leicht außerhalb)
+  const boxes = s.nodes.map((n) => ({ id: n.id, x1: n.x, y1: n.y, x2: n.x + (n.w ?? NODE_WIDTH), y2: n.y + (n.h ?? NODE_HEIGHT) }));
+  for (const e of s.edges) {
+    if (e.cyclic) continue;
+    const last = e.pts.length - 1;
+    for (let i = 0; i < last; i++) {
+      const a = e.pts[i], b = e.pts[i + 1];
+      for (const bx of boxes) {
+        const iv = segRectInterval(a.x, a.y, b.x, b.y, bx);
+        if (!iv) continue;
+        const [t0, t1] = iv;
+        const segLen = Math.max(1, Math.hypot(b.x - a.x, b.y - a.y));
+        const dist0 = t0 * segLen; // px vom Segmentanfang
+        const dist1 = (1 - t1) * segLen; // px vom Segmentende
+        const lenPx = (t1 - t0) * segLen; // Kontaktlänge in px
+        // Erlaubt: punktueller Kontakt (<= EPS px) am Strichstart (erstes Segment,
+        // Source-Box) oder an der Pfeilspitze (letztes Segment, Target-Box).
+        const isStartTouch = bx.id === e.source && i === 0 && dist0 <= EPS && lenPx <= EPS;
+        const isEndTouch = bx.id === e.target && i === last - 1 && dist1 <= EPS && lenPx <= EPS;
+        if (isStartTouch || isEndTouch) continue;
+        const kind = t1 - t0 > 1e-6 ? 'liegt an / durchquert' : 'berührt punktuell';
+        out.push({ rule: 'nur-strichstart-und-pfeilspitze', detail: `${e.id} Segment ${i} ${kind} Box ${bx.id}` });
+      }
+    }
+  }
+  return out;
+}
+
+export const ALL_RULES = [ruleNurPfeil, ruleNurStrichstartUndPfeilspitze, ruleKeineKanteDurchKarte, ruleHopBeiKreuzung];
 
 export function checkRules(s: EngineState): RuleViolation[] {
   return ALL_RULES.flatMap((r) => r(s));
