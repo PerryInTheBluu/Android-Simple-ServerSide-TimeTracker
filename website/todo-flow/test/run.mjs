@@ -98,7 +98,9 @@ async function runScenarios(browser, exec, load, screenshot) {
     c.failures.filter((f) => !f.startsWith('edge b->a') && !f.startsWith('edge a->b')).length === 0 && c.cycleLabels >= 1 && dashed >= 1,
     `cycleLabels=${c.cycleLabels}, dashedEdges=${dashed}, failures=[${c.failures.join('; ')}]`);
 
-  const errs = await exec(`return window.__errors`);
+  // "ResizeObserver loop completed with undelivered notifications" ist ein
+  // harmloser Chromium-Hinweis (React Flow ResizeObserver), kein App-Fehler.
+  const errs = (await exec(`return window.__errors`)).filter((e) => !String(e).includes('ResizeObserver loop'));
   report(browser, 'keine JS-Fehler (window.onerror)', Array.isArray(errs) && errs.length === 0, JSON.stringify(errs));
 }
 
@@ -147,6 +149,55 @@ async function runEdgeCases(browser, exec, load, screenshot, liveSupported) {
   }
 }
 
+// ---------- B2: Bänder ----------
+async function runBandTests(browser, exec, load, screenshot, reload) {
+  console.log(`\n=== ${browser} BÄNDER (B2) ===`);
+  // B2a: zwei Bänder, deps zwischen Bändern — Box wächst mit, keine Überlappung,
+  // Kanten kreuzen Band-Grenzen (segHitsRect ignoriert Band-Nodes).
+  await load(SCENARIOS.bands.todos, SCENARIOS.bands.expectNodes, SCENARIOS.bands.expectEdges);
+  let c = await exec(`return (${CHECK_SRC})(${JSON.stringify({ expectNodes: SCENARIOS.bands.expectNodes, expectEdges: SCENARIOS.bands.expectEdges, expectBands: SCENARIOS.bands.expectBands })})`);
+  report(browser, 'B2a Bänder: Box umschließt Mitglieder, keine Band-Überlappung, Kanten kreuzen Grenzen',
+    c.failures.length === 0 && c.metrics.bands === 2,
+    `bands=${c.metrics.bands}, failures=[${c.failures.slice(0, 5).join('; ')}]`);
+  await screenshot(`${browser}-b2-bands.png`);
+
+  // B2b: großes Band (8er-Kette) + kleines Band mit Quer-deps dazwischen.
+  // reload: nach Szenario-Wechsel kann React Flow kurzzeitig Ghost-Nodes
+  // behalten — frische Page macht den Check deterministisch.
+  if (reload) await reload();
+  await load(SCENARIOS.bandBig.todos, SCENARIOS.bandBig.expectNodes, SCENARIOS.bandBig.expectEdges);
+  c = await exec(`return (${CHECK_SRC})(${JSON.stringify({ expectNodes: SCENARIOS.bandBig.expectNodes, expectEdges: SCENARIOS.bandBig.expectEdges, expectBands: SCENARIOS.bandBig.expectBands })})`);
+  report(browser, 'B2b große Bänder via deps zwischen Bändern: Box wächst mit, keine Überlappung',
+    c.failures.length === 0 && c.metrics.bands === 2,
+    `bands=${c.metrics.bands}, overlapPairs=${c.metrics.overlappingSegmentPairs}, failures=[${c.failures.slice(0, 5).join('; ')}]`);
+  await screenshot(`${browser}-b2-big.png`);
+
+  // B2c: Band-Zuordnung ändert sich zur Laufzeit -> Re-Layout (a3 wechselt von
+  // Backend zu Frontend; Band-Boxen passen sich an, Mitglieder drin).
+  const moved = SCENARIOS.bands.todos.map((t) => (t.id === 'a3' ? { ...t, band: 'Frontend' } : t));
+  await load(moved, SCENARIOS.bands.expectNodes, SCENARIOS.bands.expectEdges);
+  c = await exec(`return (${CHECK_SRC})(${JSON.stringify({
+    expectNodes: SCENARIOS.bands.expectNodes,
+    expectEdges: SCENARIOS.bands.expectEdges,
+    expectBands: [
+      { name: 'Backend', members: ['a1', 'a2'] },
+      { name: 'Frontend', members: ['b1', 'b2', 'b3', 'a3'] },
+    ],
+  })})`);
+  report(browser, 'B2c Band-Wechsel zur Laufzeit: Re-Layout, a3 in Frontend-Box, keine Reste',
+    c.failures.length === 0 && c.metrics.bands === 2,
+    `bands=${c.metrics.bands}, failures=[${c.failures.slice(0, 5).join('; ')}]`);
+
+  // B2d: Band entfernen (alle ohne band) -> keine Band-Boxen mehr
+  if (reload) await reload();
+  const noBands = SCENARIOS.bands.todos.map((t) => { const { band, ...rest } = t; return rest; });
+  await load(noBands, 7, SCENARIOS.bands.expectEdges);
+  c = await exec(`return (${CHECK_SRC})(${JSON.stringify({ expectNodes: 7, expectEdges: SCENARIOS.bands.expectEdges })})`);
+  report(browser, 'B2d alle Bänder entfernt: keine Band-Boxen mehr, Graph intakt',
+    c.failures.length === 0 && c.metrics.bands === 0,
+    `bands=${c.metrics.bands}, failures=[${c.failures.slice(0, 4).join('; ')}]`);
+}
+
 // ---------- Chromium via puppeteer-core ----------
 async function runChromium() {
   const puppeteer = (await import('puppeteer-core')).default;
@@ -174,6 +225,17 @@ async function runChromium() {
   await runEdgeCases('chromium', wrappedExec, load, async (name) => {
     await page.screenshot({ path: path.join(SHOTS, name) });
   }, true);
+  // Frische Page vor den Band-Tests: nach den 120-Todo-Szenarien ist der
+  // Renderer-Speicher voll — Reload gibt der JS-Heap frei und vermeidet
+  // einen Target-Crash mitten in der Band-Sektion.
+  await page.goto(BASE, { waitUntil: 'networkidle0', timeout: 60000 });
+  await page.waitForSelector('.react-flow__node', { timeout: 30000 });
+  await runBandTests('chromium', wrappedExec, load, async (name) => {
+    await page.screenshot({ path: path.join(SHOTS, name) });
+  }, async () => {
+    await page.goto(BASE, { waitUntil: 'networkidle0', timeout: 60000 });
+    await page.waitForSelector('.react-flow__node', { timeout: 30000 });
+  });
 
   // D1: Demo v2 — echtes Click+Drag per CDP-Maus (trusted events)
   // Seite frisch laden, damit der Viewport-Zustand der vorherigen Szenarien nicht stört
@@ -449,6 +511,7 @@ async function runFirefox() {
     };
     await runScenarios('firefox', exec, load, screenshot);
     await runEdgeCases('firefox', exec, load, screenshot, false);
+    await runBandTests('firefox', exec, load, screenshot); // firefox load() lädt ohnehin frisch
     await m.send('WebDriver:DeleteSession', {});
     socket.end();
   } finally {

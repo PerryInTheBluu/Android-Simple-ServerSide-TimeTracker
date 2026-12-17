@@ -6,10 +6,14 @@
 // alle geometrischen Anforderungen. opts: { expectNodes, expectEdges, isolatedIds }
 export const CHECK_SRC = `function checkGraph(opts) {
   const EPS = 1.5;
-  const nodes = [...document.querySelectorAll('.react-flow__node')].map(el => {
+  const allNodes = [...document.querySelectorAll('.react-flow__node')].map(el => {
     const m = /translate\\(([-\\d.]+)px,\\s*([-\\d.]+)px\\)/.exec(el.style.transform || '');
     return { id: el.dataset.id, x: m ? parseFloat(m[1]) : NaN, y: m ? parseFloat(m[2]) : NaN, w: el.offsetWidth, h: el.offsetHeight };
   });
+  // B2: Band-Boxen (node id "band:<name>") sind eigene Nodes: sie duerfen von
+  // Kanten durchkreuzt werden und ueberlappen gewollt mit ihren Kindern.
+  const bandNodes = allNodes.filter(n => n.id.indexOf('band:') === 0);
+  const nodes = allNodes.filter(n => n.id.indexOf('band:') !== 0);
   const edges = [...document.querySelectorAll('.react-flow__edge')].map(el => {
     const p = el.querySelector('path.react-flow__edge-path');
     const d = p.getAttribute('d');
@@ -35,7 +39,7 @@ export const CHECK_SRC = `function checkGraph(opts) {
     return { id: el.dataset.id, d, pts, hops: hopCenters, hopPtCoords, curved: d.indexOf('C') !== -1, marker: p.getAttribute('marker-end'), style, cyclic: style.indexOf('dasharray') !== -1 };
   });
   const failures = [];
-  const metrics = { nodes: nodes.length, edges: edges.length };
+  const metrics = { nodes: nodes.length, bands: bandNodes.length, edges: edges.length };
   const box = n => ({ x1: n.x, y1: n.y, x2: n.x + n.w, y2: n.y + n.h });
   function segHitsRect(x1, y1, x2, y2, b, eps) {
     const r = { x1: b.x1 + eps, y1: b.y1 + eps, x2: b.x2 - eps, y2: b.y2 - eps };
@@ -84,6 +88,29 @@ export const CHECK_SRC = `function checkGraph(opts) {
     if (a.x1 < b.x2 - EPS && b.x1 < a.x2 - EPS && a.y1 < b.y2 - EPS && b.y1 < a.y2 - EPS)
       failures.push('nodes overlap: ' + nodes[i].id + ' & ' + nodes[j].id);
   }
+  }
+  // B2: Band-Prüfungen — jedes erwartete Band existiert als Box, umschließt
+  // alle Mitglieder, und Band-Boxen überlappen sich nicht untereinander.
+  // (Kanten duerfen Band-Grenzen kreuzen: segHitsRect/onAnyBorder laufen oben
+  // nur über Todo-Nodes, nicht über bandNodes.)
+  if (opts.expectBands) {
+    for (const b of opts.expectBands) {
+      const bn = bandNodes.find(n => n.id === 'band:' + b.name);
+      if (!bn) { failures.push('band missing: ' + b.name); continue; }
+      const bb = box(bn);
+      for (const mid of b.members) {
+        const mn = nodes.find(n => n.id === mid);
+        if (!mn) { failures.push('band member missing: ' + mid); continue; }
+        const mb = box(mn);
+        if (mb.x1 < bb.x1 - EPS || mb.y1 < bb.y1 - EPS || mb.x2 > bb.x2 + EPS || mb.y2 > bb.y2 + EPS)
+          failures.push('band ' + b.name + ' does not contain ' + mid);
+      }
+    }
+    for (let i = 0; i < bandNodes.length; i++) for (let j = i + 1; j < bandNodes.length; j++) {
+      const a = box(bandNodes[i]), b2 = box(bandNodes[j]);
+      if (a.x1 < b2.x2 - EPS && b2.x1 < a.x2 - EPS && a.y1 < b2.y2 - EPS && b2.y1 < a.y2 - EPS)
+        failures.push('bands overlap: ' + bandNodes[i].id + ' & ' + bandNodes[j].id);
+    }
   }
   const segs = [];
   // Zyklus-Kanten (gestrichelt) sind als solche markiert und werden bei den
@@ -208,7 +235,9 @@ export const CHECK_SRC = `function checkGraph(opts) {
     }
   }
   if (opts.expectEdges !== undefined && edges.length !== opts.expectEdges) failures.push('edge count ' + edges.length + ' != ' + opts.expectEdges);
-  if (opts.expectNodes !== undefined && nodes.length !== opts.expectNodes) failures.push('node count ' + nodes.length + ' != ' + opts.expectNodes);
+  // B2: expectNodes zaehlt ALLE Nodes inkl. Band-Boxen (SET_AND_WAIT wartet
+  // ebenfalls auf .react-flow__node gesamt).
+  if (opts.expectNodes !== undefined && allNodes.length !== opts.expectNodes) failures.push('node count ' + allNodes.length + ' != ' + opts.expectNodes);
   return {
     failures,
     metrics,
@@ -306,6 +335,46 @@ export const SCENARIOS = {
     ],
     expectNodes: 3,
     expectEdges: 3,
+  },
+  // B2: Zwei Bänder mit Abhängigkeiten zwischen den Bändern (Kanten kreuzen
+  // Band-Grenzen) + ein Todo ohne Band.
+  bands: {
+    todos: [
+      { id: 'a1', title: 'A1 Konzept', done: true, deps: [], band: 'Backend' },
+      { id: 'a2', title: 'A2 API', done: false, deps: ['a1'], band: 'Backend' },
+      { id: 'a3', title: 'A3 DB', done: false, deps: ['a2'], band: 'Backend' },
+      { id: 'b1', title: 'B1 UI (braucht A3)', done: false, deps: ['a3'], band: 'Frontend' },
+      { id: 'b2', title: 'B2 Styles', done: false, deps: ['b1'], band: 'Frontend' },
+      { id: 'b3', title: 'B3 Test (braucht B2+A1)', done: false, deps: ['b2', 'a1'], band: 'Frontend' },
+      { id: 'x', title: 'X ohne Band', done: false, deps: [] },
+    ],
+    expectNodes: 9, // 7 Todos + 2 Band-Boxen
+    expectEdges: 6, // a2<-a1, a3<-a2, b1<-a3, b2<-b1, b3<-b2, b3<-a1
+    expectBands: [
+      { name: 'Backend', members: ['a1', 'a2', 'a3'] },
+      { name: 'Frontend', members: ['b1', 'b2', 'b3'] },
+    ],
+  },
+  // B2: Großes Band (8er-Kette) + kleines Band (4er-Kette), dazwischen deps —
+  // Band-Box muss mitwachsen, keine Überlappung, Kanten kreuzen Grenzen.
+  bandBig: {
+    todos: [
+      ...Array.from({ length: 8 }, (_, i) => ({
+        id: `g${i}`, title: `G${i}`, done: i < 2, deps: i > 0 ? [`g${i - 1}`] : [], band: 'Groß',
+      })),
+      ...Array.from({ length: 4 }, (_, i) => ({
+        id: `k${i}`, title: `K${i}`, done: false,
+        deps: i === 0 ? ['g7'] : i === 1 ? ['k0', 'g3'] : [`k${i - 1}`],
+        band: 'Klein',
+      })),
+      { id: 'f', title: 'F frei', done: false, deps: ['g1'] },
+    ],
+    expectNodes: 13 + 2, // 13 Todos (8 G + 4 K + F) + 2 Band-Boxen
+    expectEdges: 7 + 5 + 1, // G-Kette 7, K: g7/k0,g3/k1,k2/k3 = 5, F = 1
+    expectBands: [
+      { name: 'Groß', members: ['g0', 'g1', 'g2', 'g3', 'g4', 'g5', 'g6', 'g7'] },
+      { name: 'Klein', members: ['k0', 'k1', 'k2', 'k3'] },
+    ],
   },
 };
 

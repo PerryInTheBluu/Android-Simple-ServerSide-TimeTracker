@@ -6,14 +6,23 @@ import { useElkLayout } from './useElkLayout';
 import { computeHops } from './hops';
 import CustomNode from './CustomNode';
 import CustomEdge from './CustomEdge';
+import BandNode, { bandColor } from './BandNode';
 
 // nodeTypes/edgeTypes gehören bewusst auf Modulebene, damit React Flow sie
 // nicht bei jedem Rendern als "neu" interpretiert.
-const nodeTypes = { todo: CustomNode };
+const nodeTypes = { todo: CustomNode, band: BandNode };
 const edgeTypes = { todoEdge: CustomEdge };
 
 interface ManualPos {
   [id: string]: { x: number; y: number };
+}
+
+// B2: Kontextmenü-Zustand — todoId null = Menü auf leerem Canvas (Pane).
+interface MenuState {
+  x: number;
+  y: number;
+  todoId: string | null;
+  newBand: boolean;
 }
 
 // Das komplette Diagramm: nimmt Todos entgegen, berechnet das Layout
@@ -22,7 +31,7 @@ interface ManualPos {
 // Manuell verschobene Positionen werden gemerkt und überleben Re-Layouts;
 // Kanten an verschobenen Todos routen live über die Handle-Positionen.
 // "Auto-Layout" löscht alle manuellen Positionen.
-export default function TodoFlowGraph({ todos, draggable = false, onDraggingChange }: { todos: TodoItem[]; draggable?: boolean; onDraggingChange?: (d: boolean) => void }) {
+export default function TodoFlowGraph({ todos, draggable = false, onDraggingChange, bands = [], onAssignBand, onCreateBand }: { todos: TodoItem[]; draggable?: boolean; onDraggingChange?: (d: boolean) => void; bands?: string[]; onAssignBand?: (todoId: string, band: string | null) => void; onCreateBand?: (name: string) => void }) {
   // C1: Dep-Overlay — manuell hinzugefügte/ entfernte Kanten liegen lokal im
   // Graph (added/removed als "source->target") und werden über die Todos gelegt,
   // bevor das Layout berechnet wird. Zyklus-Kanten werden vom Layout wie
@@ -50,8 +59,17 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
     }
     return out;
   }, [todos, addedDeps, removedDeps, deletedIds]);
-  const { nodes: layoutNodes, edges: layoutEdges, ready } = useElkLayout(todosForLayout);
+  const { nodes: layoutNodes, edges: layoutEdges, bands: layoutBands, ready } = useElkLayout(todosForLayout);
   const [manualPos, setManualPos] = useState<ManualPos>({});
+  const [menu, setMenu] = useState<MenuState | null>(null);
+  const [menuBandInput, setMenuBandInput] = useState('');
+
+  // B2: Alle Band-Namen = explizite Liste + in Todos vergebene (Union).
+  const allBands = useMemo(() => {
+    const s = new Set<string>(bands);
+    for (const t of todos) if (t.band) s.add(t.band);
+    return [...s];
+  }, [bands, todos]);
 
   // Verwaiste manuelle Positionen (Todo gelöscht) verwerfen.
   const activeIds = useMemo(() => new Set(todosForLayout.map((t) => t.id)), [todosForLayout]);
@@ -128,9 +146,23 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
       outCount[e.source] = (outCount[e.source] ?? 0) + 1;
       inCount[e.target] = (inCount[e.target] ?? 0) + 1;
     }
-    return layoutNodes.map((n) => ({
+    // B2: Band-Nodes zuerst in den Array (niedriger zIndex), damit die
+    // Todo-Child-Nodes darüber gerendert werden.
+    const bandNodes: Node[] = layoutBands.map((b) => ({
+      id: b.id,
+      type: 'band',
+      position: { x: b.x, y: b.y },
+      width: b.width,
+      height: b.height,
+      zIndex: 0,
+      draggable: false,
+      selectable: false,
+      data: { name: b.name, color: bandColor(b.name), count: todos.filter((t) => t.band === b.name).length },
+    }));
+    const todoNodes: Node[] = layoutNodes.map((n) => ({
       ...n,
       position: effectiveManual[n.id] ?? n.position,
+      zIndex: 1,
       draggable,
       data: {
         ...n.data,
@@ -139,7 +171,8 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
         onRequestDelete: draggable ? deleteTodos : undefined,
       },
     }));
-  }, [layoutNodes, effectiveManual, draggable, layoutEdges, deleteTodos]);
+    return [...bandNodes, ...todoNodes];
+  }, [layoutNodes, layoutBands, effectiveManual, draggable, layoutEdges, todos, deleteTodos]);
 
   // C2: Delete/Backspace löscht die selektierten Todos (B1-Rubber-Band);
   // nur im Edit-Modus und nie während der Eingabe in einem Textfeld.
@@ -323,9 +356,98 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
 
   const graphRootRef = useRef<HTMLDivElement>(null);
 
+  // B2: Kontextmenü — Rechtsklick auf Todo: Band zuweisen/entfernen;
+  // Rechtsklick auf leerem Canvas: neues Band anlegen.
+  const openNodeMenu = (event: React.MouseEvent, node: Node) => {
+    event.preventDefault();
+    setMenu({ x: event.clientX, y: event.clientY, todoId: node.id, newBand: false });
+    setMenuBandInput('');
+  };
+  const openPaneMenu = (event: MouseEvent | React.MouseEvent) => {
+    event.preventDefault();
+    setMenu({ x: event.clientX, y: event.clientY, todoId: null, newBand: false });
+    setMenuBandInput('');
+  };
+  const closeMenu = () => { setMenu(null); setMenuBandInput(''); };
+  const submitNewBand = () => {
+    const name = menuBandInput.trim();
+    if (!name || !menu) return;
+    onCreateBand?.(name);
+    if (menu.todoId) onAssignBand?.(menu.todoId, name);
+    closeMenu();
+  };
+
+  const menuTodoBand = menu?.todoId ? todos.find((t) => t.id === menu.todoId)?.band ?? null : null;
+
   return (
     <div className="todo-flow-graph" ref={graphRootRef}>
       {!ready && <div className="todo-flow-loading">Layout wird berechnet…</div>}
+      {menu && (
+        <div
+          className="todo-flow-menu"
+          style={{ left: menu.x, top: menu.y }}
+          onClick={(e) => e.stopPropagation()}
+          onContextMenu={(e) => e.preventDefault()}
+        >
+          {menu.todoId ? (
+            <>
+              <div className="todo-flow-menu-title">Band zuweisen</div>
+              {allBands.length === 0 && <div className="todo-flow-menu-title">Noch keine Bänder</div>}
+              {allBands.map((b) => (
+                <button
+                  key={b}
+                  className={`todo-flow-menu-item${menuTodoBand === b ? ' active' : ''}`}
+                  onClick={() => { onAssignBand?.(menu.todoId!, b); closeMenu(); }}
+                >
+                  {b}
+                </button>
+              ))}
+              {menuTodoBand && (
+                <button
+                  className="todo-flow-menu-item"
+                  onClick={() => { onAssignBand?.(menu.todoId!, null); closeMenu(); }}
+                >
+                  Band entfernen
+                </button>
+              )}
+              <button
+                className="todo-flow-menu-item"
+                onClick={() => setMenu({ ...menu, newBand: true })}
+              >
+                Neues Band…
+              </button>
+            </>
+          ) : null}
+          {menu.todoId && menu.newBand && (
+            <>
+              <div className="todo-flow-menu-title">Neues Band</div>
+              <input
+                className="todo-flow-menu-input"
+                autoFocus
+                placeholder="Band-Name"
+                value={menuBandInput}
+                onChange={(e) => setMenuBandInput(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter') submitNewBand(); if (e.key === 'Escape') closeMenu(); }}
+              />
+              <button className="todo-flow-menu-item" onClick={submitNewBand}>Anlegen</button>
+            </>
+          )}
+          {!menu.todoId && (
+            <>
+              <div className="todo-flow-menu-title">Band</div>
+              <input
+                className="todo-flow-menu-input"
+                autoFocus
+                placeholder="Neues Band-Name"
+                value={menuBandInput}
+                onChange={(e) => setMenuBandInput(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter') submitNewBand(); if (e.key === 'Escape') closeMenu(); }}
+              />
+              <button className="todo-flow-menu-item" onClick={submitNewBand}>Neues Band anlegen</button>
+            </>
+          )}
+        </div>
+      )}
       {draggable && Object.keys(effectiveManual).length > 0 && (
         <button className="demo-btn auto-layout-btn" onClick={() => setManualPos({})}>
           Auto-Layout ({Object.keys(effectiveManual).length} manuell verschoben)
@@ -343,6 +465,10 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
         />
       )}
       <ReactFlow
+        // B2: Wechselt die Band-Struktur (parentId der Nodes), remountet die
+        // Flow-Komponente — sonst bleibt bei Removed-Parent eine Ghost-Node
+        // im DOM hängen.
+        key={layoutBands.map((b) => b.name).join('|')}
         nodes={nodes}
         edges={edges}
         nodeTypes={nodeTypes}
@@ -353,6 +479,10 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
         onEdgeClick={draggable ? onEdgeClick : undefined}
         onNodeMouseEnter={(_e, node) => setHoveredId(node.id)}
         onNodeMouseLeave={() => setHoveredId(null)}
+        onNodeContextMenu={openNodeMenu}
+        onPaneContextMenu={openPaneMenu}
+        onPaneClick={closeMenu}
+        onNodeClick={closeMenu}
         fitView
         nodesDraggable={draggable}
         nodesConnectable={draggable}

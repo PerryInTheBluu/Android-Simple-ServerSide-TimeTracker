@@ -26,6 +26,16 @@ export default function App() {
   const [seed, setSeed] = useState<number | null>(readHashSeed);
   const [v2, setV2] = useState(false);
   const [dragging, setDragging] = useState(false);
+  // B2: Explizite Band-Liste (erlaubt auch leere Bänder; die Todos tragen
+  // den Band-Namen im Feld `band`).
+  const [bands, setBands] = useState<string[]>([]);
+
+  const assignBand = (todoId: string, band: string | null) => {
+    setTodos((ts) => ts.map((t) => (t.id === todoId ? { ...t, band: band ?? undefined } : t)));
+  };
+  const createBand = (name: string) => {
+    setBands((bs) => (bs.includes(name) ? bs : [...bs, name]));
+  };
 
   // Test-Hook: erlaubt Headless-Tests, die Todo-Liste zur Laufzeit zu wechseln.
   // Polling statt direktem Setter-Aufruf, damit es auch in Firefox/Marionette
@@ -100,7 +110,7 @@ export default function App() {
         }}
       />
       <main className="app-main">
-        <TodoFlowGraph todos={todos} draggable={v2} onDraggingChange={setDragging} />
+        <TodoFlowGraph todos={todos} draggable={v2} onDraggingChange={setDragging} bands={bands} onAssignBand={assignBand} onCreateBand={createBand} />
       </main>
     </div>
   );
