@@ -32,6 +32,9 @@ export interface TodoNodeData {
   // auch an den Boxrändern nicht denselben Punkt teilen müssen.
   inCount?: number;
   outCount?: number;
+  // A3: Hover-Highlight — 'self' = gehoverte Box, 'prereq' = direktes
+  // Prerequisite (muss zuerst erledigt sein), 'dependent' = direkt abhaengig
+  highlight?: 'self' | 'prereq' | 'dependent';
   [key: string]: unknown;
 }
 

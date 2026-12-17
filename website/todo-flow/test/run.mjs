@@ -211,6 +211,26 @@ async function runChromium() {
   } else {
     report('chromium', 'D2 v2 Auto-Layout-Button setzt manuelle Positionen zurück', false, 'Button nicht gefunden');
   }
+  // D3: A3 Hover-Highlight — Maus ueber Node b (a->b->c, a->d): prereq={a}, dependent={c}
+  const nodeB = await page.$('.react-flow__node[data-id="b"]');
+  const bbB = await nodeB.boundingBox();
+  await page.mouse.move(bbB.x + bbB.width / 2, bbB.y + bbB.height / 2);
+  await new Promise((r) => setTimeout(r, 400));
+  const hl = await wrappedExec(`return (() => {
+    const q = (cls) => Array.from(document.querySelectorAll('.react-flow__node.' + cls)).map(n => n.dataset.id);
+    return JSON.stringify({ self: q('hl-self'), prereq: q('hl-prereq'), dependent: q('hl-dependent') });
+  })()`);
+  const hlParsed = JSON.parse(hl);
+  const hlOk = hlParsed.self.length === 1 && hlParsed.self[0] === 'b'
+    && hlParsed.prereq.length === 1 && hlParsed.prereq[0] === 'a'
+    && hlParsed.dependent.length === 1 && hlParsed.dependent[0] === 'c';
+  report('chromium', 'D3 A3 Hover-Highlight: prereq gruen (a), dependent rot (c), nur direkte Nachbarn',
+    hlOk, `self=${JSON.stringify(hlParsed.self)} prereq=${JSON.stringify(hlParsed.prereq)} dependent=${JSON.stringify(hlParsed.dependent)}`);
+  // Maus weg -> kein Highlight mehr
+  await page.mouse.move(30, 700);
+  await new Promise((r) => setTimeout(r, 300));
+  const hlAfter = await wrappedExec(`return document.querySelectorAll('.react-flow__node[class*="hl-"]').length`);
+  report('chromium', 'D3b Hover weg: keine Highlight-Klassen mehr', hlAfter === 0, `hl-count=${hlAfter}`);
   await wrappedExec(`window.__setV2(false); return 1`);
   await browser.close();
 }

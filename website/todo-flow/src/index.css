@@ -85,6 +85,22 @@ body,
   text-decoration: line-through;
 }
 
+/* A3: Hover-Highlight — nur Boxen, nie Pfeile. Dezente Flaeche + farbiger Rand. */
+.todo-node.hl-self {
+  border-color: #8ab661;
+  box-shadow: 0 0 0 3px rgba(138, 182, 97, 0.25);
+}
+
+.todo-node.hl-prereq {
+  background: rgba(123, 182, 97, 0.16);
+  border-color: #7bb661;
+}
+
+.todo-node.hl-dependent {
+  background: rgba(229, 72, 77, 0.14);
+  border-color: #e5484d;
+}
+
 .todo-node-title {
   font-weight: 600;
   font-size: 13px;
