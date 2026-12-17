@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Background, Controls, MiniMap, ReactFlow, type Connection, type Node } from '@xyflow/react';
+import { Background, Controls, MiniMap, ReactFlow, useReactFlow, type Connection, type Node } from '@xyflow/react';
 import type { FlowPoint, TodoEdgeData, TodoItem } from './types';
 import { NODE_HEIGHT, NODE_WIDTH } from './types';
 import { useElkLayout } from './useElkLayout';
@@ -25,6 +25,30 @@ interface MenuState {
   newBand: boolean;
 }
 
+// Fit-View per Hotkey 'f' + initial nach Layout fitten.
+function FitViewHotkey({ ready }: { ready: boolean }) {
+  const { fitView, getViewport } = useReactFlow();
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+      if (e.key === 'f' || e.key === 'F') {
+        e.preventDefault();
+        fitView({ padding: 0.15 });
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [fitView]);
+  useEffect(() => {
+    if (ready) fitView({ padding: 0.15 });
+  }, [ready, fitView]);
+  useEffect(() => {
+    (window as unknown as { __getViewport?: () => unknown }).__getViewport = () => getViewport();
+  }, [getViewport]);
+  return null;
+}
+
 // Das komplette Diagramm: nimmt Todos entgegen, berechnet das Layout
 // (useElkLayout) und rendert alles mit React Flow (Zoom + Pan inklusive).
 // draggable=true (Demo v2): Todos lassen sich per Click+Drag verschieben.
@@ -32,6 +56,35 @@ interface MenuState {
 // Kanten an verschobenen Todos routen live über die Handle-Positionen.
 // "Auto-Layout" löscht alle manuellen Positionen.
 export default function TodoFlowGraph({ todos, draggable = false, onDraggingChange, bands = [], onAssignBand, onCreateBand }: { todos: TodoItem[]; draggable?: boolean; onDraggingChange?: (d: boolean) => void; bands?: string[]; onAssignBand?: (todoId: string, band: string | null) => void; onCreateBand?: (name: string) => void }) {
+  // Debug-Modus (`#debug` im Hash): ID-Tags an jeder Box und Kante, Action-Log,
+  // Fit-View-Hotkey 'f'. Ausgewertet über window.__actions / window.__debugState.
+  const debug = /debug/.test(window.location.hash);
+  const debugIds = debug;
+  const [actionTick, setActionTick] = useState(0);
+  const logAction = useCallback((action: string, detail?: Record<string, unknown>) => {
+    if (!debug) return;
+    const arr = ((window as unknown as { __actions?: unknown[] }).__actions ??= []);
+    arr.push({ t: new Date().toISOString(), action, ...detail });
+    if (arr.length > 200) arr.shift();
+    setActionTick((t) => t + 1);
+  }, [debug]);
+  // Ist-Zustand für externe Inspektion (z.B. Headless-Browser an laufendem Dev-Server)
+  useEffect(() => {
+    if (!debug) return;
+    (window as unknown as { __debugState?: () => unknown }).__debugState = () => ({
+      hash: window.location.hash,
+      todos: todosForLayout,
+      nodes: nodes.map((n) => ({ id: n.id, x: n.position.x, y: n.position.y, band: (n.data as { name?: string }).name })),
+      edges: edges.map((e) => ({ id: e.id, source: e.source, target: e.target, cyclic: Boolean((e.data as { cyclic?: boolean }).cyclic) })),
+      manualPos: effectiveManual,
+      deletedIds: [...deletedIds],
+      addedDeps,
+      removedDeps: [...removedDeps],
+      selected: [...selectedActive],
+      actions: ((window as unknown as { __actions?: unknown[] }).__actions ?? []).slice(-30),
+      viewport: (window as unknown as { __getViewport?: () => unknown }).__getViewport?.(),
+    });
+  });
   // C1: Dep-Overlay — manuell hinzugefügte/ entfernte Kanten liegen lokal im
   // Graph (added/removed als "source->target") und werden über die Todos gelegt,
   // bevor das Layout berechnet wird. Zyklus-Kanten werden vom Layout wie
@@ -42,12 +95,13 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
   // nur noch die sichtbaren Todos kennt.
   const [deletedIds, setDeletedIds] = useState<ReadonlySet<string>>(new Set());
   const deleteTodos = useCallback((ids: Iterable<string>) => {
+    logAction('delete', { ids: [...ids] });
     setDeletedIds((s) => {
       const n = new Set(s);
       for (const id of ids) n.add(id);
       return n;
     });
-  }, []);
+  }, [logAction]);
   const todosForLayout = useMemo(() => {
     const out = todos
       .filter((t) => !deletedIds.has(t.id))
@@ -60,8 +114,6 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
     return out;
   }, [todos, addedDeps, removedDeps, deletedIds]);
   const { nodes: layoutNodes, edges: layoutEdges, bands: layoutBands, ready } = useElkLayout(todosForLayout);
-  // Debug-Modus (`#debug` im Hash): jede Karte zeigt ihre Node-ID als Tag.
-  const debugIds = /debug/.test(window.location.hash);
   const [manualPos, setManualPos] = useState<ManualPos>({});
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [menuBandInput, setMenuBandInput] = useState('');
@@ -87,10 +139,14 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
   // (inkl. aller SVG-Kanten) re-rendern -> Flackern. React Flow bewegt den
   // Node intern ohnehin sichtbar; erst onNodeDragStop schreibt die finale
   // Position einmalig in den State (ein einzelnes Re-Render nach Drag-Ende).
-  const onNodeDragStart = () => onDraggingChange?.(true);
+  const onNodeDragStart = (_e?: unknown, node?: Node) => {
+    onDraggingChange?.(true);
+    logAction('drag-start', { id: node?.id, at: node ? { x: node.position.x, y: node.position.y } : undefined });
+  };
   const onNodeDragStop = (_event: MouseEvent | TouchEvent, node: Node) => {
     setManualPos((m) => ({ ...m, [node.id]: { x: node.position.x, y: node.position.y } }));
     onDraggingChange?.(false);
+    logAction('drag-stop', { id: node.id, to: { x: node.position.x, y: node.position.y } });
   };
 
   // A3: Hover-Highlight — nur direkte Nachbarn (Vorschlag aus dem Todo):
@@ -112,6 +168,7 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
   const onConnect = useCallback((c: Connection) => {
     if (!c.source || !c.target || c.source === c.target) return;
     const key = `${c.source}->${c.target}`;
+    logAction('connect', { key });
     setRemovedDeps((s) => {
       if (!s.has(key)) return s;
       const n = new Set(s);
@@ -119,11 +176,12 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
       return n;
     });
     setAddedDeps((arr) => (arr.includes(key) ? arr : [...arr, key]));
-  }, []);
+  }, [logAction]);
 
   // C1: Klick auf eine Kante entfernt die dep (Overlays beider Richtungen).
   const onEdgeClick = useCallback((_e: unknown, edge: { id: string; source: string; target: string }) => {
     const key = `${edge.source}->${edge.target}`;
+    logAction('edge-click-remove', { key });
     setAddedDeps((arr) => arr.filter((k) => k !== key));
     setRemovedDeps((s) => new Set(s).add(key));
   }, []);
@@ -265,6 +323,7 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
       const onUp = () => {
         window.removeEventListener('pointermove', onMove);
         window.removeEventListener('pointerup', onUp);
+        if (rect) logAction('select', { ids: [...idsFromRect(rect)] });
         rect = null;
         setSelRect(null);
       };
@@ -273,7 +332,7 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
     };
     root.addEventListener('pointerdown', onDown);
     return () => root.removeEventListener('pointerdown', onDown);
-  }, []);
+  }, [logAction]);
 
   const edges = useMemo(() => {
     // Live-Kanten (an manuell verschobenen Todos) bekommen pro Source-Gruppe
@@ -353,9 +412,9 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
 
     return mapped.map((e) => ({
       ...e,
-      data: { ...e.data, hops: hops.get(e.id) ?? [] },
+      data: { ...e.data, hops: hops.get(e.id) ?? [], showId: debug },
     }));
-  }, [layoutEdges, effectiveManual, layoutNodes]);
+  }, [layoutEdges, effectiveManual, layoutNodes, debug]);
 
   const graphRootRef = useRef<HTMLDivElement>(null);
 
@@ -497,7 +556,22 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
         <Background gap={24} size={1} />
         <Controls />
         <MiniMap pannable zoomable />
+        <FitViewHotkey ready={ready} />
       </ReactFlow>
+      {debug && (
+        <div className="todo-debug-panel">
+          <div className="todo-debug-title">DEBUG — f = fit view · window.__debugState() / __actions</div>
+          <div className="todo-debug-state">
+            nodes={nodes.length} edges={edges.length} sel={selectedActive.size} del={deletedIds.size}
+          </div>
+          <div className="todo-debug-actions">
+            {(((window as unknown as { __actions?: { t: string; action: string }[] }).__actions ?? []).slice(-8).map((a, i) => (
+              <div key={i} className="todo-debug-action">{a.t.slice(11, 19)} {a.action}</div>
+            )))}
+            {actionTick < 0 && null}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

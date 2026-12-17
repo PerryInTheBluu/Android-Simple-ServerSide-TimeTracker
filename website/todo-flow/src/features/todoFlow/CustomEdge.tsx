@@ -160,6 +160,11 @@ function CustomEdge(props: EdgeProps<TodoEdge>) {
           </div>
         </EdgeLabelRenderer>
       )}
+      {(data?.showId as boolean) && (
+        <EdgeLabelRenderer>
+          <div className="todo-edge-id">{props.id}</div>
+        </EdgeLabelRenderer>
+      )}
     </>
   );
 }

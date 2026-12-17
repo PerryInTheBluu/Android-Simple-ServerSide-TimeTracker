@@ -30,15 +30,15 @@ export function isDebugHash(): boolean {
 
 export default function App() {
   const [todos, setTodos] = useState<TodoItem[]>(() => {
-    // Priorität: Test-Szenario (localStorage) > Demo-Seed (URL-Hash) > Testdaten
+    // Priorität: Demo-Hash (#demo=...) > Test-Szenario (localStorage) > Seed-Hash > Testdaten
+    const demo = readHashDemo();
+    if (demo) return demo;
     try {
       const raw = window.localStorage.getItem('todo-flow:test-todos');
       if (raw) return JSON.parse(raw) as TodoItem[];
     } catch {
       // ignorieren
     }
-    const demo = readHashDemo();
-    if (demo) return demo;
     const seed = readHashSeed();
     if (seed != null) return buildDemoTodos(seed);
     return testTodos;
