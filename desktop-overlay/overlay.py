@@ -1099,7 +1099,7 @@ class OverlayApp:
             data = api_get(self.cfg, "/api/timer/current")
             self.root.after(0, lambda: self._on_timer(data))
         except Exception as e:
-            self.root.after(0, lambda: self._show_error(str(e)))
+            self.root.after(0, lambda msg=str(e): self._show_error(msg))
 
     def _fetch_stats(self, force_meta=False):
         threading.Thread(target=self._do_fetch_stats, args=(force_meta,), daemon=True).start()
@@ -1185,6 +1185,13 @@ class OverlayApp:
         self._timer_data = data
         entry = data.get("entry") or {}
         fixed = data.get("fixed_entry") or {}
+        # If the API does not embed the activity object, resolve it from the
+        # cached activities map so the overlay color shows immediately
+        # (otherwise the bg stays theme-colored until the next stats poll).
+        acts = (self._stats_data or {}).get("activities") or {}
+        for e in (entry, fixed):
+            if e and not e.get("activity") and e.get("activity_id") in acts:
+                e["activity"] = acts[e["activity_id"]]
         if data.get("running") and entry.get("duration_seconds") is not None:
             self._timer_base_ts = time.monotonic()
             self._timer_base_dur = entry.get("duration_seconds", 0)
@@ -1237,7 +1244,7 @@ class OverlayApp:
             else:
                 api_post(self.cfg, "/api/timer/stop", {})
         except Exception as e:
-            self.root.after(0, lambda: self._show_error(str(e)))
+            self.root.after(0, lambda msg=str(e): self._show_error(msg))
         finally:
             self._action_lock = False
         self.root.after(0, lambda: threading.Thread(target=self._fetch_timer, daemon=True).start())
@@ -1263,7 +1270,7 @@ class OverlayApp:
             # server stops the currently running timer on start
             api_post(self.cfg, "/api/timer/start", {"activity_id": act_id})
         except Exception as e:
-            self.root.after(0, lambda: self._show_error(str(e)))
+            self.root.after(0, lambda msg=str(e): self._show_error(msg))
         finally:
             self._action_lock = False
         self.root.after(0, lambda: threading.Thread(target=self._fetch_timer, daemon=True).start())
