@@ -69,6 +69,25 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
     setActionTick((t) => t + 1);
   }, [debug]);
   // Ist-Zustand für externe Inspektion (z.B. Headless-Browser an laufendem Dev-Server)
+  // UND serverseitig: im Debug-Modus State debounced an POST /__debug/state
+  // (browser-unabhängig, z.B. daily Firefox -> ich lese GET /__debug/state per curl).
+  useEffect(() => {
+    if (!debug) return;
+    let timer: number | undefined;
+    const report = () => {
+      const w = window as unknown as { __debugState?: () => unknown };
+      if (!w.__debugState) return;
+      try {
+        fetch('/__debug/state', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(w.__debugState()),
+        }).catch(() => {});
+      } catch { /* ignorieren */ }
+    };
+    timer = window.setTimeout(report, 150);
+    return () => window.clearTimeout(timer);
+  });
   useEffect(() => {
     if (!debug) return;
     (window as unknown as { __debugState?: () => unknown }).__debugState = () => ({
