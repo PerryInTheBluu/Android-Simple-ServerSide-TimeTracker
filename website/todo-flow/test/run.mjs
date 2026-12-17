@@ -231,6 +231,12 @@ async function runChromium() {
   await new Promise((r) => setTimeout(r, 300));
   const hlAfter = await wrappedExec(`return document.querySelectorAll('.react-flow__node[class*="hl-"]').length`);
   report('chromium', 'D3b Hover weg: keine Highlight-Klassen mehr', hlAfter === 0, `hl-count=${hlAfter}`);
+  // D4: A4 Runde Ecken — mind. eine Kante hat Arc an einem Bend, Clipping am Boxrand ok
+  const arcCount = await wrappedExec(`return document.querySelectorAll('.react-flow__edge path.react-flow__edge-path').length && Array.from(document.querySelectorAll('.react-flow__edge path.react-flow__edge-path')).filter(p => (p.getAttribute('d')||'').includes(' A8 8')).length`);
+  const chkD4 = await wrappedExec(`return (${CHECK_SRC})(${JSON.stringify({ expectNodes: 5, expectEdges: 3 })})`);
+  report('chromium', 'D4 A4 Runde Ecken an Bends (Arc r=8), Clipping am Boxrand unberuehrt',
+    arcCount > 0 && chkD4.failures.length === 0,
+    `arcs=${arcCount}, failures=[${chkD4.failures.slice(0, 2).join('; ')}]`);
   await wrappedExec(`window.__setV2(false); return 1`);
   await browser.close();
 }
