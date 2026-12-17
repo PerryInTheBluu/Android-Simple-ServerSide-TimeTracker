@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Background, Controls, MiniMap, ReactFlow, type Node } from '@xyflow/react';
 import type { FlowPoint, TodoEdgeData, TodoItem } from './types';
 import { NODE_HEIGHT, NODE_WIDTH } from './types';
@@ -44,6 +44,20 @@ export default function TodoFlowGraph({ todos, draggable = false }: { todos: Tod
     setManualPos((m) => ({ ...m, [node.id]: { x: node.position.x, y: node.position.y } }));
   };
 
+  // A3: Hover-Highlight — nur direkte Nachbarn (Vorschlag aus dem Todo):
+  // ueber einer Todo leuchten alle direkten Prereqs gruen, alle direkten
+  // Dependents rot. Pfeile bleiben unveraendert.
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const prereqIds = useMemo(() => {
+    if (!hoveredId) return new Set<string>();
+    const t = todos.find((x) => x.id === hoveredId);
+    return new Set(t?.deps ?? []);
+  }, [hoveredId, todos]);
+  const dependentIds = useMemo(() => {
+    if (!hoveredId) return new Set<string>();
+    return new Set(todos.filter((t) => t.deps.includes(hoveredId)).map((t) => t.id));
+  }, [hoveredId, todos]);
+
   const nodes: Node[] = useMemo(() => {
     const outCount: Record<string, number> = {};
     const inCount: Record<string, number> = {};
@@ -58,6 +72,23 @@ export default function TodoFlowGraph({ todos, draggable = false }: { todos: Tod
       data: { ...n.data, inCount: inCount[n.id] ?? 0, outCount: outCount[n.id] ?? 0 },
     }));
   }, [layoutNodes, effectiveManual, draggable, layoutEdges]);
+
+  // A3: Highlight als DOM-Klassen per useEffect — absichtlich NICHT ueber
+  // nodes-data, denn jedes Re-Render des nodes-Arrays wuerde einen laufenden
+  // Drag abbrechen (siehe A1).
+  useEffect(() => {
+    const root = graphRootRef.current;
+    if (!root) return;
+    const els = root.querySelectorAll('.react-flow__node');
+    for (const el of els) {
+      const id = el.getAttribute('data-id');
+      el.classList.remove('hl-self', 'hl-prereq', 'hl-dependent');
+      if (!hoveredId || id === null) continue;
+      if (id === hoveredId) el.classList.add('hl-self');
+      else if (prereqIds.has(id)) el.classList.add('hl-prereq');
+      else if (dependentIds.has(id)) el.classList.add('hl-dependent');
+    }
+  }, [hoveredId, prereqIds, dependentIds, layoutNodes]);
 
   const edges = useMemo(() => {
     // Live-Kanten (an manuell verschobenen Todos) bekommen pro Source-Gruppe
@@ -141,8 +172,10 @@ export default function TodoFlowGraph({ todos, draggable = false }: { todos: Tod
     }));
   }, [layoutEdges, effectiveManual, layoutNodes]);
 
+  const graphRootRef = useRef<HTMLDivElement>(null);
+
   return (
-    <div className="todo-flow-graph">
+    <div className="todo-flow-graph" ref={graphRootRef}>
       {!ready && <div className="todo-flow-loading">Layout wird berechnet…</div>}
       {draggable && Object.keys(effectiveManual).length > 0 && (
         <button className="demo-btn auto-layout-btn" onClick={() => setManualPos({})}>
@@ -155,6 +188,8 @@ export default function TodoFlowGraph({ todos, draggable = false }: { todos: Tod
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
         onNodeDragStop={draggable ? onNodeDragStop : undefined}
+        onNodeMouseEnter={(_e, node) => setHoveredId(node.id)}
+        onNodeMouseLeave={() => setHoveredId(null)}
         fitView
         nodesDraggable={draggable}
         nodesConnectable={false}
