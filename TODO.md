@@ -73,8 +73,8 @@
 - [x] **A3 [P3] Hover-Highlight** — erledigt 2026-12-17 (Commit `6d9612668`), nur direkte Nachbarn (Vorschlag aus dem Todo)
   - Hover ueber Todo: direkte Prereqs gruen, direkte Dependents rot — nur Boxen (dezente Flaeche + farbiger Rand), nie Pfeile. DOM-Klassen per useEffect (Re-Render wuerde Drag abbrechen, siehe A1). Tests D3/D3b: Chromium 29/29, Fuzz 200/200, FuzzDrag 40/40, Firefox headed identisch.
 
-- [ ] **A4 [P4] Runde Ecken an den Pfeilen (`CustomEdge.tsx`)** — Gruppe: Edge-Rendering
-  - Statt harter 90°-Kanten gerundete Ecken (Radius ~8px) rendern — ELK-Wegpunkte und Live-Pfade beide berücksichtigen, Clipping am Boxrand darf darunter nicht leiden.
+- [x] **A4 [P4] Runde Ecken an den Pfeilen** — erledigt 2026-12-17 (Commit `5cf9d932a`)
+  - Innere Bends als Viertelkreis-Arc (r=8, sweep aus cross dirIn x dirOut), fuer ELK-Wegpunkte UND Live-Pfade. Erster/letzter Punkt exakt am Boxrand -> Clipping unberuehrt. Checker: Arc-Sehnen zaehlen nicht als Junction/Crossing/Self-Overlap. D4 + Chromium 30/30, Fuzz 200/200, FuzzDrag 40/40, Firefox headed clean.
 
 # Flowchart-Todo (`website/todo-flow/`) — Teil 2: Fehlende Funktionen 1
 
