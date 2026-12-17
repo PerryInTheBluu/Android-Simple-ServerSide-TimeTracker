@@ -71,6 +71,11 @@ DEFAULT_CONFIG = {
     "activity_check_ms": 5000,
     "show_vibe_corner": True,   # toggle: white-green corner accent
     "show_scale_grip": True,    # toggle: scale grip triangle bottom-right
+    "pomodoro_minutes": 25,   # pomodoro phase from activity start (0 = off); overlay blinks on expiry
+    "show_pomodoro": False,     # show pomodoro remaining time as an extra overlay row (blink works without it)
+    "countdown_minutes": 0,    # extra countdown from activity start (0 = off); blinks on expiry too
+    "alarm_sound": False,      # audible bell when pomodoro/countdown expires (blinking is always on)
+    "dashboard_autoclose": True,  # dashboard opened from the overlay closes when another activity starts
 }
 
 # ---------------------------------------------------------------------------
@@ -395,6 +400,37 @@ def compute_display(timer, stats, base_ts, base_dur, cfg, theme_bg, mono, now, k
         bg = theme_bg
         show_pause = False
         show_repeat = False
+    # Pomodoro/countdown alarm: both count from the running activity's
+    # started_at. When one expires the overlay blinks - bg alternates between
+    # alarm red and the normal bg every second (driven by mono, so tests are
+    # deterministic).
+    alarm = None
+    pomodoro_label = ""
+    if running:
+        st = _parse_iso(entry.get("started_at") or "")
+        if st is not None:
+            elapsed = (_now_in_tz(now, st.tzinfo) - st).total_seconds()
+            fired = []
+            try:
+                pom = int(cfg.get("pomodoro_minutes") or 0)
+            except (TypeError, ValueError):
+                pom = 0
+            try:
+                cnt = int(cfg.get("countdown_minutes") or 0)
+            except (TypeError, ValueError):
+                cnt = 0
+            if pom > 0 and elapsed >= pom * 60:
+                fired.append("pomodoro")
+            if cnt > 0 and elapsed >= cnt * 60:
+                fired.append("countdown")
+            if fired:
+                alarm = "+".join(fired)
+            # extra overlay row with the pomodoro remaining time (only when
+            # the show_pomodoro toggle is on; blinking works without it)
+            if pom > 0 and cfg.get("show_pomodoro", False):
+                pomodoro_label = f"P {fmt_remaining(max(0, pom * 60 - int(elapsed)))}"
+    if alarm and int(mono) % 2 == 0:
+        bg = ALARM_BG
     fg = fg_for_bg(bg)
     keyword = str(cfg.get("vibe_activity_keyword", "vibe")).lower()
     show_vibe_corner = (
@@ -402,9 +438,11 @@ def compute_display(timer, stats, base_ts, base_dur, cfg, theme_bg, mono, now, k
         and bool(kde_activity and keyword and keyword in kde_activity.lower())
     )
     show_grip = bool(cfg.get("show_scale_grip", True))
-    return {"label": label, "sublabel": sublabel, "bg": bg, "fg": fg,
+    return {"label": label, "sublabel": sublabel, "pomodoro_label": pomodoro_label,
+            "bg": bg, "fg": fg,
             "show_pause": show_pause, "show_repeat": show_repeat,
-            "show_vibe_corner": show_vibe_corner, "show_grip": show_grip}
+            "show_vibe_corner": show_vibe_corner, "show_grip": show_grip,
+            "alarm": alarm}
 
 
 def find_last_finished_entry(stats, exclude_activity_id, now):
@@ -544,6 +582,20 @@ def kde_activity_name():
 # white-green corner accent shown while the "vibe" activity is focused
 VIBE_CORNER_COLOR = "#d9f2dc"
 
+# alarm blink color used when pomodoro/countdown expires
+ALARM_BG = "#d40000"
+
+
+def dashboard_url(cfg):
+    """Dashboard URL to open on click. With dashboard_autoclose enabled the
+    stt_autoclose=1 param is appended; website/index.html reads it and closes
+    the tab itself once a different activity gets tracked."""
+    url = cfg.get("dashboard_url") or ""
+    if not cfg.get("dashboard_autoclose", True):
+        return url
+    sep = "&" if "?" in url else "?"
+    return f"{url}{sep}stt_autoclose=1"
+
 
 def set_resize_cursor(widget):
     for name in RESIZE_CURSORS:
@@ -594,6 +646,16 @@ class OverlayApp:
             justify="center",
         )
         self.label.pack(expand=True, fill="both")
+
+        # optional middle row: pomodoro remaining time (show_pomodoro toggle)
+        self.pomodoro_label = tk.Label(
+            self.root,
+            text="",
+            bg=self.bg_color,
+            fg=self.fg_color,
+            font=("DejaVu Sans Mono", max(6, int(8 * self.cfg.get("scale", 1.0)))),
+            justify="center",
+        )
 
         self.sublabel = tk.Label(
             self.root,
@@ -683,6 +745,8 @@ class OverlayApp:
         self._action_lock = False     # guards pause/repeat against double-clicks
         self._kde_activity = ""         # current KDE activity name (D-Bus)
         self._last_corner = None       # last (show_vibe_corner, bg) applied
+        self._last_alarm = None        # last pomodoro/countdown alarm state (for one-shot bell)
+        self._last_pomodoro = None     # last pomodoro row text (show/hide only on change)
         self._activity_job = None
 
         self._start_polling()
@@ -769,7 +833,7 @@ class OverlayApp:
             self._corner_drag = False
             return
         if self._drag_start is not None and not self._moved:
-            webbrowser.open(self.cfg["dashboard_url"])
+            webbrowser.open(dashboard_url(self.cfg))
         self._drag_start = None
         self._corner_drag = False
         self.cfg["x"] = self.root.winfo_x()
@@ -779,6 +843,7 @@ class OverlayApp:
     def _update_fonts(self):
         scale = self.cfg.get("scale", 1.0)
         self.label.config(font=("DejaVu Sans Mono", max(9, int(12 * scale))))
+        self.pomodoro_label.config(font=("DejaVu Sans Mono", max(6, int(8 * scale))))
         self.sublabel.config(font=("DejaVu Sans Mono", max(6, int(7 * scale))))
         self.grip.config(font=("DejaVu Sans", max(8, int(10 * scale)), "bold"))
 
@@ -795,6 +860,7 @@ class OverlayApp:
         self._last_btn = None
         self.root.configure(bg=self.bg_color)
         self.label.config(bg=self.bg_color, fg=self.fg_color)
+        self.pomodoro_label.config(bg=self.bg_color, fg=self.fg_color)
         self.sublabel.config(bg=self.bg_color, fg=self.fg_color)
         self.grip.config(bg=self.bg_color, fg=self.fg_color)
         self.pause_btn.config(bg=self.bg_color)
@@ -876,6 +942,8 @@ class OverlayApp:
             ("weekend_goal_seconds", "Weekend goal (s)"),
             ("vibe_activity_keyword", "KDE activity keyword (corner accent)"),
             ("activity_check_ms", "KDE activity poll (ms)"),
+            ("pomodoro_minutes", "Pomodoro (min ab Start, 0=aus)"),
+            ("countdown_minutes", "Countdown (min ab Start, 0=aus)"),
         ]
         # collapsible "advanced" section - collapsed by default
         adv = tk.Frame(win)
@@ -909,6 +977,12 @@ class OverlayApp:
         tk.Checkbutton(win, text="Skalier-Dreieck anzeigen (Ecke unten rechts)", variable=grip_var).grid(row=row + 1, column=0, columnspan=2, sticky="w", padx=5, pady=3)
         corner_var = tk.BooleanVar(value=self.cfg.get("show_vibe_corner", True))
         tk.Checkbutton(win, text="KDE-Aktivitäts-Punkt anzeigen (Ecke rechts oben)", variable=corner_var).grid(row=row + 2, column=0, columnspan=2, sticky="w", padx=5, pady=3)
+        alarm_var = tk.BooleanVar(value=self.cfg.get("alarm_sound", False))
+        tk.Checkbutton(win, text="Weckton bei Pomodoro/Countdown-Ablauf (Blinken immer an)", variable=alarm_var).grid(row=row + 3, column=0, columnspan=2, sticky="w", padx=5, pady=3)
+        autoclose_var = tk.BooleanVar(value=self.cfg.get("dashboard_autoclose", True))
+        tk.Checkbutton(win, text="Dashboard schließt sich bei Wechsel der Aktivität", variable=autoclose_var).grid(row=row + 4, column=0, columnspan=2, sticky="w", padx=5, pady=3)
+        showpomodoro_var = tk.BooleanVar(value=self.cfg.get("show_pomodoro", False))
+        tk.Checkbutton(win, text="Pomodoro-Timer als zusätzliche Zeile im Overlay anzeigen", variable=showpomodoro_var).grid(row=row + 5, column=0, columnspan=2, sticky="w", padx=5, pady=3)
 
         status_var = tk.StringVar(value="")
 
@@ -918,7 +992,8 @@ class OverlayApp:
                 if key in ("width", "height", "timer_interval_ms", "timer_poll_ws_ms",
                            "stats_interval_ms", "stats_meta_interval_ms",
                            "ws_reconnect_ms", "theme_check_ms", "yt_daily_budget_seconds",
-                           "workday_goal_seconds", "weekend_goal_seconds", "activity_check_ms"):
+                           "workday_goal_seconds", "weekend_goal_seconds", "activity_check_ms",
+                           "pomodoro_minutes", "countdown_minutes"):
                     try:
                         val = int(val)
                     except ValueError:
@@ -932,6 +1007,9 @@ class OverlayApp:
             self.cfg["use_websocket"] = ws_var.get()
             self.cfg["show_scale_grip"] = grip_var.get()
             self.cfg["show_vibe_corner"] = corner_var.get()
+            self.cfg["alarm_sound"] = alarm_var.get()
+            self.cfg["dashboard_autoclose"] = autoclose_var.get()
+            self.cfg["show_pomodoro"] = showpomodoro_var.get()
             save_config(self.cfg)
             self.dark = resolve_dark(self.cfg)
             self._apply_theme()
@@ -970,7 +1048,7 @@ class OverlayApp:
             save_config(self.cfg)
             os.execv(sys.executable, [sys.executable, os.path.abspath(__file__)])
 
-        btn_row = row + 3
+        btn_row = row + 6
         tk.Button(win, text="Save", command=save).grid(row=btn_row, column=0, pady=10, padx=5)
         tk.Button(win, text="⬇ Update", command=do_update).grid(row=btn_row, column=1, pady=10, padx=5)
         tk.Button(win, text="↻ Neustart", command=do_restart).grid(row=btn_row, column=2, pady=10, padx=5)
@@ -1210,17 +1288,19 @@ class OverlayApp:
 
     def _update_action_btn(self, bg, fg, mode):
         # mode: "pause" | "repeat" | None - the two buttons are mutually
-        # exclusive. They sit on the LEFT so they never overlap the scale
-        # grip (bottom-right) or the vibe corner (top-right).
+        # exclusive. Layout: action icon LEFT edge, timer/category text
+        # CENTER, scale grip bottom-RIGHT, vibe corner top-RIGHT - so the
+        # icon never collides with the scale grip.
         for btn in (self.pause_btn, self.repeat_btn):
             btn.place_forget()
+        xoff = max(2, int(2 * self.cfg.get("scale", 1.0)))
         if mode == "pause":
             self.pause_btn.config(bg=bg)
             self._draw_pause_icon(fg)
-            self.pause_btn.place(relx=0.0, rely=0.5, anchor="w", x=max(2, int(2 * self.cfg.get("scale", 1.0))))
+            self.pause_btn.place(relx=0.0, rely=0.5, anchor="w", x=xoff)
         elif mode == "repeat":
             self.repeat_btn.config(bg=bg, fg=fg, font=self._repeat_btn_font())
-            self.repeat_btn.place(relx=0.0, rely=0.5, anchor="w", x=max(2, int(2 * self.cfg.get("scale", 1.0))))
+            self.repeat_btn.place(relx=0.0, rely=0.5, anchor="w", x=xoff)
 
     def _render_ws_status(self, connected):
         pass  # could show a tiny dot; keep minimal
@@ -1244,6 +1324,15 @@ class OverlayApp:
             datetime.now().astimezone(),
             kde_activity=self._kde_activity,
         )
+        # one-shot audible bell when a pomodoro/countdown alarm fires (opt-in,
+        # default off; the visual blink is always active)
+        alarm = d.get("alarm")
+        if alarm and alarm != self._last_alarm and self.cfg.get("alarm_sound", False):
+            try:
+                self.root.bell()
+            except Exception:
+                pass
+        self._last_alarm = alarm
         # Only touch the widgets when something actually changed - the local
         # tick runs every second and re-placing/redrawing the button icon each
         # tick made the overlay blink.
@@ -1252,6 +1341,17 @@ class OverlayApp:
             self.root.configure(bg=d["bg"])
             self.label.config(text=d["label"], bg=d["bg"], fg=d["fg"])
             self.sublabel.config(text=d["sublabel"], bg=d["bg"], fg=d["fg"])
+        pomodoro = d.get("pomodoro_label", "")
+        if pomodoro != self._last_pomodoro:
+            self._last_pomodoro = pomodoro
+            # re-pack in row order: timer, pomodoro row (only when visible), category
+            for w in (self.label, self.pomodoro_label, self.sublabel):
+                w.pack_forget()
+            self.label.pack(expand=True, fill="both")
+            if pomodoro:
+                self.pomodoro_label.config(text=pomodoro, bg=d["bg"], fg=d["fg"])
+                self.pomodoro_label.pack(expand=True, fill="both")
+            self.sublabel.pack(expand=True, fill="both")
             # grip follows the current bg (was: stuck on theme bg -> black
             # square on colored overlay) and can be hidden via toggle
             if d.get("show_grip"):

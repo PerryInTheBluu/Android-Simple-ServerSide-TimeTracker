@@ -2592,8 +2592,30 @@ async function repeatLastActivity() {
   });
 }
 
+// Auto-close: when the desktop overlay opens this dashboard with
+// ?stt_autoclose=1, the tab closes itself as soon as a DIFFERENT activity
+// gets tracked (via closeDashboardTab -> stt-close-tab -> add-on).
+const DASHBOARD_AUTOCLOSE = (() => {
+  try {
+    return new URLSearchParams(window.location.search).get("stt_autoclose") === "1";
+  } catch (e) {
+    return false;
+  }
+})();
+let autocloseBaseActivityId; // undefined until the first timer state arrives
+function maybeAutocloseDashboard(state) {
+  if (!DASHBOARD_AUTOCLOSE || !state) return;
+  const cur = state.running && state.entry ? state.entry.activity_id : null;
+  if (autocloseBaseActivityId === undefined) {
+    autocloseBaseActivityId = cur;
+    return;
+  }
+  if (cur && cur !== autocloseBaseActivityId) closeDashboardTab();
+}
+
 function renderTimerState(state) {
   CURRENT_TIMER = state;
+  maybeAutocloseDashboard(state);
   const dot = $("timerDot");
   const display = $("timerActivityDisplay");
   const statusLabel = $("timerStatusLabel");

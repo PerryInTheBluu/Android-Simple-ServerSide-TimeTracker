@@ -11,12 +11,6 @@ python3 overlay.py
 
 Ohne `websocket-client` läuft die App mit HTTP-Polling (Fallback). Alternativ venv: `python3 -m venv ~/.venv/st-overlay && source ~/.venv/st-overlay/bin/activate && pip install websocket-client`.
 
-**Launcher/Icon fürs Anwendungsmenü** (pro Maschine, nicht im Repo versioniert — Config liegt in `~/.config/st-overlay/config.json`):
-
-```bash
-scripts/install-overlay-launcher.sh   # installiert ~/.local/share/applications/st-overlay.desktop + Icon
-```
-
 ## Akku-Optimierung
 
 | Mechanismus | Wirkung |
@@ -30,7 +24,7 @@ Geschätzter Verbrauch: **< 0.2% Akku/8h** mit WebSocket, ~1% mit reinem 5s-Poll
 
 ## Konfiguration
 
-`~/.config/st-overlay/config.json` (per Rechtsklick auf das Overlay im Settings-Dialog änderbar):
+`~/.config/st-overlay/config.json` (per Doppelklick auf das Overlay im Settings-Dialog änderbar):
 
 | Feld | Default | Bedeutung |
 |---|---|---|
@@ -48,28 +42,27 @@ Geschätzter Verbrauch: **< 0.2% Akku/8h** mit WebSocket, ~1% mit reinem 5s-Poll
 | `yt_daily_budget_seconds` | 7200 | YT-Tagesbudget (s) |
 | `workday_goal_seconds` | 28800 | Werktags-Ziel (s) |
 | `weekend_goal_seconds` | 18000 | Wochenend-Ziel (s) |
-| `timer_poll_ws_ms` | 60000 | Timer-Poll-Fallback-Intervall während WS verbunden (ms) |
-| `stats_meta_interval_ms` | 600000 | Intervall für Activities/Kategorien-Meta (ms) |
-| `activity_check_ms` | 5000 | KDE-Aktivitäts-Check (ms) |
-| `vibe_activity_keyword` | `vibe` | KDE-Aktivität, die die Vibe-Ecke anzeigt |
-| `show_vibe_corner` | true | Grüne Ecke rechts oben in der „Vibe Coding"-Aktivität |
-| `show_scale_grip` | true | Skalier-Griff (◢) rechts unten anzeigen |
+| `pomodoro_minutes` | 25 | Pomodoro ab Start der laufenden Aktivität (min, 0=aus); Overlay blinkt bei Ablauf |
+| `show_pomodoro` | false | Pomodoro-Restzeit als zusätzliche Zeile im Overlay (aus = nur Aktivität + Kategorie; Blinken bei Ablauf immer aktiv) |
+| `countdown_minutes` | 0 | Zusätzlicher Countdown ab Aktivitäts-Start (min, 0=aus); blinkt ebenfalls |
+| `alarm_sound` | false | Weckton (Bell) wenn Pomodoro/Countdown abläuft (Blinken ist immer an) |
+| `dashboard_autoclose` | true | Per Overlay geöffnetes Dashboard (`?stt_autoclose=1`) schließt sich, sobald eine andere Aktivität getrackt wird |
 
 ## Bedienung
 
 - **Ziehen**: Overlay verschieben
-- **Ecke rechts unten (◢) ziehen**: Overlay skalieren (runde Hitbox, halbe Empfindlichkeit via dx/800)
-- **Klick** (ohne Ziehen, nicht auf Icon/Griff): Dashboard im Browser öffnen
-- **Rechtsklick**: Einstellungsfenster öffnen (Titelleiste + ✕, einklappbare „Erweiterte Einstellungen", Update/Neustart-Buttons, Fußleiste mit Version + Datenstand)
-- **Pause-Icon** (links, bei Uni/Arbeit/Lernen): startet die Aktivität „Pause" (Wort-Match `pause`/`kaffee`/`break`, z. B. nicht „breakfast") — der laufende Timer wird dabei beendet
-- **Zuletzt-Icon** (links, sonst und während Pause läuft): startet die zuletzt beendete Aktivität erneut
+- **Shift + Ziehen**: Overlay skalieren
+- **Klick** (ohne Ziehen): Dashboard im Browser öffnen (mit `dashboard_autoclose` inkl. `?stt_autoclose=1`, Tab schließt sich bei Aktivitätswechsel selbst)
+- **Rechter Klick**: Einstellungen öffnen
+- **Pomodoro/Countdown abgelaufen**: Overlay blinkt rot (1s-Takt); Weckton nur wenn `alarm_sound` an
 
 ## Anzeige
 
-- Hintergrund ist immer die Farbe der laufenden Aktivität (aus der API), Text kontrastierend hell/dunkel (YIQ)
-- Laufender Timer: `HH:MM:SS` (tickt lokal sekündlich)
-- Zeile 2 bei laufendem Timer: Gesamtdauer der Kategorie der laufenden Aktivität heute (z. B. Uni `HH:MM:SS`); YouTube: YT-Restbudget; Arbeit: Restzeit zum Tagesziel
-- Fixe Aktivität mit eingetragenem Ende (z. B. Vorlesung 90 Min): Zeile 1 `M:SS f` (Dauer + `f` = fixes Ende), Zeile 2 Kategorie-Summe
+- Hintergrund ist immer die Farbe der laufenden Aktivität (aus der API), Text kontrastierend hell/dunkel
+- Laufender Timer: `H:MM:SS` / `M:SS` (tickt lokal sekündlich)
+- YouTube-Aktivität: zusätzlich YT-Restbudget in Zeile 2
+- Uni/Arbeit: zusätzlich Restzeit zum Tagesziel (8h werktags / 5h WE) in Zeile 2
+- Fixe Aktivität mit eingetragenem Ende (z. B. Vorlesung 90 Min): Zeile 1 `M:SS f` (Dauer + `f` = fixes Ende), Zeile 2 `H:MM` = heute getrackte Zeit der Kategorie Uni
 - Kein Timer: `--:--`
 
 ## Updates

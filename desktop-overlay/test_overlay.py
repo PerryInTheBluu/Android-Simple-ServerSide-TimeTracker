@@ -22,6 +22,9 @@ THEME_BG = "#000000"  # dark theme background
 def make_cfg():
     cfg = dict(overlay.DEFAULT_CONFIG)
     cfg["dark_mode"] = True
+    # keep the pure display tests independent of the alarm feature
+    cfg["pomodoro_minutes"] = 0
+    cfg["countdown_minutes"] = 0
     return cfg
 
 
@@ -322,6 +325,107 @@ class TestComputeDisplay(unittest.TestCase):
                                     kde_activity="vibe coding")
         self.assertTrue(d["show_vibe_corner"])
         self.assertTrue(d["show_grip"])
+
+
+class TestPomodoroCountdownAlarm(unittest.TestCase):
+    # running_timer started at 10:00, NOW = 12:00 -> 2h elapsed
+
+    def test_pomodoro_fires_after_configured_minutes(self):
+        cfg = make_cfg()
+        cfg["pomodoro_minutes"] = 25
+        d = render(running_timer(ACT_CRT, 7200), base_dur=7200, cfg=cfg, mono=1000.0)
+        self.assertEqual(d["alarm"], "pomodoro")
+        self.assertEqual(d["bg"], overlay.ALARM_BG)  # even mono -> blink phase on
+
+    def test_blink_phase_alternates_bg(self):
+        cfg = make_cfg()
+        cfg["pomodoro_minutes"] = 25
+        timer = running_timer(ACT_CRT, 7200)
+        d_on = render(timer, base_dur=7200, cfg=cfg, mono=1000.0)
+        d_off = render(timer, base_dur=7200, cfg=cfg, mono=1001.0)
+        self.assertEqual(d_on["bg"], overlay.ALARM_BG)
+        self.assertEqual(d_off["bg"], "#2196F3")  # normal activity color in off phase
+        self.assertEqual(d_on["alarm"], d_off["alarm"])
+
+    def test_not_expired_no_alarm(self):
+        cfg = make_cfg()
+        cfg["pomodoro_minutes"] = 180  # 3h > 2h elapsed
+        d = render(running_timer(ACT_CRT, 7200), base_dur=7200, cfg=cfg)
+        self.assertIsNone(d["alarm"])
+        self.assertEqual(d["bg"], "#2196F3")
+
+    def test_pomodoro_disabled_with_zero(self):
+        cfg = make_cfg()
+        cfg["pomodoro_minutes"] = 0
+        d = render(running_timer(ACT_CRT, 7200), base_dur=7200, cfg=cfg)
+        self.assertIsNone(d["alarm"])
+
+    def test_countdown_fires(self):
+        cfg = make_cfg()
+        cfg["countdown_minutes"] = 60  # 2h elapsed >= 60min
+        d = render(running_timer(ACT_CRT, 7200), base_dur=7200, cfg=cfg)
+        self.assertEqual(d["alarm"], "countdown")
+
+    def test_both_fire(self):
+        cfg = make_cfg()
+        cfg["pomodoro_minutes"] = 25
+        cfg["countdown_minutes"] = 30
+        d = render(running_timer(ACT_CRT, 7200), base_dur=7200, cfg=cfg)
+        self.assertEqual(d["alarm"], "pomodoro+countdown")
+
+    def test_no_alarm_when_not_running(self):
+        d = render({"running": False, "entry": None,
+                    "has_active_fixed_entry": False, "fixed_entry": None})
+        self.assertIsNone(d["alarm"])
+
+    def test_pomodoro_row_hidden_by_default(self):
+        cfg = make_cfg()
+        cfg["pomodoro_minutes"] = 25
+        d = render(running_timer(ACT_CRT, 7200), base_dur=7200, cfg=cfg)
+        self.assertEqual(d["pomodoro_label"], "")
+
+    def test_pomodoro_row_shows_remaining(self):
+        cfg = make_cfg()
+        cfg["pomodoro_minutes"] = 180  # 3h; 2h elapsed -> 1h left
+        cfg["show_pomodoro"] = True
+        d = render(running_timer(ACT_CRT, 7200), base_dur=7200, cfg=cfg)
+        self.assertEqual(d["pomodoro_label"], "P 1:00:00")
+
+    def test_pomodoro_row_zero_when_expired_blink_still_on(self):
+        cfg = make_cfg()
+        cfg["pomodoro_minutes"] = 25
+        cfg["show_pomodoro"] = True
+        d = render(running_timer(ACT_CRT, 7200), base_dur=7200, cfg=cfg)
+        self.assertEqual(d["pomodoro_label"], "P 0:00")
+        self.assertEqual(d["alarm"], "pomodoro")
+
+    def test_defaults(self):
+        cfg = overlay.DEFAULT_CONFIG
+        self.assertEqual(cfg["pomodoro_minutes"], 25)
+        self.assertFalse(cfg["show_pomodoro"])      # pomodoro-zeile default aus
+        self.assertEqual(cfg["countdown_minutes"], 0)
+        self.assertFalse(cfg["alarm_sound"])       # weckton default aus
+        self.assertTrue(cfg["dashboard_autoclose"])  # auto-close default an
+
+
+class TestDashboardUrl(unittest.TestCase):
+    def test_autoclose_appends_param(self):
+        cfg = make_cfg()
+        cfg["dashboard_url"] = "https://x.example/dashboard"
+        self.assertEqual(overlay.dashboard_url(cfg),
+                         "https://x.example/dashboard?stt_autoclose=1")
+
+    def test_autoclose_disabled_returns_plain_url(self):
+        cfg = make_cfg()
+        cfg["dashboard_url"] = "https://x.example/dashboard"
+        cfg["dashboard_autoclose"] = False
+        self.assertEqual(overlay.dashboard_url(cfg), "https://x.example/dashboard")
+
+    def test_existing_query_uses_ampersand(self):
+        cfg = make_cfg()
+        cfg["dashboard_url"] = "https://x.example/dashboard?tab=uni"
+        self.assertEqual(overlay.dashboard_url(cfg),
+                         "https://x.example/dashboard?tab=uni&stt_autoclose=1")
 
 
 class TestFindLastFinishedEntry(unittest.TestCase):
