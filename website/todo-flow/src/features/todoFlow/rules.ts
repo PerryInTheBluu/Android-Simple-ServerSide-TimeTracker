@@ -171,7 +171,35 @@ function ruleNurStrichstartUndPfeilspitze(s: EngineState): RuleViolation[] {
   return out;
 }
 
-export const ALL_RULES = [ruleNurPfeil, ruleNurStrichstartUndPfeilspitze, ruleKeineKanteDurchKarte, ruleHopBeiKreuzung];
+// Debug-Tags (Node-ID unten rechts, Kanten-ID neben der Pfeilspitze) dürfen
+// sich nicht überdecken: Mindestabstand der Tag-Anker.
+function ruleKeineTagUeberdeckung(s: EngineState): RuleViolation[] {
+  const out: RuleViolation[] = [];
+  const MIN_DIST = 26;
+  const anchors: { kind: string; id: string; x: number; y: number }[] = [];
+  for (const n of s.nodes) {
+    anchors.push({ kind: 'node-tag', id: n.id, x: n.x + (n.w ?? NODE_WIDTH) - 22, y: n.y + (n.h ?? NODE_HEIGHT) - 8 });
+  }
+  for (const e of s.edges) {
+    const pts = e.pts;
+    if (!pts || pts.length < 2) continue;
+    const tip = pts[pts.length - 1];
+    const prev = pts[pts.length - 2];
+    const ang = Math.atan2(tip.y - prev.y, tip.x - prev.x);
+    anchors.push({ kind: 'edge-tag', id: e.id, x: tip.x - Math.cos(ang) * 18, y: tip.y - Math.sin(ang) * 18 });
+  }
+  for (let i = 0; i < anchors.length; i++) {
+    for (let j = i + 1; j < anchors.length; j++) {
+      const d = Math.hypot(anchors[i].x - anchors[j].x, anchors[i].y - anchors[j].y);
+      if (d < MIN_DIST) {
+        out.push({ rule: 'keine-tag-ueberdeckung', detail: `${anchors[i].kind}#${anchors[i].id} ueberlappt ${anchors[j].kind}#${anchors[j].id} (${Math.round(d)}px)` });
+      }
+    }
+  }
+  return out;
+}
+
+export const ALL_RULES = [ruleNurPfeil, ruleNurStrichstartUndPfeilspitze, ruleKeineKanteDurchKarte, ruleHopBeiKreuzung, ruleKeineTagUeberdeckung];
 
 export function checkRules(s: EngineState): RuleViolation[] {
   return ALL_RULES.flatMap((r) => r(s));

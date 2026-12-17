@@ -162,7 +162,16 @@ function CustomEdge(props: EdgeProps<TodoEdge>) {
       )}
       {(data?.showId as boolean) && (
         <EdgeLabelRenderer>
-          <div className="todo-edge-id">{props.id}</div>
+          <div
+            className="todo-edge-id"
+            style={{
+              position: 'absolute',
+              // Tag neben die Pfeilspitze (etwas hinter der Spitze entgegen der Laufrichtung)
+              transform: `translate(-50%, -50%) translate(${endX - Math.cos(angle) * 18}px, ${endY - Math.sin(angle) * 18}px)`,
+            }}
+          >
+            {props.id}
+          </div>
         </EdgeLabelRenderer>
       )}
     </>
