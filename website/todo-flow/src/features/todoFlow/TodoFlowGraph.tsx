@@ -1,7 +1,9 @@
 import { useMemo, useState } from 'react';
 import { Background, Controls, MiniMap, ReactFlow, type Node } from '@xyflow/react';
-import type { TodoItem } from './types';
+import type { FlowPoint, TodoEdgeData, TodoItem } from './types';
+import { NODE_HEIGHT, NODE_WIDTH } from './types';
 import { useElkLayout } from './useElkLayout';
+import { computeHops } from './hops';
 import CustomNode from './CustomNode';
 import CustomEdge from './CustomEdge';
 
@@ -81,20 +83,62 @@ export default function TodoFlowGraph({ todos, draggable = false }: { todos: Tod
     // Jedem Edge einen eigenen Handle zuweisen (in-/out-Index pro Knoten)
     const outIdx: Record<string, number> = {};
     const inIdx: Record<string, number> = {};
-    return layoutEdges.map((e) => {
+    const mapped = layoutEdges.map((e) => {
       const oi = outIdx[e.source] = (outIdx[e.source] ?? -1) + 1;
       const ii = inIdx[e.target] = (inIdx[e.target] ?? -1) + 1;
+      const live = Boolean(effectiveManual[e.source] || effectiveManual[e.target]);
       return {
         ...e,
         sourceHandle: `out-${oi}`,
         targetHandle: `in-${ii}`,
         data: {
           ...e.data,
-          live: Boolean(effectiveManual[e.source] || effectiveManual[e.target]),
+          live,
           bendX: bendX.get(e.id),
         },
       };
     });
+
+    // A2: effektive Punkte pro Kante bestimmen (ELK-Polyline oder Live-Pfad
+    // ueber die echten Handle-Positionen) und X-Kreuzungen erkennen.
+    const outCountOf: Record<string, number> = {};
+    const inCountOf: Record<string, number> = {};
+    for (const e of layoutEdges) {
+      outCountOf[e.source] = (outCountOf[e.source] ?? 0) + 1;
+      inCountOf[e.target] = (inCountOf[e.target] ?? 0) + 1;
+    }
+    const edgePts = new Map<string, { pts: FlowPoint[]; cyclic: boolean }>();
+    for (const e of mapped) {
+      const ed = e.data as TodoEdgeData;
+      const live = Boolean(ed.live);
+      const pts: FlowPoint[] =
+        !live && Array.isArray(ed.points) && (ed.points as FlowPoint[]).length >= 2
+          ? (ed.points as FlowPoint[])
+          : (() => {
+              const oi = Number(String(e.sourceHandle).replace('out-', ''));
+              const ii = Number(String(e.targetHandle).replace('in-', ''));
+              const sp = posOf(e.source);
+              const tp = posOf(e.target);
+              const sx = sp.x + NODE_WIDTH;
+              const sy = sp.y + ((oi + 1) / ((outCountOf[e.source] ?? 1) + 1)) * NODE_HEIGHT;
+              const tx = tp.x;
+              const ty = tp.y + ((ii + 1) / ((inCountOf[e.target] ?? 1) + 1)) * NODE_HEIGHT;
+              const mx = (ed.bendX as number) ?? (sx + tx) / 2;
+              return [
+                { x: sx, y: sy },
+                { x: mx, y: sy },
+                { x: mx, y: ty },
+                { x: tx, y: ty },
+              ];
+            })();
+      edgePts.set(e.id, { pts, cyclic: Boolean(ed.cyclic) });
+    }
+    const hops = computeHops(edgePts);
+
+    return mapped.map((e) => ({
+      ...e,
+      data: { ...e.data, hops: hops.get(e.id) ?? [] },
+    }));
   }, [layoutEdges, effectiveManual, layoutNodes]);
 
   return (

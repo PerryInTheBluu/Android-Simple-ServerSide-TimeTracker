@@ -16,8 +16,23 @@ export const CHECK_SRC = `function checkGraph(opts) {
     // Koordinatenpaare extrahieren (funktioniert für "M.. L.." Polylines und
     // für Kurven "M.. C.." — dort sind erster/letzter Punkt die Endpunkte)
     const pts = [...d.matchAll(/(-?[0-9.]+),(-?[0-9.]+)/g)].map((m) => [Number(m[1]), Number(m[2])]);
+    // A2: Halbkreis-Boegen (Arcs "A r r 0 0 1 x,y") finden; Hop-Mitte ist der
+    // Mittelpunkt zwischen dem Punkt vor dem Arc (E1) und dem Arc-Endpunkt (E2)
+    const hopCenters = [];
+    const hopPts = new Set(); // Indizes der Punkte, die direkt an einem Arc liegen (E1/E2)
+    for (const m of d.matchAll(/A[0-9.]+ [0-9.]+ 0 0 [01] (-?[0-9.]+),(-?[0-9.]+)/g)) {
+      const ex = Number(m[1]), ey = Number(m[2]);
+      const idx = pts.findIndex((q) => Math.abs(q[0] - ex) < 0.01 && Math.abs(q[1] - ey) < 0.01);
+      if (idx > 0) {
+        hopCenters.push([(pts[idx - 1][0] + ex) / 2, (pts[idx - 1][1] + ey) / 2]);
+        hopPts.add(idx - 1);
+        hopPts.add(idx);
+      }
+    }
+    const hopPtCoords = new Set();
+    for (const i of hopPts) hopPtCoords.add(pts[i][0].toFixed(2) + ',' + pts[i][1].toFixed(2));
     const style = p.getAttribute('style') || '';
-    return { id: el.dataset.id, d, pts, curved: d.indexOf('C') !== -1, marker: p.getAttribute('marker-end'), style, cyclic: style.indexOf('dasharray') !== -1 };
+    return { id: el.dataset.id, d, pts, hops: hopCenters, hopPtCoords, curved: d.indexOf('C') !== -1, marker: p.getAttribute('marker-end'), style, cyclic: style.indexOf('dasharray') !== -1 };
   });
   const failures = [];
   const metrics = { nodes: nodes.length, edges: edges.length };
@@ -101,7 +116,14 @@ export const CHECK_SRC = `function checkGraph(opts) {
     if (a.cyclic || b.cyclic) continue; // Zyklus-Kanten ausklammern
     const o = collinearOverlap(a, b);
     if (o > 2) {
-      if (a.edge === b.edge) { selfOverlaps++; failures.push('self-overlap in edge ' + a.edge + ' (' + o.toFixed(1) + 'px)'); }
+      if (a.edge === b.edge) {
+        // A2: Hop-Chords (E1->E2, Laenge = 2*HOP_R) sind Artefakte des Bogens
+        // und duerfen sich mit benachbarten Hop-Chords derselben Kante beruehren
+        const aIsHop = Math.hypot(a.x2 - a.x1, a.y2 - a.y1) <= 2 * 8 + 0.5;
+        const bIsHop = Math.hypot(b.x2 - b.x1, b.y2 - b.y1) <= 2 * 8 + 0.5;
+        if (aIsHop && bIsHop) continue;
+        selfOverlaps++; failures.push('self-overlap in edge ' + a.edge + ' (' + o.toFixed(1) + 'px)');
+      }
       else {
         // Überlappung ist nur erlaubt, wenn sie am Boxrand liegt ("nur an den Enden")
         const horiz = Math.abs(a.y1 - a.y2) < EPS;
@@ -113,14 +135,61 @@ export const CHECK_SRC = `function checkGraph(opts) {
     // Junction: Endpunkt einer Kante liegt auf der Strecke einer anderen Kante,
     // aber NICHT auf einem Boxrand -> verboten ("zusammenlaufen in der Mitte")
     if (a.edge !== b.edge) {
+      const edgeById = {}; // Hop-Punkt-Koordinaten pro Kante
+      const isHopPt = (edgeId, px, py) => {
+        const e = edges.find((ee) => ee.id === edgeId);
+        return e && e.hopPtCoords.has(px.toFixed(2) + ',' + py.toFixed(2));
+      };
       for (const p of [[a.x1, a.y1], [a.x2, a.y2]]) {
+        if (isHopPt(a.edge, p[0], p[1])) continue; // A2: Hop-Punkt (E1/E2), kein Junction
         if (pointOnSeg(p[0], p[1], b) && !onAnyBorder(p[0], p[1])) { junctions++; if (junctions <= 3) failures.push('junction: end of ' + a.edge + ' touches middle of ' + b.edge + ' at ' + p); }
       }
       for (const p of [[b.x1, b.y1], [b.x2, b.y2]]) {
+        if (isHopPt(b.edge, p[0], p[1])) continue;
         if (pointOnSeg(p[0], p[1], a) && !onAnyBorder(p[0], p[1])) { junctions++; if (junctions <= 3) failures.push('junction: end of ' + b.edge + ' touches middle of ' + a.edge + ' at ' + p); }
       }
     }
   }
+  // A2: echte X-Kreuzungen zwischen Segmenten verschiedener Kanten erkennen
+  // (proper intersection) und verlangen, dass eine der beteiligten Kanten dort
+  // einen Hop-Bogen gezeichnet hat. Kreuzungen zu nah an einem Segmentende
+  // (< HOP_RADIUS+2) werden im Renderer ohnehin nicht gehopt -> hier auch ausgenommen.
+  const HOP_R = 8;
+  const segIntersect = (a, b) => {
+    const d1x = a.x2 - a.x1, d1y = a.y2 - a.y1, d2x = b.x2 - b.x1, d2y = b.y2 - b.y1;
+    const den = d1x * d2y - d1y * d2x;
+    if (Math.abs(den) < 1e-9) return null;
+    const t = ((b.x1 - a.x1) * d2y - (b.y1 - a.y1) * d2x) / den;
+    const u = ((b.x1 - a.x1) * d1y - (b.y1 - a.y1) * d1x) / den;
+    if (t <= 1e-6 || t >= 1 - 1e-6 || u <= 1e-6 || u >= 1 - 1e-6) return null;
+    return [a.x1 + t * d1x, a.y1 + t * d1y];
+  };
+  let crossings = 0, crossingsWithoutHop = 0;
+  const allHops = edges.flatMap((e) => e.hops);
+  // A2: Kreuzungen auf den rohen DOM-Segmenten (so wie gezeichnet, inkl.
+  // Hop-Chords E1->E2). Ein Hop-Chord liegt genau auf der Kreuzung -> gedeckt.
+  const origSegs = segs;
+  for (let i = 0; i < origSegs.length; i++) for (let j = i + 1; j < origSegs.length; j++) {
+    const a = origSegs[i], b = origSegs[j];
+    if (a.edge === b.edge || a.cyclic || b.cyclic) continue;
+    const c = segIntersect(a, b);
+    if (!c) continue;
+    crossings++;
+    const distToEnds = Math.min(
+      Math.hypot(c[0] - a.x1, c[1] - a.y1), Math.hypot(c[0] - a.x2, c[1] - a.y2),
+      Math.hypot(c[0] - b.x1, c[1] - b.y1), Math.hypot(c[0] - b.x2, c[1] - b.y2));
+    if (distToEnds < 2 * HOP_R + 2) continue; // nahe Segmentenden: toleriert
+    // Renderer hoppt nicht, wenn ein beteiligtes Segment zu kurz fuer einen Bogen ist
+    if (Math.hypot(a.x2 - a.x1, a.y2 - a.y1) < 2 * HOP_R + 4) continue;
+    if (Math.hypot(b.x2 - b.x1, b.y2 - b.y1) < 2 * HOP_R + 4) continue;
+    const hasHop = allHops.some((h) => Math.hypot(h[0] - c[0], h[1] - c[1]) < 2 * HOP_R + 4);
+    if (!hasHop) { crossingsWithoutHop++; if (crossingsWithoutHop <= 3) failures.push('A2 crossing without hop at ' + c.map(v => v.toFixed(0)) + ' (edges ' + a.edge + ' x ' + b.edge + ')'); }
+  }
+  metrics.crossings = crossings;
+  metrics.hopsParsed = allHops.length;
+  metrics.crossingsWithoutHop = crossingsWithoutHop;
+  if (crossingsWithoutHop > 0) failures.push('A2: ' + crossingsWithoutHop + ' crossings without hop');
+
   metrics.maxSegmentOverlapPx = Math.round(maxOverlap * 10) / 10;
   metrics.overlappingSegmentPairs = overlapPairs;
   metrics.junctions = junctions;
