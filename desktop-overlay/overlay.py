@@ -324,13 +324,15 @@ def category_seconds_today(stats, cat_keys, now):
     return total
 
 
-def compute_display(timer, stats, base_ts, base_dur, cfg, theme_bg, mono, now, kde_activity=""):
+def compute_display(timer, stats, base_ts, base_dur, cfg, theme_bg, mono, now, kde_activity="", alarm_ack=False):
     """Pure render decision for the overlay window.
 
-    Returns {"label", "sublabel", "bg", "fg", "show_pause", "show_repeat",
-    "show_vibe_corner"}. All time-dependent inputs are passed explicitly
-    (mono = time.monotonic(), now = datetime.now()) so the result is fully
-    deterministic in tests. `kde_activity` = current KDE activity name.
+    Returns {"label", "sublabel", "pomodoro_label", "bg", "fg", "show_pause",
+    "show_repeat", "show_vibe_corner", "alarm"}. All time-dependent inputs are
+    passed explicitly (mono = time.monotonic(), now = datetime.now()) so the
+    result is fully deterministic in tests. `kde_activity` = current KDE
+    activity name. `alarm_ack` = user quittierte the blinking alarm with a
+    click -> alarm is cleared (no more blink) until the next activity.
     """
     timer = timer or {}
     stats = stats or {}
@@ -429,6 +431,10 @@ def compute_display(timer, stats, base_ts, base_dur, cfg, theme_bg, mono, now, k
             # the show_pomodoro toggle is on; blinking works without it)
             if pom > 0 and cfg.get("show_pomodoro", False):
                 pomodoro_label = f"P {fmt_remaining(max(0, pom * 60 - int(elapsed)))}"
+    if alarm and alarm_ack:
+        # user clicked the blinking overlay once -> quittieren, bis die
+        # naechste Aktivitaet startet (kein Blinken mehr, Weckton aus)
+        alarm = None
     if alarm and int(mono) % 2 == 0:
         bg = ALARM_BG
     fg = fg_for_bg(bg)
@@ -746,6 +752,8 @@ class OverlayApp:
         self._kde_activity = ""         # current KDE activity name (D-Bus)
         self._last_corner = None       # last (show_vibe_corner, bg) applied
         self._last_alarm = None        # last pomodoro/countdown alarm state (for one-shot bell)
+        self._alarm_ack = False         # user quittierte the blinking alarm with a click
+        self._alarm_activity = None    # activity_id the current alarm belongs to
         self._last_pomodoro = None     # last pomodoro row text (show/hide only on change)
         self._activity_job = None
 
@@ -833,7 +841,15 @@ class OverlayApp:
             self._corner_drag = False
             return
         if self._drag_start is not None and not self._moved:
-            webbrowser.open(dashboard_url(self.cfg))
+            # Erster Klick waehrend aktivem Pomodoro/Countdown-Alarm quittiert
+            # nur das Blinken - das Dashboard oeffnet erst beim naechsten Klick.
+            last = self._last_display or {}
+            if last.get("alarm") and not self._alarm_ack:
+                self._alarm_ack = True
+                self._last_display = None  # force re-render without blink
+                self._render()
+            else:
+                webbrowser.open(dashboard_url(self.cfg))
         self._drag_start = None
         self._corner_drag = False
         self.cfg["x"] = self.root.winfo_x()
@@ -1184,6 +1200,12 @@ class OverlayApp:
     def _on_timer(self, data):
         self._timer_data = data
         entry = data.get("entry") or {}
+        # alarm quittierung zuruecksetzen, sobald eine andere (oder keine)
+        # Aktivitaet laeuft - erst dann blinkt ein neuer Ablauf wieder
+        aid = entry.get("activity_id") if data.get("running") else None
+        if aid != self._alarm_activity:
+            self._alarm_activity = aid
+            self._alarm_ack = False
         fixed = data.get("fixed_entry") or {}
         # If the API does not embed the activity object, resolve it from the
         # cached activities map so the overlay color shows immediately
@@ -1330,6 +1352,7 @@ class OverlayApp:
             # by the local UTC offset (e.g. +1h in CET)
             datetime.now().astimezone(),
             kde_activity=self._kde_activity,
+            alarm_ack=self._alarm_ack,
         )
         # one-shot audible bell when a pomodoro/countdown alarm fires (opt-in,
         # default off; the visual blink is always active)

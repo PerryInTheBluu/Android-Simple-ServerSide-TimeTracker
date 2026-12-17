@@ -399,6 +399,22 @@ class TestPomodoroCountdownAlarm(unittest.TestCase):
         self.assertEqual(d["pomodoro_label"], "P 0:00")
         self.assertEqual(d["alarm"], "pomodoro")
 
+    def test_alarm_ack_stops_blink(self):
+        # erster Klick auf das blinkende Overlay quittiert den Alarm:
+        # kein Blinken mehr (bg normal), bis die naechste Aktivitaet startet
+        cfg = make_cfg()
+        cfg["pomodoro_minutes"] = 25
+        timer = running_timer(ACT_CRT, 7200)
+        d = overlay.compute_display(timer, STATS, MONO, 7200, cfg, THEME_BG, 1000.0, NOW,
+                                    alarm_ack=True)
+        self.assertIsNone(d["alarm"])
+        self.assertEqual(d["bg"], "#2196F3")
+        # ohne ack blinkt es weiterhin
+        d = overlay.compute_display(timer, STATS, MONO, 7200, cfg, THEME_BG, 1000.0, NOW,
+                                    alarm_ack=False)
+        self.assertEqual(d["alarm"], "pomodoro")
+        self.assertEqual(d["bg"], overlay.ALARM_BG)
+
     def test_defaults(self):
         cfg = overlay.DEFAULT_CONFIG
         self.assertEqual(cfg["pomodoro_minutes"], 25)

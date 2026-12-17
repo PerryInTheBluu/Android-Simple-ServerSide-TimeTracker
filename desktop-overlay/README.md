@@ -52,9 +52,9 @@ Geschätzter Verbrauch: **< 0.2% Akku/8h** mit WebSocket, ~1% mit reinem 5s-Poll
 
 - **Ziehen**: Overlay verschieben
 - **Shift + Ziehen**: Overlay skalieren
-- **Klick** (ohne Ziehen): Dashboard im Browser öffnen (mit `dashboard_autoclose` inkl. `?stt_autoclose=1`, Tab schließt sich bei Aktivitätswechsel selbst)
+- **Klick** (ohne Ziehen): Dashboard im Browser öffnen (mit `dashboard_autoclose` inkl. `?stt_autoclose=1`, Tab schließt sich bei Aktivitätswechsel selbst). Ausnahme: Blinkt das Overlay gerade wegen abgelaufenem Pomodoro/Countdown, quittiert der **erste** Klick nur den Alarm (Blinken aus), erst der nächste Klick öffnet das Dashboard
 - **Rechter Klick**: Einstellungen öffnen
-- **Pomodoro/Countdown abgelaufen**: Overlay blinkt rot (1s-Takt); Weckton nur wenn `alarm_sound` an
+- **Pomodoro/Countdown abgelaufen**: Overlay blinkt rot (1s-Takt); erster Klick quittiert das Blinken, Weckton nur wenn `alarm_sound` an
 
 ## Anzeige
 
