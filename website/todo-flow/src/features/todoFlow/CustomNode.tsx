@@ -38,7 +38,6 @@ function CustomNode({ id, data, selected }: NodeProps<TodoNode>) {
         />
       ))}
       <div className="todo-node-title">{data.title}</div>
-      <div className="todo-node-sub">{data.done ? 'erledigt' : 'offen'}</div>
       {Array.from({ length: outCount }, (_, i) => (
         <Handle
           key={`out-${i}`}

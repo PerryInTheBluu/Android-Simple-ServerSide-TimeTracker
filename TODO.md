@@ -90,7 +90,7 @@
 - [ ] **B4 [P3] Start-Todos von Bändern hervorheben** — Gruppe: Darstellung/Highlight
   - `start` = keine Prerequisites, `single` = start ohne Dependents (wie v8: blauer/pinker Rand). Innerhalb eines Bands die Start-Todos markieren. Visuell konsistent zu `done`/`selected`.
 
-- [ ] **B5 [P3] „offen/erledigt"-Hinweis in der Todo-Box entfernen (`CustomNode.tsx`)** — Gruppe: Darstellung
+- [x] **B5 [P3] „offen/erledigt"-Hinweis in der Todo-Box entfernen (`CustomNode.tsx`)** — Gruppe: Darstellung — erledigt in `feat/todo-flow-s1`
   - Sub-Label raus; Erledigt-Zustand weiterhin über Grün/durchgestrichen erkennbar.
 
 - [ ] **B6 [P3] Suchfunktion** — Gruppe: Suche

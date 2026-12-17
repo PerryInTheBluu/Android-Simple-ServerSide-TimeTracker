@@ -171,12 +171,6 @@ body,
   font-size: 13px;
 }
 
-.todo-node-sub {
-  font-size: 11px;
-  color: #9a9a9a;
-  margin-top: 3px;
-}
-
 /* --- Kanten-Label (Zyklus) --- */
 .todo-edge-label {
   background: #2c2c2c;

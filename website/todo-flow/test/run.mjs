@@ -348,6 +348,15 @@ async function runChromium() {
   report('chromium', 'D7b C2 Shift-Drag selektiert + Delete löscht Selektion (d inkl. Kante a->d)',
     selBefore.length === 1 && selBefore[0] === 'd' && nc2 === 3 && ec5 === 2 && chkC2b.failures.length === 0,
     `sel=${JSON.stringify(selBefore)}, nodes ${nc1}->${nc2}, edges ${ec4}->${ec5}, failures=[${chkC2b.failures.slice(0, 2).join('; ')}]`);
+  // D8: B5 kein offen/erledigt-Sublabel mehr; erledigt nur über .done (grün/durchgestrichen)
+  const subCount = await wrappedExec(`return document.querySelectorAll('.todo-node-sub').length`);
+  const doneInfo = JSON.parse(await wrappedExec(`return (() => {
+    const n = document.querySelector('.react-flow__node[data-id="a"] .todo-node');
+    return JSON.stringify({ hasDone: n.classList.contains('done'), strike: getComputedStyle(n.querySelector('.todo-node-title')).textDecorationLine });
+  })()`));
+  report('chromium', 'D8 B5 Sublabel entfernt, erledigt nur via .done + line-through',
+    subCount === 0 && doneInfo.hasDone && doneInfo.strike.includes('line-through'),
+    `sub=${subCount}, done=${doneInfo.hasDone}, strike=${doneInfo.strike}`);
   await wrappedExec(`window.__setV2(false); return 1`);
   await browser.close();
 }
