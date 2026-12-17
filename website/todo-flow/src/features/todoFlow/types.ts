@@ -52,5 +52,8 @@ export interface TodoEdgeData {
   live?: boolean;
   // versetzter X-Bend für Live-Kanten (verhindert gemeinsame Segmente)
   bendX?: number;
+  // A2: Kreuzungspunkte auf dieser Kante, an denen ein Halbkreis-Bogen
+  // ("Hubel") gezeichnet wird, damit klar ist, dass sich die Linien nicht berühren
+  hops?: { x: number; y: number }[];
   [key: string]: unknown;
 }
