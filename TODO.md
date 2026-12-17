@@ -70,8 +70,8 @@
 - [x] **A2 [P2] „Hubel" am Kreuzungspunkt** — erledigt 2026-12-17 (Commit `0f94b5f4b`)
   - `hops.ts` erkennt proper intersections aller Kanten-Segmente (ELK + Live), Hop (Halbkreis r=8) auf der Kante mit groesserer id, geclampt/merged. Checker: crossings brauchen Hop, Hop-Punkte zaehlen nicht als Junction. Chromium 27/27 + Fuzz 200/200 + FuzzDrag 40/40, Firefox headed E8: 99 crossings / 0 ohne Hop.
 
-- [ ] **A3 [P3] Hover-Highlight: über einer Todo leuchten alle Prerequisite-Todos grün, alle abhängigen rot (`CustomNode.tsx`, `TodoFlowGraph.tsx`)** — Gruppe: Interaktion/Lesbarkeit
-  - Nur die Boxen einfärben, nicht die Pfeile; Kontrast/Lesbarkeit wahren (z. B.dezente Flächenfarbe + farbiger Rand). Prereqs rekursiv oder nur direkt? Mit User klären; Vorschlag: nur direkte Nachbarn.
+- [x] **A3 [P3] Hover-Highlight** — erledigt 2026-12-17 (Commit `6d9612668`), nur direkte Nachbarn (Vorschlag aus dem Todo)
+  - Hover ueber Todo: direkte Prereqs gruen, direkte Dependents rot — nur Boxen (dezente Flaeche + farbiger Rand), nie Pfeile. DOM-Klassen per useEffect (Re-Render wuerde Drag abbrechen, siehe A1). Tests D3/D3b: Chromium 29/29, Fuzz 200/200, FuzzDrag 40/40, Firefox headed identisch.
 
 - [ ] **A4 [P4] Runde Ecken an den Pfeilen (`CustomEdge.tsx`)** — Gruppe: Edge-Rendering
   - Statt harter 90°-Kanten gerundete Ecken (Radius ~8px) rendern — ELK-Wegpunkte und Live-Pfade beide berücksichtigen, Clipping am Boxrand darf darunter nicht leiden.
