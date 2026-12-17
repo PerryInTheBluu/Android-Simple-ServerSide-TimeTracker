@@ -103,7 +103,7 @@ Diese Variante ist für einen einzelnen Benutzer konfiguriert:
 
 Der Server (`server/`) wird selbst gehostet:
 Docker-Compose + PostgreSQL auf **`time` (`192.168.0.15:8080`)** hinter **`caddy`** (`https://time.ts.piusdischinger.com` mit Cloudflare DNS-01 TLS). Siehe [server/README.md](server/README.md) und [server/caddy/README.md](server/caddy/README.md).
-Das dazugehörige Web-Dashboard für PC & Tablet liegt in [website/README.md](website/README.md).
+Das dazugehörige Web-Dashboard für PC & Laptop liegt in [website/README.md](website/README.md) (Handy & Tablet nutzen die Android-App).
 
 Die App synchronisiert offline-first: alle Daten bleiben lokal (Room),
 Synchronisierung läuft automatisch im Hintergrund (WorkManager) sowie binnen

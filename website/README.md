@@ -1,10 +1,10 @@
 # Stundenplan-Auswertung & Live-Dashboard (Website)
 
-Weboberfläche zur Live-Zeiterfassung und Analyse der Uni-Daten (Anwesenheit, Stunden pro Fach, Vorbereitungen) auf PC, Laptop und Tablet.
+Weboberfläche zur Live-Zeiterfassung und Analyse der Uni-Daten (Anwesenheit, Stunden pro Fach, Vorbereitungen) auf PC und Laptop. Handy & Tablet nutzen die Android-App; die Website ist nur für Desktop-Geräte gedacht (die das Linux-Overlay unter `desktop-overlay/` nutzen).
 
 ## Betrieb
 
-### Option A: Dauerhaft 24/7 über Caddy (empfohlen für PC, Tablet & Laptop)
+### Option A: Dauerhaft 24/7 über Caddy (empfohlen für PC & Laptop)
 
 `index.html` wird statisch von `ct-caddy` unter `/var/www/timetracker/index.html` ausgeliefert, während `/api/*` an `ct-time` (`192.168.0.15:8080`) weitergeleitet wird (siehe [`../server/caddy/README.md`](../server/caddy/README.md)).
 

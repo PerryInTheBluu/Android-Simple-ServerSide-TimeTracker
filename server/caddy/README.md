@@ -2,7 +2,7 @@
 
 Diese Anleitung beschreibt die Einrichtung von Caddy auf dem Proxmox LXC Container **`ct-caddy`**, um:
 1. Das FastAPI-Backend auf **`ct-time` (`192.168.0.15:8080`)** per HTTPS (Cloudflare DNS-01 Challenge) im Tailnet bereitzustellen.
-2. Das Web-Dashboard (`website/index.html`) 24/7 für PC, Tablet und Laptop direkt über Caddy auszuliefern.
+2. Das Web-Dashboard (`website/index.html`) 24/7 für PC und Laptop direkt über Caddy auszuliefern (Handy & Tablet nutzen die Android-App).
 
 ---
 
@@ -98,7 +98,7 @@ Alternativ auf `ct-caddy` selbst, falls das Repo dort lokal liegt:
 
 ## 4. Verifikation
 
-- **Web-Dashboard:** `https://time.ts.piusdischinger.com` im Browser öffnen (PC, Tablet, Laptop).
+- **Web-Dashboard:** `https://time.ts.piusdischinger.com` im Browser öffnen (PC, Laptop).
 - **API Health (von `ct-caddy` oder PC):**
   ```bash
   curl -i https://time.ts.piusdischinger.com/api/docs
