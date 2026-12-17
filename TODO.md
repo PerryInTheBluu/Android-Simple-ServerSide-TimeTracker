@@ -98,7 +98,7 @@
 
 # Flowchart-Todo (`website/todo-flow/`) — Teil 3: Fehlende Funktionen 2
 
-- [ ] **C1 [P2] Manuelles Pfeile ziehen (Todos verbinden/lösen per Drag vom Handle) (`TodoFlowGraph.tsx`, `CustomNode.tsx`)** — Gruppe: Interaktion
+- [x] **C1 [P2] Manuelles Pfeile ziehen (Todos verbinden/lösen per Drag vom Handle) (`TodoFlowGraph.tsx`, `CustomNode.tsx`)** — Gruppe: Interaktion — erledigt in `feat/todo-flow-s1`
   - `nodesConnectable` aktivieren, `onConnect` → dep hinzufügen (mit Zyklusprüfung, Zyklus ablehnen oder als Zyklus markieren), Doppelklick/Klick auf Pfeil → dep entfernen. Handles nutzbar machen (Hover sichtbar).
 
 - [ ] **C2 [P2] Löschen von Todos** — Gruppe: Interaktion

@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Background, Controls, MiniMap, ReactFlow, type Node } from '@xyflow/react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Background, Controls, MiniMap, ReactFlow, type Connection, type Node } from '@xyflow/react';
 import type { FlowPoint, TodoEdgeData, TodoItem } from './types';
 import { NODE_HEIGHT, NODE_WIDTH } from './types';
 import { useElkLayout } from './useElkLayout';
@@ -23,7 +23,22 @@ interface ManualPos {
 // Kanten an verschobenen Todos routen live über die Handle-Positionen.
 // "Auto-Layout" löscht alle manuellen Positionen.
 export default function TodoFlowGraph({ todos, draggable = false, onDraggingChange }: { todos: TodoItem[]; draggable?: boolean; onDraggingChange?: (d: boolean) => void }) {
-  const { nodes: layoutNodes, edges: layoutEdges, ready } = useElkLayout(todos);
+  // C1: Dep-Overlay — manuell hinzugefügte/ entfernte Kanten liegen lokal im
+  // Graph (added/removed als "source->target") und werden über die Todos gelegt,
+  // bevor das Layout berechnet wird. Zyklus-Kanten werden vom Layout wie
+  // gehabt als cyclic markiert (rot gestrichelt + Label).
+  const [addedDeps, setAddedDeps] = useState<string[]>([]);
+  const [removedDeps, setRemovedDeps] = useState<ReadonlySet<string>>(new Set());
+  const todosForLayout = useMemo(() => {
+    const out = todos.map((t) => ({ ...t, deps: t.deps.filter((d) => !removedDeps.has(`${d}->${t.id}`)) }));
+    for (const key of addedDeps) {
+      const [src, tgt] = key.split('->');
+      const t = out.find((x) => x.id === tgt);
+      if (t && src !== tgt && !t.deps.includes(src)) t.deps = [...t.deps, src];
+    }
+    return out;
+  }, [todos, addedDeps, removedDeps]);
+  const { nodes: layoutNodes, edges: layoutEdges, ready } = useElkLayout(todosForLayout);
   const [manualPos, setManualPos] = useState<ManualPos>({});
 
   // Verwaiste manuelle Positionen (Todo gelöscht) verwerfen.
@@ -52,13 +67,34 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const prereqIds = useMemo(() => {
     if (!hoveredId) return new Set<string>();
-    const t = todos.find((x) => x.id === hoveredId);
+    const t = todosForLayout.find((x) => x.id === hoveredId);
     return new Set(t?.deps ?? []);
-  }, [hoveredId, todos]);
+  }, [hoveredId, todosForLayout]);
   const dependentIds = useMemo(() => {
     if (!hoveredId) return new Set<string>();
-    return new Set(todos.filter((t) => t.deps.includes(hoveredId)).map((t) => t.id));
-  }, [hoveredId, todos]);
+    return new Set(todosForLayout.filter((t) => t.deps.includes(hoveredId)).map((t) => t.id));
+  }, [hoveredId, todosForLayout]);
+
+  // C1: Kante per Drag vom Source-Handle zum Target-Handle hinzufügen.
+  // key = "source->target" (gleiches Schema wie die Edge-IDs im Layout).
+  const onConnect = useCallback((c: Connection) => {
+    if (!c.source || !c.target || c.source === c.target) return;
+    const key = `${c.source}->${c.target}`;
+    setRemovedDeps((s) => {
+      if (!s.has(key)) return s;
+      const n = new Set(s);
+      n.delete(key);
+      return n;
+    });
+    setAddedDeps((arr) => (arr.includes(key) ? arr : [...arr, key]));
+  }, []);
+
+  // C1: Klick auf eine Kante entfernt die dep (Overlays beider Richtungen).
+  const onEdgeClick = useCallback((_e: unknown, edge: { id: string; source: string; target: string }) => {
+    const key = `${edge.source}->${edge.target}`;
+    setAddedDeps((arr) => arr.filter((k) => k !== key));
+    setRemovedDeps((s) => new Set(s).add(key));
+  }, []);
 
   // B1: Rubber-Band-Mehrfachselektion — Shift+Drag auf leerem Canvas (Pane)
   // zieht ein Rechteck; alle Nodes, die es schneidet, werden selektiert.
@@ -279,11 +315,13 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
         edgeTypes={edgeTypes}
         onNodeDragStart={draggable ? onNodeDragStart : undefined}
         onNodeDragStop={draggable ? onNodeDragStop : undefined}
+        onConnect={draggable ? onConnect : undefined}
+        onEdgeClick={draggable ? onEdgeClick : undefined}
         onNodeMouseEnter={(_e, node) => setHoveredId(node.id)}
         onNodeMouseLeave={() => setHoveredId(null)}
         fitView
         nodesDraggable={draggable}
-        nodesConnectable={false}
+        nodesConnectable={draggable}
         panOnScroll
         zoomOnScroll
         minZoom={0.2}

@@ -276,6 +276,45 @@ async function runChromium() {
   await new Promise((r) => setTimeout(r, 300));
   const sel2 = await wrappedExec(`return document.querySelectorAll('.react-flow__node.selected').length`);
   report('chromium', 'D5b B1 Plain-Click auf Pane cleart Selektion', sel2 === 0, `selected=${sel2} @(${panePt.x.toFixed(0)},${panePt.y.toFixed(0)})`);
+  // D6: C1 Kanten per Drag verbinden / per Klick entfernen (v2 aktiv aus D1)
+  const edgeCount = () => wrappedExec(`return document.querySelectorAll('.react-flow__edge').length`);
+  const ec0 = await edgeCount();
+  // Handle-Positionen jeweils frisch abfragen (Re-Layout nach jeder neuen Kante!)
+  const handlePos = async (id, sel) => JSON.parse(await wrappedExec(`return (() => {
+    const el = document.querySelector('.react-flow__node[data-id="' + ${JSON.stringify(id)} + '"] .react-flow__handle.' + ${JSON.stringify(sel)});
+    const b = el.getBoundingClientRect(); return JSON.stringify({ x: b.left + b.width / 2, y: b.top + b.height / 2 });
+  })()`));
+  const dragHandle = async (fromId, toId) => {
+    const from = await handlePos(fromId, 'source');
+    const to = await handlePos(toId, 'target');
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    for (let i = 1; i <= 8; i++) await page.mouse.move(from.x + ((to.x - from.x) * i) / 8, from.y + ((to.y - from.y) * i) / 8);
+    await page.mouse.up();
+    await new Promise((r) => setTimeout(r, 600));
+  };
+  // D6a: a -> e verbinden (e ist isoliert)
+  await dragHandle('a', 'e');
+  const ec1 = await edgeCount();
+  const chkC1a = await wrappedExec(`return (${CHECK_SRC})(${JSON.stringify({ expectNodes: 5, expectEdges: 4 })})`);
+  report('chromium', 'D6a C1 Kante per Drag verbinden: a->e, Kanten 3->4, Layout fehlerfrei',
+    ec0 === 3 && ec1 === 4 && chkC1a.failures.length === 0, `edges ${ec0}->${ec1}, failures=[${chkC1a.failures.slice(0, 2).join('; ')}]`);
+  // D6b: c -> a verbinden (Zyklus a->b->c->a): Kante wird als Zyklus markiert (gestrichelt)
+  await dragHandle('c', 'a');
+  const ec2 = await edgeCount();
+  const cycCount = await wrappedExec(`return Array.from(document.querySelectorAll('.react-flow__edge path')).filter((p) => (p.getAttribute('style') || '').includes('dasharray')).length`);
+  report('chromium', 'D6b C1 Zyklus-Kante c->a wird als Zyklus markiert (gestrichelt)',
+    ec2 === 5 && cycCount >= 1, `edges=${ec2}, dashed=${cycCount}`);
+  // D6c: Klick auf Kante a->b entfernt die dep
+  const edgeClicked = await wrappedExec(`return (() => {
+    const g = document.querySelector('.react-flow__edge[data-id="a->b"]');
+    if (!g) return 'no-edge-el';
+    g.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    return 'ok';
+  })()`);
+  await new Promise((r) => setTimeout(r, 600));
+  const ec3 = await edgeCount();
+  report('chromium', 'D6c C1 Klick auf Kante a->b entfernt dep', edgeClicked === 'ok' && ec3 === ec2 - 1, `clicked=${edgeClicked}, edges ${ec2}->${ec3}`);
   await wrappedExec(`window.__setV2(false); return 1`);
   await browser.close();
 }

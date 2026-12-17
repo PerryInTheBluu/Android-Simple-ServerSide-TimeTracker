@@ -76,6 +76,40 @@ body,
   box-shadow: 0 0 0 3px rgba(138, 182, 97, 0.25);
 }
 
+/* B1: Rubber-Band-Selektion — .selected sitzt auf dem RF-Wrapper, die Box
+   ist das Kind .todo-node. Rechteck in client-Koordinaten -> position: fixed. */
+.react-flow__node.selected .todo-node {
+  border-color: #8ab661;
+  box-shadow: 0 0 0 3px rgba(138, 182, 97, 0.35);
+}
+
+.todo-selection-rect {
+  position: fixed;
+  border: 1px solid #8ab661;
+  background: rgba(138, 182, 97, 0.12);
+  pointer-events: none;
+  z-index: 10;
+}
+
+/* C1: Handles sind nur im Verbindungs-Modus (Klasse .connectable) und per
+   Node-Hover sichtbar; waehrend des Ziehens einer Verbindung (connecting /
+   valid / invalid) immer. Klick auf Kante loescht die dep -> pointer-Cursor. */
+.react-flow__handle {
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.react-flow__node:hover .react-flow__handle.connectable,
+.react-flow__handle.connecting,
+.react-flow__handle.valid,
+.react-flow__handle.invalid {
+  opacity: 1;
+}
+
+.react-flow__edge {
+  cursor: pointer;
+}
+
 .todo-node.done {
   border-color: #7bb661;
   opacity: 0.6;
