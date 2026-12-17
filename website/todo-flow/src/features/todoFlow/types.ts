@@ -7,9 +7,10 @@ export interface TodoItem {
   title: string;
   done: boolean;
   deps: string[];
-  // B2: Optionaler Band-Name — Todos mit gleichem Band werden als
-  // umschließende Box (Band) gruppiert und per ELK compound layoutet.
-  band?: string;
+  // Tags gehören zum Band (siehe computeBands): eine Notiz trägt ihre Tags,
+  // das Band zeigt die Union der Tags seiner Notizen. Eine einzelne Notiz
+  // ohne Abhängigkeiten ist kein Band — Tags darauf sind ein Regelverstoß.
+  tags?: string[];
 }
 
 // Eine gerichtete Abhängigkeit: source muss vor target erledigt sein.
@@ -31,6 +32,7 @@ export const NODE_HEIGHT = 72;
 export interface TodoNodeData {
   title: string;
   done: boolean;
+  tags?: string[];
   // Anzahl Handles links/rechts — je eine pro Kante, damit sich Kanten
   // auch an den Boxrändern nicht denselben Punkt teilen müssen.
   inCount?: number;

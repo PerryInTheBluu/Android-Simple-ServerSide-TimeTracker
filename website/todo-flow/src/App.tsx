@@ -12,15 +12,16 @@ function readHashSeed(): number | null {
 
 // Debug-Demo: `#demo=cross` lädt ein festes, eindeutig benanntes Szenario
 // (Alpha..Echo + lange Kante Alpha->Echo, die durch die Mittelspalte läuft).
+// Alle fünf hängen zusammen -> ein Band; die Tags zeigen die Band-Tags.
 // `#debug` (oder im Hash enthalten) zeigt auf jeder Karte die Node-ID als Tag.
 export function readHashDemo(): TodoItem[] | null {
   if (!/demo=cross/.test(window.location.hash)) return null;
   return [
-    { id: 'alpha', title: 'Alpha — Start', done: false, deps: [] },
-    { id: 'bravo', title: 'Bravo (braucht Alpha)', done: false, deps: ['alpha'] },
+    { id: 'alpha', title: 'Alpha — Start', done: false, deps: [], tags: ['Vorlesung'] },
+    { id: 'bravo', title: 'Bravo (braucht Alpha)', done: false, deps: ['alpha'], tags: ['Übung'] },
     { id: 'charlie', title: 'Charlie (braucht Bravo)', done: false, deps: ['bravo'] },
-    { id: 'delta', title: 'Delta (braucht Alpha)', done: false, deps: ['alpha'] },
-    { id: 'echo', title: 'Echo (braucht Alpha, lange Kante)', done: false, deps: ['alpha'] },
+    { id: 'delta', title: 'Delta (braucht Alpha)', done: false, deps: ['alpha'], tags: ['Übung', 'Klausur'] },
+    { id: 'echo', title: 'Echo (braucht Alpha, lange Kante)', done: false, deps: ['alpha'], tags: ['Klausur'] },
   ];
 }
 
@@ -46,15 +47,9 @@ export default function App() {
   const [seed, setSeed] = useState<number | null>(readHashSeed);
   const [v2, setV2] = useState(false);
   const [dragging, setDragging] = useState(false);
-  // B2: Explizite Band-Liste (erlaubt auch leere Bänder; die Todos tragen
-  // den Band-Namen im Feld `band`).
-  const [bands, setBands] = useState<string[]>([]);
-
-  const assignBand = (todoId: string, band: string | null) => {
-    setTodos((ts) => ts.map((t) => (t.id === todoId ? { ...t, band: band ?? undefined } : t)));
-  };
-  const createBand = (name: string) => {
-    setBands((bs) => (bs.includes(name) ? bs : [...bs, name]));
+  // Tags einer Notiz setzen (Band-Zugehörigkeit ergibt sich aus den deps).
+  const setTags = (todoId: string, tags: string[]) => {
+    setTodos((ts) => ts.map((t) => (t.id === todoId ? { ...t, tags } : t)));
   };
 
   // Test-Hook: erlaubt Headless-Tests, die Todo-Liste zur Laufzeit zu wechseln.
@@ -130,7 +125,7 @@ export default function App() {
         }}
       />
       <main className="app-main">
-        <TodoFlowGraph todos={todos} draggable={v2} onDraggingChange={setDragging} bands={bands} onAssignBand={assignBand} onCreateBand={createBand} />
+        <TodoFlowGraph todos={todos} draggable={v2} onDraggingChange={setDragging} onSetTags={setTags} />
       </main>
     </div>
   );

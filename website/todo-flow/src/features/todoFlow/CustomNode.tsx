@@ -38,6 +38,13 @@ function CustomNode({ id, data, selected }: NodeProps<TodoNode>) {
         />
       ))}
       <div className="todo-node-title">{data.title}</div>
+      {(data.tags ?? []).length > 0 && (
+        <div className="todo-node-tags">
+          {(data.tags ?? []).map((t) => (
+            <span key={t} className="todo-node-tag">{t}</span>
+          ))}
+        </div>
+      )}
       {(data.showId as boolean) && <div className="todo-node-id">#{id}</div>}
       {Array.from({ length: outCount }, (_, i) => (
         <Handle

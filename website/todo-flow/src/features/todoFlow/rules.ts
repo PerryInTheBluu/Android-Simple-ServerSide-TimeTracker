@@ -14,6 +14,12 @@ export interface EngineNode {
   y: number;
   w?: number;
   h?: number;
+  tags?: string[];
+}
+
+export interface EngineBand {
+  id: string;
+  members: string[];
 }
 
 export interface EngineEdge {
@@ -28,6 +34,7 @@ export interface EngineEdge {
 export interface EngineState {
   nodes: EngineNode[];
   edges: EngineEdge[];
+  bands?: EngineBand[];
 }
 
 // --- Geometrie-Helfer ---
@@ -199,7 +206,69 @@ function ruleKeineTagUeberdeckung(s: EngineState): RuleViolation[] {
   return out;
 }
 
-export const ALL_RULES = [ruleNurPfeil, ruleNurStrichstartUndPfeilspitze, ruleKeineKanteDurchKarte, ruleHopBeiKreuzung, ruleKeineTagUeberdeckung];
+// „Band = zwei oder mehr Boxen, die voneinander abhängen": Jede
+// Zusammenhangskomponente (aus den Kanten, ungerichtet) mit >= 2 Mitgliedern
+// muss als Band vorhanden sein, und jedes Band braucht >= 2 Mitglieder.
+// Single-Notes dürfen in keinem Band liegen.
+function ruleBandAbZweiAbhaengigen(s: EngineState): RuleViolation[] {
+  const out: RuleViolation[] = [];
+  const parent = new Map<string, string>();
+  const find = (x: string): string => {
+    let r = parent.get(x) ?? x;
+    if (r === x) return x;
+    r = find(r);
+    parent.set(x, r);
+    return r;
+  };
+  for (const n of s.nodes) if (!parent.has(n.id)) parent.set(n.id, n.id);
+  for (const e of s.edges) {
+    if (!parent.has(e.source)) parent.set(e.source, e.source);
+    if (!parent.has(e.target)) parent.set(e.target, e.target);
+    const ra = find(e.source), rb = find(e.target);
+    if (ra !== rb) parent.set(ra, rb);
+  }
+  const comps = new Map<string, string[]>();
+  for (const n of s.nodes) {
+    const r = find(n.id);
+    const arr = comps.get(r) ?? [];
+    arr.push(n.id);
+    comps.set(r, arr);
+  }
+  const bandMembers = new Set((s.bands ?? []).flatMap((b) => b.members));
+  for (const members of comps.values()) {
+    if (members.length < 2) {
+      if (bandMembers.has(members[0])) {
+        out.push({ rule: 'band-ab-zwei-abhaengigen', detail: `Single-Note ${members[0]} liegt in einem Band` });
+      }
+      continue;
+    }
+    const band = (s.bands ?? []).find((b) => b.members.includes(members[0]) && b.members.length === members.length);
+    if (!band) {
+      out.push({ rule: 'band-ab-zwei-abhaengigen', detail: `Komponente [${members.join(', ')}] (${members.length} Boxen) hat kein Band` });
+    }
+  }
+  for (const b of s.bands ?? []) {
+    if (b.members.length < 2) {
+      out.push({ rule: 'band-ab-zwei-abhaengigen', detail: `${b.id}: Band mit < 2 Mitgliedern` });
+    }
+  }
+  return out;
+}
+
+// „Tags nur in Bändern": Ein Tag gehört zu einem Band. Eine Notiz mit Tags,
+// die in keinem Band liegt (Single-Note), verstößt dagegen.
+function ruleTagsNurInBaendern(s: EngineState): RuleViolation[] {
+  const out: RuleViolation[] = [];
+  const bandMembers = new Set((s.bands ?? []).flatMap((b) => b.members));
+  for (const n of s.nodes) {
+    if ((n.tags ?? []).length > 0 && !bandMembers.has(n.id)) {
+      out.push({ rule: 'tags-nur-in-baendern', detail: `${n.id} hat Tags [${(n.tags ?? []).join(', ')}], ist aber kein Band-Mitglied` });
+    }
+  }
+  return out;
+}
+
+export const ALL_RULES = [ruleNurPfeil, ruleNurStrichstartUndPfeilspitze, ruleKeineKanteDurchKarte, ruleHopBeiKreuzung, ruleKeineTagUeberdeckung, ruleBandAbZweiAbhaengigen, ruleTagsNurInBaendern];
 
 export function checkRules(s: EngineState): RuleViolation[] {
   return ALL_RULES.flatMap((r) => r(s));

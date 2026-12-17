@@ -1,0 +1,101 @@
+# Test-Ressourcen Todo-Flow — Orientierung für Sessions
+
+Stand: 2026-12-17. Diese Datei beschreibt, wo eine Session arbeiten darf/muss,
+welche Server-Ports belegt sind und alles Wichtige zum Testen.
+
+## 1. Arbeitsorte (Worktrees) — nicht vermischen
+
+| Ort | Branch | Zweck |
+|---|---|---|
+| `/home/piusd/Projekte/Android-Simple-ServerSide-TimeTracker` | `feat/todo-graph-planner` | Haupt-Repo, Nicht anfassen für Todo-Flow |
+| `/tmp/wt-merge` | `feat/todo-flow-merge-check` | **Todo-Flow-Arbeitsplatz** (S1+S2+S3 gemergt) |
+| `/tmp/wt-gui` | `feat/todo-flow-merge-check` | GUI-Dev-Server des Users (Port 5173) |
+
+- Todo-Flow-Code liegt ONLY unter `website/todo-flow/` im Worktree `/tmp/wt-merge`.
+- `/tmp/wt-merge/website/todo-flow/node_modules` ist ein Symlink auf das Haupt-Repo — nicht löschen.
+- Nach jedem Push: `git -C /tmp/wt-gui reset --hard origin/feat/todo-flow-merge-check`.
+  Der User muss den Dev-Server dann neu starten (vite.config wurde ggf. geändert).
+
+## 2. Ports — Trennung parallel laufender Sessions
+
+| Port | Wer | Nicht anfassen |
+|---|---|---|
+| **5173** | GUI-Dev-Server (`/tmp/wt-gui`, `vite --port 5173`) | **niemals killen** — User testet live darin |
+| **5399** | Test-Suite `node test/run.mjs chromium` (startet eigenen `vite preview`) | nur für Tests |
+| **5401** | Fuzz `node test/repro.mjs fuzz|fuzzdrag` (eigener `vite preview`) | nur für Tests |
+
+- Eigene Ad-hoc-Testskripte ebenfalls auf 5399/5401 oder einen freien Port ausweichen.
+- Vor Testläufen prüfen: `ss -tln | grep -E ':(5399|5401)'` — ein verwaister `vite preview`
+  auf dem Port liefert still den falschen `dist`-Stand.
+- `pkill -f vite` matcht die eigene Shell — stattdessen gezielt `pkill -x chromium` o. ä.
+- Hintergrund-Prozesse mit `&` sterben mit dem Bash-Call: Server + Test + curl in EINEN
+  foreground-Bash-Call packen (Muster in `test/run.mjs`/`repro.mjs`).
+
+## 3. Node-Umgebung (GLIBCXX-Falle)
+
+Alle node/npm/npx-Befehle mit sauberer Umgebung:
+
+```bash
+env -i PATH=/usr/bin:/bin HOME=$USER USER=$USER LOGNAME=$USER <command>
+```
+
+Ohne das bricht das vscode-gebündelte libstdc++ das System-Node (GLIBCXX_3.4.30 nicht gefunden).
+
+## 4. Test-Befehle (aus `/tmp/wt-merge/website/todo-flow`)
+
+```bash
+npm run build                       # TypeScript + Vite-Build
+node test/run.mjs chromium          # Suite (aktuell 44 Tests)
+node test/repro.mjs fuzz 200        # 200 Zufalls-Seeds
+node test/repro.mjs fuzzdrag 40     # 40 Seeds mit Maus-Drags
+```
+
+## 5. Test-Architektur
+
+- `test/shared.mjs`: `CHECK_SRC` (In-Page-Geometrie-Checker), `SET_AND_WAIT_SRC`
+  (Todos setzen + auf Layout warten), `SCENARIOS` (base, branching, cycle, bands, bandBig, E1–E15).
+- `test/run.mjs`: Suite (S1–S3, B1–B2, C1–C2, D1–D8, E-Fälle), Chromium via puppeteer-core.
+- `test/repro.mjs`: `fuzz` (Zufalls-Graphen), `fuzzdrag` (Zufalls-Graphen + Maus-Drags).
+- **`expectNodes` zählt nur Todo-Nodes, NICHT Band-Boxen** (`band:*`). Band-Anzahl separat
+  über `metrics.bands` bzw. `expectBands` prüfen.
+- Screenshots landen in `/tmp/vibe-scratchpad/`.
+
+## 6. Debug-Schnittstelle (Browser-unabhängig)
+
+- URL: `http://127.0.0.1:5173/todo-flow/#demo=cross&debug`
+- `#demo=cross`: festes Szenario alpha..echo (alle verbunden = 1 Band, Tags:
+  alpha=Vorlesung, bravo=Übung, delta=Übung+Klausur, echo=Klausur).
+- `#debug`: ID-Tags an jeder Box/Kante, Debug-Panel, Fit-View-Hotkey `f`.
+- Live-Ist-Zustand serverseitig: `curl -s http://127.0.0.1:5173/__debug/state`
+  (App postet debounced per `POST /__debug/state`; Endpoint in `vite.config.ts`).
+- In-Page: `window.__debugState()`, `window.__actions`, `window.__violations`,
+  Test-Hooks `window.__setTodos(todos)`, `window.__setV2(true)` (Drag-Modus!).
+
+## 7. Domänen-Regeln (Rules-Engine `src/features/todoFlow/rules.ts`)
+
+`ALL_RULES` (7 Regeln): `nur-pfeil`, `nur-strichstart-und-pfeilspitze`,
+`keine-kante-durch-karte`, `hop-bei-kreuzung`, `keine-tag-ueberdeckung`,
+`band-ab-zwei-abhaengigen`, `tags-nur-in-baendern`.
+
+**Bänder sind abgeleitet, nicht zugewiesen** (NEU, in Arbeit):
+- Band = Zusammenhangskomponente von >= 2 Boxen über deps (ungerichtet), siehe
+  `src/features/todoFlow/bands.ts` (`computeBands`). Single-Note = kein Band.
+- Dep zwischen Single-Note und Band → Note wird automatisch Band-Mitglied, behält alle Daten.
+- Tags sitzen an den Notizen (`todo.tags?: string[]`); das Band zeigt die Union
+  (Header-Chips). Ein Tag kann 1..n Notizen haben.
+- Tag auf einer Single-Note = Regelverstoß `tags-nur-in-baendern`.
+- Kontextmenü (Rechtsklick auf Todo) = **Tag-Editor** (früher: Band-Zuweisung — entfernt).
+- Band-Container sind `pointer-events: none !important` (Todo-Children `all !important`),
+  sonst blockiert das Band Rubber-Band-Selektion und Pane-Interaktion.
+
+## 8. Offene Punkte / parallele Arbeit
+
+- **Band-Refactoring ist UNCOMMITTED im Worktree `/tmp/wt-merge`** (Types, bands.ts,
+  useElkLayout, rules, TodoFlowGraph, App, CSS, Tests). Suite 44/44 grün.
+- **Fuzz seed=68 offen**: `A2 crossing without hop at 240,387 (edges t02->t05 x t01->t12)` —
+  mutmaßlich durch Band-Container-Routing; noch nicht diagnostiziert.
+- Der User optimiert parallel die Tests (eigene Session) — Testdateien können sich
+  ändern; vor eigenen Test-Änderungen `git -C /tmp/wt-merge status` und die parallele
+  Arbeit nicht überschreiben.
+- Violations-Memo muss absolute Positionen verwenden (Child-Nodes sind relativ zum
+  Band-Container) — bei Band-Szenarien können sonst False-Positives entstehen.

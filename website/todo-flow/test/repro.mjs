@@ -11,7 +11,7 @@ import { CHECK_SRC, SET_AND_WAIT_SRC } from './shared.mjs';
 import { buildDemoTodos, DEMO_TODO_COUNT } from '../src/features/todoFlow/demoScenario.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const PORT = 5201;
+const PORT = 5401;
 const BASE = `http://127.0.0.1:${PORT}/`;
 const cleanEnv = { ...process.env };
 delete cleanEnv.LD_LIBRARY_PATH;

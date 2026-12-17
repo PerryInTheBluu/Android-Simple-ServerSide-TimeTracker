@@ -5,14 +5,18 @@ import { MarkerType, type Edge, type Node } from '@xyflow/react';
 import type { FlowPoint, TodoItem } from './types';
 import { NODE_HEIGHT, NODE_WIDTH } from './types';
 import { useDependencyGraph } from './useDependencyGraph';
+import { computeBands } from './bands';
 
 // Eine ELK-Instanz wiederverwenden (teuer zu erzeugen).
 const elk = new ELK();
 
 export interface BandBox {
-  // React-Flow-Node-ID des Bands ("band:<name>")
+  // React-Flow-Node-ID des Bands ("band:<kleinste Mitglieds-id>")
   id: string;
+  // Anzeigetitel (Union der Band-Tags bzw. "Band")
   name: string;
+  members: string[];
+  tags: string[];
   x: number;
   y: number;
   width: number;
@@ -42,33 +46,25 @@ export function useElkLayout(todos: TodoItem[]): LayoutResult {
   const depEdges = useDependencyGraph(uniqueTodos);
   const [result, setResult] = useState<LayoutResult>({ nodes: [], edges: [], bands: [], ready: false });
 
-  // B2: Band-Liste = alle in Todos vergebenen Bänder.
-  const bandNames = useMemo(() => {
-    const names = new Set<string>();
-    for (const t of uniqueTodos) if (t.band) names.add(t.band);
-    return [...names];
-  }, [uniqueTodos]);
+  // Bänder werden aus den Abhängigkeiten abgeleitet (Zusammenhangskomponenten
+  // mit >= 2 Mitgliedern) — eine manuelle Band-Zuweisung gibt es nicht.
+  const bands = useMemo(() => computeBands(uniqueTodos), [uniqueTodos]);
+  const bandOfTodo = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const b of bands) for (const id of b.members) m.set(id, b.id);
+    return m;
+  }, [bands]);
 
   useEffect(() => {
     let cancelled = false;
 
     const acyclic = depEdges.filter((e) => !e.cyclic);
 
-    // B2: ELK-Compound-Graph — jedes Band ist ein Container-Knoten, seine
-    // Todos liegen als Children darin. Dadurch wächst die Band-Box automatisch
-    // mit und ELK garantiert, dass sich Band-Boxen nicht überlappen.
-    const bandIdOf = (name: string) => `band:${name}`;
-    const byBand = new Map<string, typeof uniqueTodos>();
-    const free: typeof uniqueTodos = [];
-    for (const t of uniqueTodos) {
-      if (t.band) {
-        const arr = byBand.get(t.band) ?? [];
-        arr.push(t);
-        byBand.set(t.band, arr);
-      } else {
-        free.push(t);
-      }
-    }
+    // ELK-Compound-Graph — jedes abgeleitete Band ist ein Container-Knoten,
+    // seine Todos liegen als Children darin. Dadurch wächst die Band-Box
+    // automatisch mit und ELK garantiert, dass sich Band-Boxen nicht überlappen.
+    const byId = new Map(uniqueTodos.map((t) => [t.id, t]));
+    const free = uniqueTodos.filter((t) => !bandOfTodo.has(t.id));
     const childNode = (t: (typeof uniqueTodos)[number]) => ({
       id: t.id,
       width: NODE_WIDTH,
@@ -97,11 +93,11 @@ export function useElkLayout(todos: TodoItem[]): LayoutResult {
         'elk.layered.cycleBreaking.strategy': 'DEPTH_FIRST',
       },
       children: [
-        ...bandNames.map((name) => ({
-          id: bandIdOf(name),
-          // Platz oben für das Band-Label, rundherum für den Rahmen.
+        ...bands.map((b) => ({
+          id: b.id,
+          // Platz oben für das Band-Label (Tags), rundherum für den Rahmen.
           layoutOptions: { 'elk.padding': '[top=36,left=18,bottom=18,right=18]' },
-          children: (byBand.get(name) ?? []).map(childNode),
+          children: b.members.map((id) => childNode(byId.get(id)!)),
         })),
         ...free.map(childNode),
       ],
@@ -117,18 +113,21 @@ export function useElkLayout(todos: TodoItem[]): LayoutResult {
       .then((g) => {
         if (cancelled) return;
 
-        // B2: Container-Positionen/-Größen der Bänder auslesen; Todo-Positionen
+        // Container-Positionen/-Größen der Bänder auslesen; Todo-Positionen
         // sind relativ zum jeweiligen Band-Container (React Flow erwartet bei
         // parentId genau das: child position relativ zum parent).
-        const bands: BandBox[] = [];
+        const bandMeta = new Map(bands.map((b) => [b.id, b]));
+        const bandBoxes: BandBox[] = [];
         const pos = new Map<string, { x: number; y: number }>();
         const parentOf = new Map<string, string>();
         for (const c of g.children ?? []) {
           if (c.id.startsWith('band:')) {
-            const name = c.id.slice('band:'.length);
-            bands.push({
+            const meta = bandMeta.get(c.id);
+            bandBoxes.push({
               id: c.id,
-              name,
+              name: meta?.name ?? c.id.slice('band:'.length),
+              members: meta?.members ?? [],
+              tags: meta?.tags ?? [],
               x: c.x ?? 0,
               y: c.y ?? 0,
               width: c.width ?? 240,
@@ -146,8 +145,8 @@ export function useElkLayout(todos: TodoItem[]): LayoutResult {
           id: t.id,
           type: 'todo',
           position: pos.get(t.id) ?? { x: 0, y: 0 },
-          parentId: t.band ? bandIdOf(t.band) : undefined,
-          data: { title: t.title, done: t.done, band: t.band },
+          parentId: bandOfTodo.get(t.id),
+          data: { title: t.title, done: t.done, tags: t.tags },
           draggable: false, // Positionen kommen vom Layout, nicht von Hand
         }));
 
@@ -157,7 +156,7 @@ export function useElkLayout(todos: TodoItem[]): LayoutResult {
         // Todos) liegen im Root-Koordinatensystem. React Flow erwartet
         // absolute Koordinaten -> Offset des gemeinsamen Parent-Containers
         // addieren.
-        const bandPos = new Map(bands.map((b) => [b.id, { x: b.x, y: b.y }]));
+        const bandPos = new Map(bandBoxes.map((b) => [b.id, { x: b.x, y: b.y }]));
         const pointsByEdge = new Map<string, FlowPoint[]>();
         for (const e of g.edges ?? []) {
           const [src, tgt] = e.id.split('->');
@@ -186,7 +185,7 @@ export function useElkLayout(todos: TodoItem[]): LayoutResult {
             : { type: MarkerType.ArrowClosed, color: '#9a9a9a', width: 20, height: 20 },
         }));
 
-        setResult({ nodes, edges, bands, ready: true });
+        setResult({ nodes, edges, bands: bandBoxes, ready: true });
       })
       .catch((err) => {
         console.error('ELK layout failed:', err);
@@ -195,7 +194,7 @@ export function useElkLayout(todos: TodoItem[]): LayoutResult {
     return () => {
       cancelled = true;
     };
-  }, [uniqueTodos, depEdges, bandNames]);
+  }, [uniqueTodos, depEdges, bands, bandOfTodo]);
 
   return result;
 }

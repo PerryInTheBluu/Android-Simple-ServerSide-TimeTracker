@@ -16,7 +16,7 @@ import { CHECK_SRC, SET_AND_WAIT_SRC, FPS_SRC, SCENARIOS, makeBigTodos, EDGE_CAS
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SHOTS = '/tmp/vibe-scratchpad';
 fs.mkdirSync(SHOTS, { recursive: true });
-const PORT = 5199;
+const PORT = 5399;
 const BASE = `http://127.0.0.1:${PORT}/`;
 const cleanEnv = { ...process.env };
 delete cleanEnv.LD_LIBRARY_PATH;
@@ -173,30 +173,44 @@ async function runBandTests(browser, exec, load, screenshot, reload) {
     `bands=${c.metrics.bands}, overlapPairs=${c.metrics.overlappingSegmentPairs}, failures=[${c.failures.slice(0, 5).join('; ')}]`);
   await screenshot(`${browser}-b2-big.png`);
 
-  // B2c: Band-Zuordnung ändert sich zur Laufzeit -> Re-Layout (a3 wechselt von
-  // Backend zu Frontend; Band-Boxen passen sich an, Mitglieder drin).
-  const moved = SCENARIOS.bands.todos.map((t) => (t.id === 'a3' ? { ...t, band: 'Frontend' } : t));
-  await load(moved, SCENARIOS.bands.expectNodes, SCENARIOS.bands.expectEdges);
+  // B2c: Single-Note x bekommt eine Abhängigkeit auf a1 -> x wird Teil des
+  // Bands (abgeleitet), behält aber Titel/tags; Band-Box wächst mit.
+  const joined = SCENARIOS.bands.todos.map((t) => (t.id === 'x' ? { ...t, deps: ['a1'], tags: ['Backend'] } : t));
+  await load(joined, 6, 4);
   c = await exec(`return (${CHECK_SRC})(${JSON.stringify({
-    expectNodes: SCENARIOS.bands.expectNodes,
-    expectEdges: SCENARIOS.bands.expectEdges,
+    expectNodes: 6,
+    expectEdges: 4,
     expectBands: [
-      { name: 'Backend', members: ['a1', 'a2'] },
-      { name: 'Frontend', members: ['b1', 'b2', 'b3', 'a3'] },
+      { name: 'a1', members: ['a1', 'a2', 'a3', 'x'] },
+      { name: 'b1', members: ['b1', 'b2'] },
     ],
   })})`);
-  report(browser, 'B2c Band-Wechsel zur Laufzeit: Re-Layout, a3 in Frontend-Box, keine Reste',
+  report(browser, 'B2c Dep von Single-Note ins Band: x ist Band-Mitglied, behält Daten, Box wächst',
     c.failures.length === 0 && c.metrics.bands === 2,
     `bands=${c.metrics.bands}, failures=[${c.failures.slice(0, 5).join('; ')}]`);
 
-  // B2d: Band entfernen (alle ohne band) -> keine Band-Boxen mehr
+  // B2d: alle deps entfernen -> keine Bänder mehr (Single-Notes sind keine Bands)
   if (reload) await reload();
-  const noBands = SCENARIOS.bands.todos.map((t) => { const { band, ...rest } = t; return rest; });
-  await load(noBands, 7, SCENARIOS.bands.expectEdges);
-  c = await exec(`return (${CHECK_SRC})(${JSON.stringify({ expectNodes: 7, expectEdges: SCENARIOS.bands.expectEdges })})`);
-  report(browser, 'B2d alle Bänder entfernt: keine Band-Boxen mehr, Graph intakt',
+  const noDeps = SCENARIOS.bands.todos.map((t) => ({ ...t, deps: [] }));
+  await load(noDeps, 6, 0);
+  c = await exec(`return (${CHECK_SRC})(${JSON.stringify({ expectNodes: 6, expectEdges: 0 })})`);
+  report(browser, 'B2d alle deps entfernt: keine Band-Boxen mehr, Graph intakt',
     c.failures.length === 0 && c.metrics.bands === 0,
     `bands=${c.metrics.bands}, failures=[${c.failures.slice(0, 4).join('; ')}]`);
+
+  // B2e: Tag-Regel — Tag auf Single-Note ist ein Verstoß, sobald die Note per
+  // Dep ins Band kommt, ist der Verstoß weg und das Band trägt den Tag.
+  await load(SCENARIOS.bands.todos.map((t) => (t.id === 'x' ? { ...t, tags: ['Übung'] } : t)), 6, 3);
+  let v = await exec('return (window.__violations || []).map(v => v.rule + ": " + v.detail)');
+  report(browser, 'B2e Tag auf Single-Note x -> Violation tags-nur-in-baendern',
+    v.some((x) => x.startsWith('tags-nur-in-baendern')),
+    `violations=[${v.slice(0, 3).join('; ')}]`);
+  await load(SCENARIOS.bands.todos.map((t) => (t.id === 'x' ? { ...t, deps: ['a1'], tags: ['Übung'] } : t)), 6, 4);
+  v = await exec('return (window.__violations || []).map(v => v.rule + ": " + v.detail)');
+  const bandTags = await exec('return Array.from(document.querySelectorAll(".todo-band-tag")).map(e => e.textContent)');
+  report(browser, 'B2f x mit Dep + Tag im Band: keine Tag-Violation mehr, Band-Tags enthalten Übung',
+    !v.some((x) => x.startsWith('tags-nur-in-baendern')) && JSON.stringify(bandTags).indexOf('\u00dcbung') !== -1,
+    `violations=[${v.slice(0, 3).join('; ')}], bands=${JSON.stringify(bandTags).slice(0, 160)}`);
 }
 
 // ---------- Chromium via puppeteer-core ----------
@@ -294,9 +308,11 @@ async function runChromium() {
   await new Promise((r) => setTimeout(r, 300));
   const hlAfter = await wrappedExec(`return document.querySelectorAll('.react-flow__node[class*="hl-"]').length`);
   report('chromium', 'D3b Hover weg: keine Highlight-Klassen mehr', hlAfter === 0, `hl-count=${hlAfter}`);
-  // D4: A4 Runde Ecken — mind. eine Kante hat Arc an einem Bend, Clipping am Boxrand ok
-  const arcCount = await wrappedExec(`return document.querySelectorAll('.react-flow__edge path.react-flow__edge-path').length && Array.from(document.querySelectorAll('.react-flow__edge path.react-flow__edge-path')).filter(p => (p.getAttribute('d')||'').includes(' A8 8')).length`);
-  const chkD4 = await wrappedExec(`return (${CHECK_SRC})(${JSON.stringify({ expectNodes: 5, expectEdges: 3 })})`);
+  // D4: A4 Runde Ecken — Branching-Szenario (mehr Kanten -> Bends), danach Base neu laden
+  await load(SCENARIOS.branching.todos, SCENARIOS.branching.expectNodes, SCENARIOS.branching.expectEdges);
+  const arcCount = await wrappedExec(`return Array.from(document.querySelectorAll('.react-flow__edge path.react-flow__edge-path')).filter(p => (p.getAttribute('d')||'').includes(' A8 8')).length`);
+  const chkD4 = await wrappedExec(`return (${CHECK_SRC})(${JSON.stringify({ expectNodes: SCENARIOS.branching.expectNodes, expectEdges: SCENARIOS.branching.expectEdges, skipIsolated: true })})`);
+  await load(SCENARIOS.base.todos, SCENARIOS.base.expectNodes, SCENARIOS.base.expectEdges);
   report('chromium', 'D4 A4 Runde Ecken an Bends (Arc r=8), Clipping am Boxrand unberuehrt',
     arcCount > 0 && chkD4.failures.length === 0,
     `arcs=${arcCount}, failures=[${chkD4.failures.slice(0, 2).join('; ')}]`);
@@ -388,7 +404,7 @@ async function runChromium() {
   const ec3 = await edgeCount();
   report('chromium', 'D6c C1 Klick auf Kante a->b entfernt dep', edgeClicked === 'ok' && ec3 === ec2 - 1, `clicked=${edgeClicked}, edges ${ec2}->${ec3}`);
   // D7: C2 Todos löschen — Zustand nach D6: nodes {a,b,c,d,e}, edges {b->c, a->d, a->e, c->a}
-  const nodeCount = () => wrappedExec(`return document.querySelectorAll('.react-flow__node').length`);
+  const nodeCount = () => wrappedExec(`return document.querySelectorAll(".react-flow__node:not([data-id^='band:'])").length`);
   // D7a: ×-Button auf Todo b klicken -> Todo weg, seine Kante (b->c) auch
   const delClicked = await wrappedExec(`return (() => {
     const b = document.querySelector('.react-flow__node[data-id="b"] .todo-node-delete');

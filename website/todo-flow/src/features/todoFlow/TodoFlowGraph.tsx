@@ -18,12 +18,11 @@ interface ManualPos {
   [id: string]: { x: number; y: number };
 }
 
-// B2: Kontextmenü-Zustand — todoId null = Menü auf leerem Canvas (Pane).
+// Kontextmenü-Zustand — Rechtsklick auf eine Todo-Box öffnet den Tag-Editor.
 interface MenuState {
   x: number;
   y: number;
-  todoId: string | null;
-  newBand: boolean;
+  todoId: string;
 }
 
 // Fit-View per Hotkey 'f' + initial nach Layout fitten.
@@ -56,7 +55,7 @@ function FitViewHotkey({ ready }: { ready: boolean }) {
 // Manuell verschobene Positionen werden gemerkt und überleben Re-Layouts;
 // Kanten an verschobenen Todos routen live über die Handle-Positionen.
 // "Auto-Layout" löscht alle manuellen Positionen.
-export default function TodoFlowGraph({ todos, draggable = false, onDraggingChange, bands = [], onAssignBand, onCreateBand }: { todos: TodoItem[]; draggable?: boolean; onDraggingChange?: (d: boolean) => void; bands?: string[]; onAssignBand?: (todoId: string, band: string | null) => void; onCreateBand?: (name: string) => void }) {
+export default function TodoFlowGraph({ todos, draggable = false, onDraggingChange, onSetTags }: { todos: TodoItem[]; draggable?: boolean; onDraggingChange?: (d: boolean) => void; onSetTags?: (todoId: string, tags: string[]) => void }) {
   // Debug-Modus (`#debug` im Hash): ID-Tags an jeder Box und Kante, Action-Log,
   // Fit-View-Hotkey 'f'. Ausgewertet über window.__actions / window.__debugState.
   const debug = /debug/.test(window.location.hash);
@@ -94,7 +93,8 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
     (window as unknown as { __debugState?: () => unknown }).__debugState = () => ({
       hash: window.location.hash,
       todos: todosForLayout,
-      nodes: nodes.map((n) => ({ id: n.id, x: n.position.x, y: n.position.y, band: (n.data as { name?: string }).name })),
+      nodes: nodes.map((n) => ({ id: n.id, x: n.position.x, y: n.position.y, tags: ((n.data as { tags?: string[] }).tags ?? []) })),
+      bands: layoutBands.map((b) => ({ id: b.id, members: b.members, tags: b.tags })),
       edges: edges.map((e) => ({ id: e.id, source: e.source, target: e.target, cyclic: Boolean((e.data as { cyclic?: boolean }).cyclic) })),
       manualPos: effectiveManual,
       deletedIds: [...deletedIds],
@@ -142,14 +142,7 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
   // bewegt sich über livePos flüssig mit.
   const [livePos, setLivePos] = useState<ManualPos>({});
   const [menu, setMenu] = useState<MenuState | null>(null);
-  const [menuBandInput, setMenuBandInput] = useState('');
-
-  // B2: Alle Band-Namen = explizite Liste + in Todos vergebene (Union).
-  const allBands = useMemo(() => {
-    const s = new Set<string>(bands);
-    for (const t of todos) if (t.band) s.add(t.band);
-    return [...s];
-  }, [bands, todos]);
+  const [menuTagInput, setMenuTagInput] = useState('');
 
   // Verwaiste manuelle Positionen (Todo gelöscht) verwerfen.
   const activeIds = useMemo(() => new Set(todosForLayout.map((t) => t.id)), [todosForLayout]);
@@ -247,7 +240,7 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
       zIndex: 0,
       draggable: false,
       selectable: false,
-      data: { name: b.name, color: bandColor(b.name), count: todos.filter((t) => t.band === b.name).length },
+      data: { name: b.name, color: bandColor(b.id), count: b.members.length, tags: b.tags },
     }));
     const todoNodes: Node[] = layoutNodes.map((n) => ({
       ...n,
@@ -263,7 +256,7 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
       },
     }));
     return [...bandNodes, ...todoNodes];
-  }, [layoutNodes, layoutBands, effectiveManual, livePos, draggable, layoutEdges, todos, deleteTodos, debugIds]);
+  }, [layoutNodes, layoutBands, effectiveManual, livePos, draggable, layoutEdges, deleteTodos, debugIds]);
 
   // C2: Delete/Backspace löscht die selektierten Todos (B1-Rubber-Band);
   // nur im Edit-Modus und nie während der Eingabe in einem Textfeld.
@@ -473,7 +466,10 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
   // an window.__violations, __debugState und (im Debug-Modus) ans Debug-Panel.
   const violations: RuleViolation[] = useMemo(() => {
     const es: EngineState = {
-      nodes: nodes.map((n) => ({ id: n.id, x: n.position.x, y: n.position.y })),
+      nodes: nodes
+        .filter((n) => n.type !== 'band')
+        .map((n) => ({ id: n.id, x: n.position.x, y: n.position.y, tags: (n.data as { tags?: string[] }).tags ?? [] })),
+      bands: layoutBands.map((b) => ({ id: b.id, members: b.members })),
       edges: edges.map((e) => ({
         id: e.id,
         source: e.source,
@@ -484,35 +480,40 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
       })),
     };
     return checkRules(es);
-  }, [nodes, edges]);
+  }, [nodes, edges, layoutBands]);
   useEffect(() => {
     (window as unknown as { __violations?: RuleViolation[] }).__violations = violations;
   }, [violations]);
 
   const graphRootRef = useRef<HTMLDivElement>(null);
 
-  // B2: Kontextmenü — Rechtsklick auf Todo: Band zuweisen/entfernen;
-  // Rechtsklick auf leerem Canvas: neues Band anlegen.
+  // Kontextmenü — Rechtsklick auf Todo: Tag-Editor. Bänder werden nicht
+  // manuell zugewiesen, sondern ergeben sich aus den Abhängigkeiten; das
+  // Band der Notiz wird nur angezeigt.
   const openNodeMenu = (event: React.MouseEvent, node: Node) => {
     event.preventDefault();
-    setMenu({ x: event.clientX, y: event.clientY, todoId: node.id, newBand: false });
-    setMenuBandInput('');
+    if (node.type === 'band') return;
+    setMenu({ x: event.clientX, y: event.clientY, todoId: node.id });
+    setMenuTagInput('');
   };
-  const openPaneMenu = (event: MouseEvent | React.MouseEvent) => {
-    event.preventDefault();
-    setMenu({ x: event.clientX, y: event.clientY, todoId: null, newBand: false });
-    setMenuBandInput('');
+  const closeMenu = () => { setMenu(null); setMenuTagInput(''); };
+  const menuTodo = menu ? todos.find((t) => t.id === menu.todoId) : undefined;
+  const menuTodoTags = menuTodo?.tags ?? [];
+  const menuBand = menuTodo ? layoutBands.find((b) => b.members.includes(menuTodo.id)) : undefined;
+  const addMenuTag = () => {
+    const tag = menuTagInput.trim();
+    if (!tag || !menu) return;
+    if (!menuTodoTags.includes(tag)) {
+      logAction('tag-add', { id: menu.todoId, tag });
+      onSetTags?.(menu.todoId, [...menuTodoTags, tag]);
+    }
+    setMenuTagInput('');
   };
-  const closeMenu = () => { setMenu(null); setMenuBandInput(''); };
-  const submitNewBand = () => {
-    const name = menuBandInput.trim();
-    if (!name || !menu) return;
-    onCreateBand?.(name);
-    if (menu.todoId) onAssignBand?.(menu.todoId, name);
-    closeMenu();
+  const removeMenuTag = (tag: string) => {
+    if (!menu) return;
+    logAction('tag-remove', { id: menu.todoId, tag });
+    onSetTags?.(menu.todoId, menuTodoTags.filter((t) => t !== tag));
   };
-
-  const menuTodoBand = menu?.todoId ? todos.find((t) => t.id === menu.todoId)?.band ?? null : null;
 
   return (
     <div className="todo-flow-graph" ref={graphRootRef}>
@@ -524,63 +525,28 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
           onClick={(e) => e.stopPropagation()}
           onContextMenu={(e) => e.preventDefault()}
         >
-          {menu.todoId ? (
-            <>
-              <div className="todo-flow-menu-title">Band zuweisen</div>
-              {allBands.length === 0 && <div className="todo-flow-menu-title">Noch keine Bänder</div>}
-              {allBands.map((b) => (
-                <button
-                  key={b}
-                  className={`todo-flow-menu-item${menuTodoBand === b ? ' active' : ''}`}
-                  onClick={() => { onAssignBand?.(menu.todoId!, b); closeMenu(); }}
-                >
-                  {b}
+          <div className="todo-flow-menu-title">Tags — {menu.todoId}</div>
+          {menuBand
+            ? <div className="todo-flow-menu-hint">Band: {menuBand.name} ({menuBand.members.length} Boxen, aus Abhängigkeiten abgeleitet)</div>
+            : <div className="todo-flow-menu-hint">Kein Band — erst Abhängigkeiten ergeben ein Band (ab 2 Boxen).</div>}
+          {menuTodoTags.length > 0 && (
+            <div className="todo-flow-menu-tags">
+              {menuTodoTags.map((t) => (
+                <button key={t} className="todo-node-tag" onClick={() => removeMenuTag(t)} title="Tag entfernen">
+                  {t} ×
                 </button>
               ))}
-              {menuTodoBand && (
-                <button
-                  className="todo-flow-menu-item"
-                  onClick={() => { onAssignBand?.(menu.todoId!, null); closeMenu(); }}
-                >
-                  Band entfernen
-                </button>
-              )}
-              <button
-                className="todo-flow-menu-item"
-                onClick={() => setMenu({ ...menu, newBand: true })}
-              >
-                Neues Band…
-              </button>
-            </>
-          ) : null}
-          {menu.todoId && menu.newBand && (
-            <>
-              <div className="todo-flow-menu-title">Neues Band</div>
-              <input
-                className="todo-flow-menu-input"
-                autoFocus
-                placeholder="Band-Name"
-                value={menuBandInput}
-                onChange={(e) => setMenuBandInput(e.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Enter') submitNewBand(); if (e.key === 'Escape') closeMenu(); }}
-              />
-              <button className="todo-flow-menu-item" onClick={submitNewBand}>Anlegen</button>
-            </>
+            </div>
           )}
-          {!menu.todoId && (
-            <>
-              <div className="todo-flow-menu-title">Band</div>
-              <input
-                className="todo-flow-menu-input"
-                autoFocus
-                placeholder="Neues Band-Name"
-                value={menuBandInput}
-                onChange={(e) => setMenuBandInput(e.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Enter') submitNewBand(); if (e.key === 'Escape') closeMenu(); }}
-              />
-              <button className="todo-flow-menu-item" onClick={submitNewBand}>Neues Band anlegen</button>
-            </>
-          )}
+          <input
+            className="todo-flow-menu-input"
+            autoFocus
+            placeholder="Tag hinzufügen (z. B. Übung, Vorlesung, Klausur)"
+            value={menuTagInput}
+            onChange={(e) => setMenuTagInput(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') addMenuTag(); if (e.key === 'Escape') closeMenu(); }}
+          />
+          <button className="todo-flow-menu-item" onClick={addMenuTag}>Tag hinzufügen</button>
         </div>
       )}
       {draggable && Object.keys(effectiveManual).length > 0 && (
@@ -616,7 +582,6 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
         onNodeMouseEnter={(_e, node) => setHoveredId(node.id)}
         onNodeMouseLeave={() => setHoveredId(null)}
         onNodeContextMenu={openNodeMenu}
-        onPaneContextMenu={openPaneMenu}
         onPaneClick={closeMenu}
         onNodeClick={closeMenu}
         fitView

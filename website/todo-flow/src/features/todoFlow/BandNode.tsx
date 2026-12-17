@@ -1,16 +1,19 @@
 import { memo } from 'react';
 import type { NodeProps } from '@xyflow/react';
 
-// B2: Band-Box — umschließende Region für alle Todos mit gleichem `band`.
+// Band-Box — umschließende Region für eine Zusammenhangskomponente von
+// >= 2 abhängigen Todos (aus den deps abgeleitet, siehe computeBands).
 // Position und Größe kommen vom ELK-Compound-Layout (useElkLayout), die
 // Kinder (Todo-Nodes) sitzen als React-Flow-Children mit parentId im Band.
-// Die Farbe wird aus dem Band-Namen gehasht, damit ein Band konsistent
+// Der Header zeigt die Band-Tags (Union der Notiz-Tags) + Mitgliederzahl.
+// Die Farbe wird aus der Band-ID gehasht, damit ein Band konsistent
 // dieselbe Farbe hat.
 
 export interface BandNodeData {
   name: string;
   color: string;
   count: number;
+  tags?: string[];
 }
 
 // Stabile Farbcodierung: einfacher String-Hash -> Palette.
@@ -32,6 +35,13 @@ function BandNode({ data }: NodeProps) {
       <div className="todo-band-label" style={{ color: d.color }}>
         {d.name} · {d.count}
       </div>
+      {(d.tags ?? []).length > 0 && (
+        <div className="todo-band-tags">
+          {(d.tags ?? []).map((t) => (
+            <span key={t} className="todo-band-tag">{t}</span>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

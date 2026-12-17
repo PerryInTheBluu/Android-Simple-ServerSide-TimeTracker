@@ -228,16 +228,20 @@ export const CHECK_SRC = `function checkGraph(opts) {
   if (selfOverlaps > 0) failures.push('self-overlapping edges: ' + selfOverlaps);
   if (opts.isolatedIds && !opts.skipIsolated) {
     const minX = Math.min.apply(null, nodes.map(n => n.x));
+    // Band-Box in Spalte 1 zaehlt nicht als Todo-Spalte: isolierte Nodes
+    // duerfen eine Spalte weiter rechts stehen (Band-Container + Padding).
+    const bandAtMin = bandNodes.some(b => Math.abs(b.x - minX) < 200);
+    const limit = minX + (bandAtMin ? 400 : 0) + EPS;
     for (const id of opts.isolatedIds) {
       const n = nodes.find(n => n.id === id);
       if (!n) { failures.push('isolated ' + id + ' missing'); continue; }
-      if (n.x > minX + EPS) failures.push('isolated ' + id + ' not in first column (x=' + n.x + ', minX=' + minX + ')');
+      if (n.x > limit) failures.push('isolated ' + id + ' not in first column (x=' + n.x + ', minX=' + minX + ')');
     }
   }
   if (opts.expectEdges !== undefined && edges.length !== opts.expectEdges) failures.push('edge count ' + edges.length + ' != ' + opts.expectEdges);
-  // B2: expectNodes zaehlt ALLE Nodes inkl. Band-Boxen (SET_AND_WAIT wartet
+  // B2: expectNodes zaehlt nur Todo-Nodes (Band-Boxen extra ueber metrics.bands); SET_AND_WAIT wartet
   // ebenfalls auf .react-flow__node gesamt).
-  if (opts.expectNodes !== undefined && allNodes.length !== opts.expectNodes) failures.push('node count ' + allNodes.length + ' != ' + opts.expectNodes);
+  if (opts.expectNodes !== undefined && nodes.length !== opts.expectNodes) failures.push('node count ' + nodes.length + ' != ' + opts.expectNodes);
   return {
     failures,
     metrics,
@@ -254,7 +258,7 @@ export const SET_AND_WAIT_SRC = `async function setTodosAndWait(todos, expectNod
   const nonce = (window.__setNonce || 0) + 1;
   window.__setTodos(todos);
   const matches = () => (window.__setNonce || 0) >= nonce
-    && document.querySelectorAll('.react-flow__node').length === expectNodes
+    && document.querySelectorAll(".react-flow__node:not([data-id^='band:'])").length === expectNodes
     && (expectEdges === undefined || document.querySelectorAll('.react-flow__edge').length === expectEdges);
   await new Promise((res, rej) => {
     let stableSince = null;
@@ -336,44 +340,41 @@ export const SCENARIOS = {
     expectNodes: 3,
     expectEdges: 3,
   },
-  // B2: Zwei Bänder mit Abhängigkeiten zwischen den Bändern (Kanten kreuzen
-  // Band-Grenzen) + ein Todo ohne Band.
+  // Bänder werden aus den deps abgeleitet (Zusammenhangskomponenten >= 2):
+  // Komponente 1 = a1->a2->a3, Komponente 2 = b1->b2, x ist Single-Note.
+  // Tags sitzen an den Notizen; das Band zeigt die Union.
   bands: {
     todos: [
-      { id: 'a1', title: 'A1 Konzept', done: true, deps: [], band: 'Backend' },
-      { id: 'a2', title: 'A2 API', done: false, deps: ['a1'], band: 'Backend' },
-      { id: 'a3', title: 'A3 DB', done: false, deps: ['a2'], band: 'Backend' },
-      { id: 'b1', title: 'B1 UI (braucht A3)', done: false, deps: ['a3'], band: 'Frontend' },
-      { id: 'b2', title: 'B2 Styles', done: false, deps: ['b1'], band: 'Frontend' },
-      { id: 'b3', title: 'B3 Test (braucht B2+A1)', done: false, deps: ['b2', 'a1'], band: 'Frontend' },
-      { id: 'x', title: 'X ohne Band', done: false, deps: [] },
+      { id: 'a1', title: 'A1 Konzept', done: true, deps: [], tags: ['Backend'] },
+      { id: 'a2', title: 'A2 API', done: false, deps: ['a1'], tags: ['Backend'] },
+      { id: 'a3', title: 'A3 DB', done: false, deps: ['a2'] },
+      { id: 'b1', title: 'B1 UI', done: false, deps: [], tags: ['Frontend'] },
+      { id: 'b2', title: 'B2 Styles', done: false, deps: ['b1'], tags: ['Frontend', 'Design'] },
+      { id: 'x', title: 'X einzeln', done: false, deps: [] },
     ],
-    expectNodes: 9, // 7 Todos + 2 Band-Boxen
-    expectEdges: 6, // a2<-a1, a3<-a2, b1<-a3, b2<-b1, b3<-b2, b3<-a1
+    expectNodes: 6, // 6 Todos (+ 2 Band-Boxen via metrics.bands)
+    expectEdges: 3, // a2<-a1, a3<-a2, b2<-b1
     expectBands: [
-      { name: 'Backend', members: ['a1', 'a2', 'a3'] },
-      { name: 'Frontend', members: ['b1', 'b2', 'b3'] },
+      { name: 'a1', members: ['a1', 'a2', 'a3'] },
+      { name: 'b1', members: ['b1', 'b2'] },
     ],
   },
-  // B2: Großes Band (8er-Kette) + kleines Band (4er-Kette), dazwischen deps —
-  // Band-Box muss mitwachsen, keine Überlappung, Kanten kreuzen Grenzen.
+  // Großes Band (8er-Kette) + kleines Band (4er-Kette), getrennt; f ist frei.
   bandBig: {
     todos: [
       ...Array.from({ length: 8 }, (_, i) => ({
-        id: `g${i}`, title: `G${i}`, done: i < 2, deps: i > 0 ? [`g${i - 1}`] : [], band: 'Groß',
+        id: `g${i}`, title: `G${i}`, done: i < 2, deps: i > 0 ? [`g${i - 1}`] : [],
       })),
       ...Array.from({ length: 4 }, (_, i) => ({
-        id: `k${i}`, title: `K${i}`, done: false,
-        deps: i === 0 ? ['g7'] : i === 1 ? ['k0', 'g3'] : [`k${i - 1}`],
-        band: 'Klein',
+        id: `k${i}`, title: `K${i}`, done: false, deps: i > 0 ? [`k${i - 1}`] : [],
       })),
-      { id: 'f', title: 'F frei', done: false, deps: ['g1'] },
+      { id: 'f', title: 'F frei', done: false, deps: [] },
     ],
-    expectNodes: 13 + 2, // 13 Todos (8 G + 4 K + F) + 2 Band-Boxen
-    expectEdges: 7 + 5 + 1, // G-Kette 7, K: g7/k0,g3/k1,k2/k3 = 5, F = 1
+    expectNodes: 13, // 13 Todos (8 G + 4 K + F) (+ 2 Band-Boxen via metrics.bands)
+    expectEdges: 7 + 3, // G-Kette 7, K-Kette 3
     expectBands: [
-      { name: 'Groß', members: ['g0', 'g1', 'g2', 'g3', 'g4', 'g5', 'g6', 'g7'] },
-      { name: 'Klein', members: ['k0', 'k1', 'k2', 'k3'] },
+      { name: 'g0', members: ['g0', 'g1', 'g2', 'g3', 'g4', 'g5', 'g6', 'g7'] },
+      { name: 'k0', members: ['k0', 'k1', 'k2', 'k3'] },
     ],
   },
 };
