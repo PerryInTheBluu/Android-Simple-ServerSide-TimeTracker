@@ -13,6 +13,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CHECK_SRC, SET_AND_WAIT_SRC } from './shared.mjs';
 import { generateTestData } from './generators.mjs';
+import { getSystemStats, recommendWorkers, formatStats } from './resources.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BASE_PORT = 5410;
@@ -113,12 +114,35 @@ async function runWorker(workerId, port, seeds) {
 }
 
 async function main() {
-  const workerCount = parseInt(process.argv[2] || '2', 10);
-  const seedsPerWorker = parseInt(process.argv[3] || '25', 10);
-  const totalSeeds = workerCount * seedsPerWorker;
+  // Phase 3b: Ressourcen-Analyse + adaptive Worker-Empfehlung
+  const args = process.argv.slice(2);
+  let workerCount = parseInt(args[0] || '0', 10); // 0 = auto
+  const seedsPerWorker = parseInt(args[1] || '25', 10);
+  const maxWorkersFlag = args.find((a) => a.startsWith('--max-workers='));
+  const maxWorkers = maxWorkersFlag
+    ? parseInt(maxWorkersFlag.split('=')[1], 10)
+    : undefined;
 
-  console.log(`=== Paralleler Fuzz-Runner (Phase 3a) ===`);
-  console.log(`  Worker: ${workerCount}, Seeds pro Worker: ${seedsPerWorker}, Total: ${totalSeeds}`);
+  // System-Stats vor dem Start
+  const stats = getSystemStats();
+  console.log(`=== Paralleler Fuzz-Runner (Phase 3a+b) ===`);
+  console.log(`  System: ${formatStats(stats)}`);
+
+  // Worker-Anzahl bestimmen
+  if (workerCount === 0) {
+    const rec = recommendWorkers({ maxWorkers: maxWorkers ?? stats.cpuCount });
+    workerCount = rec.recommended;
+    console.log(`  Auto-Empfehlung: ${workerCount} Worker — ${rec.reason}`);
+  } else {
+    console.log(`  Worker: ${workerCount} (manuell gesetzt)`);
+  }
+  if (maxWorkers && workerCount > maxWorkers) {
+    console.log(`  Warnung: workerCount (${workerCount}) > --max-workers (${maxWorkers}), reduziere`);
+    workerCount = maxWorkers;
+  }
+
+  const totalSeeds = workerCount * seedsPerWorker;
+  console.log(`  Seeds pro Worker: ${seedsPerWorker}, Total: ${totalSeeds}`);
   console.log(`  Ports: ${BASE_PORT}..${BASE_PORT + workerCount - 1}\n`);
 
   const t0 = Date.now();
@@ -138,8 +162,13 @@ async function main() {
   const totalPassed = results.reduce((s, r) => s + r.passed, 0);
   const totalFailed = results.reduce((s, r) => s + r.failed, 0);
 
+  // Ressourcen nach dem Lauf
+  const statsAfter = getSystemStats();
+
   console.log(`\n==== GESAMTERGEBNIS: ${totalPassed}/${totalPassed + totalFailed} PASS (${elapsed}s) ====`);
   console.log(`  Sequentialer Vergleich: ~${(elapsed * workerCount).toFixed(0)}s wäre sequentiell gewesen`);
+  console.log(`  Speedup: ~${(elapsed * workerCount / elapsed).toFixed(1)}x`);
+  console.log(`\n  System nach Test: ${formatStats(statsAfter)}`);
 
   if (totalFailed > 0) process.exitCode = 1;
 }
