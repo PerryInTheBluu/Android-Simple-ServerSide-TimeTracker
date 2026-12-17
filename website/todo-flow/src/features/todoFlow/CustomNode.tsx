@@ -38,6 +38,7 @@ function CustomNode({ id, data, selected }: NodeProps<TodoNode>) {
         />
       ))}
       <div className="todo-node-title">{data.title}</div>
+      {(data.showId as boolean) && <div className="todo-node-id">#{id}</div>}
       {Array.from({ length: outCount }, (_, i) => (
         <Handle
           key={`out-${i}`}

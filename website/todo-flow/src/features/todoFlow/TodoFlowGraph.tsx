@@ -60,6 +60,8 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
     return out;
   }, [todos, addedDeps, removedDeps, deletedIds]);
   const { nodes: layoutNodes, edges: layoutEdges, bands: layoutBands, ready } = useElkLayout(todosForLayout);
+  // Debug-Modus (`#debug` im Hash): jede Karte zeigt ihre Node-ID als Tag.
+  const debugIds = /debug/.test(window.location.hash);
   const [manualPos, setManualPos] = useState<ManualPos>({});
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [menuBandInput, setMenuBandInput] = useState('');
@@ -169,10 +171,11 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
         inCount: inCount[n.id] ?? 0,
         outCount: outCount[n.id] ?? 0,
         onRequestDelete: draggable ? deleteTodos : undefined,
+        showId: debugIds,
       },
     }));
     return [...bandNodes, ...todoNodes];
-  }, [layoutNodes, layoutBands, effectiveManual, draggable, layoutEdges, todos, deleteTodos]);
+  }, [layoutNodes, layoutBands, effectiveManual, draggable, layoutEdges, todos, deleteTodos, debugIds]);
 
   // C2: Delete/Backspace löscht die selektierten Todos (B1-Rubber-Band);
   // nur im Edit-Modus und nie während der Eingabe in einem Textfeld.

@@ -469,3 +469,27 @@ body,
   right: 12px;
   z-index: 10;
 }
+
+/* Debug-Modus (#debug): Node-ID als Tag auf der Karte */
+.todo-node-id {
+  position: absolute;
+  bottom: 4px;
+  right: 6px;
+  font-size: 10px;
+  font-family: monospace;
+  color: #8ab661;
+  background: rgba(0, 0, 0, 0.45);
+  border-radius: 4px;
+  padding: 1px 5px;
+  pointer-events: none;
+}
+
+/* Kanten liegen über den Karten: ein Pfeil wird nie von einer Karte
+   verdeckt (z.B. manuell gezogene Live-Kante quer durch eine Spalte). */
+.react-flow__edges {
+  z-index: 5;
+}
+
+.react-flow__nodes {
+  z-index: 1;
+}

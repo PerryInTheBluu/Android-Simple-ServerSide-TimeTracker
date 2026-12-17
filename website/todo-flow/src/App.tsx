@@ -10,6 +10,24 @@ function readHashSeed(): number | null {
   return m ? parseInt(m[1], 10) : null;
 }
 
+// Debug-Demo: `#demo=cross` lädt ein festes, eindeutig benanntes Szenario
+// (Alpha..Echo + lange Kante Alpha->Echo, die durch die Mittelspalte läuft).
+// `#debug` (oder im Hash enthalten) zeigt auf jeder Karte die Node-ID als Tag.
+export function readHashDemo(): TodoItem[] | null {
+  if (!/demo=cross/.test(window.location.hash)) return null;
+  return [
+    { id: 'alpha', title: 'Alpha — Start', done: false, deps: [] },
+    { id: 'bravo', title: 'Bravo (braucht Alpha)', done: false, deps: ['alpha'] },
+    { id: 'charlie', title: 'Charlie (braucht Bravo)', done: false, deps: ['bravo'] },
+    { id: 'delta', title: 'Delta (braucht Alpha)', done: false, deps: ['alpha'] },
+    { id: 'echo', title: 'Echo (braucht Alpha, lange Kante)', done: false, deps: ['alpha'] },
+  ];
+}
+
+export function isDebugHash(): boolean {
+  return /debug/.test(window.location.hash);
+}
+
 export default function App() {
   const [todos, setTodos] = useState<TodoItem[]>(() => {
     // Priorität: Test-Szenario (localStorage) > Demo-Seed (URL-Hash) > Testdaten
@@ -19,6 +37,8 @@ export default function App() {
     } catch {
       // ignorieren
     }
+    const demo = readHashDemo();
+    if (demo) return demo;
     const seed = readHashSeed();
     if (seed != null) return buildDemoTodos(seed);
     return testTodos;
