@@ -25,6 +25,7 @@ export default function App() {
   });
   const [seed, setSeed] = useState<number | null>(readHashSeed);
   const [v2, setV2] = useState(false);
+  const [dragging, setDragging] = useState(false);
 
   // Test-Hook: erlaubt Headless-Tests, die Todo-Liste zur Laufzeit zu wechseln.
   // Polling statt direktem Setter-Aufruf, damit es auch in Firefox/Marionette
@@ -38,27 +39,35 @@ export default function App() {
       __setV2: (v: boolean) => void;
       __v2Pending?: boolean;
     };
+    // Akku: Polling-Intervall erst starten, wenn ein Test-Hook wirklich
+    // aufgerufen wurde (lazy) — im Idle-Betrieb laeuft kein Timer.
+    let iv: ReturnType<typeof setInterval> | null = null;
+    const ensureIv = () => {
+      if (iv != null) return;
+      iv = setInterval(() => {
+        if (w.__pendingTodos) {
+          const t = w.__pendingTodos;
+          w.__pendingTodos = undefined;
+          w.__lastTodos = t;
+          setTodos(t);
+        }
+        if (w.__v2Pending !== undefined) {
+          const v = w.__v2Pending;
+          w.__v2Pending = undefined;
+          setV2(v);
+        }
+      }, 100);
+    };
     w.__setTodos = (t: TodoItem[]) => {
       w.__setNonce = (w.__setNonce ?? 0) + 1;
       w.__pendingTodos = t;
+      ensureIv();
     };
     w.__setV2 = (v: boolean) => {
       w.__v2Pending = v;
+      ensureIv();
     };
-    const iv = setInterval(() => {
-      if (w.__pendingTodos) {
-        const t = w.__pendingTodos;
-        w.__pendingTodos = undefined;
-        w.__lastTodos = t;
-        setTodos(t);
-      }
-      if (w.__v2Pending !== undefined) {
-        const v = w.__v2Pending;
-        w.__v2Pending = undefined;
-        setV2(v);
-      }
-    }, 100);
-    return () => clearInterval(iv);
+    return () => { if (iv != null) clearInterval(iv); };
   }, []);
 
   const applySeed = (s: number) => {
@@ -76,6 +85,7 @@ export default function App() {
         <p>Kette A→B→C, Verzweigung A→D, isoliert: E</p>
       </header>
       <DemoBar
+        dragging={dragging}
         seed={seed}
         todoCount={todos.length}
         edgeCount={edgeCount}
@@ -90,7 +100,7 @@ export default function App() {
         }}
       />
       <main className="app-main">
-        <TodoFlowGraph todos={todos} draggable={v2} />
+        <TodoFlowGraph todos={todos} draggable={v2} onDraggingChange={setDragging} />
       </main>
     </div>
   );

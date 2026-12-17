@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 interface DemoBarProps {
+  dragging?: boolean;
   seed: number | null;
   todoCount: number;
   edgeCount: number;
@@ -14,14 +15,15 @@ interface DemoBarProps {
 // Demo-Steuerung: Zufalls-Szenarien erzeugen, Seed (Szenario-Key) laden/anzeigen.
 // Der Seed steht auch in der URL (#seed=...), damit ein Szenario per Link
 // oder Key exakt reproduzierbar ist.
-export default function DemoBar({ seed, todoCount, edgeCount, v2, onToggleV2, onRandom, onLoadSeed, onReset }: DemoBarProps) {
+export default function DemoBar({ dragging = false, seed, todoCount, edgeCount, v2, onToggleV2, onRandom, onLoadSeed, onReset }: DemoBarProps) {
   const [seedInput, setSeedInput] = useState('');
   const [fps, setFps] = useState<number | null>(null);
   const rafRef = useRef<number | null>(null);
 
-  // A1-Messung: FPS permanent via rAF zählen, solange v2 (Drag) aktiv ist.
+  // A1-Messung: FPS via rAF zaehlen — nur waehrend eines Drags (Akku:
+  // kein permanenter rAF-Loop im Idle). Anzeige in v2 waehrend Drag sichtbar.
   useEffect(() => {
-    if (!v2) {
+    if (!v2 || !dragging) {
       setFps(null);
       if (rafRef.current != null) cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
@@ -43,13 +45,13 @@ export default function DemoBar({ seed, todoCount, edgeCount, v2, onToggleV2, on
       if (rafRef.current != null) cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
     };
-  }, [v2]);
+  }, [v2, dragging]);
 
   return (
     <div className="demo-bar">
       <span className="demo-bar-title">Demo v1</span>
       <span className="demo-bar-stat">{todoCount} Todos · {edgeCount} Abhängigkeiten</span>
-      {v2 && fps != null && (
+      {v2 && dragging && fps != null && (
         <span className="demo-bar-stat" title="Frames pro Sekunde (rAF) — während Drag ablesen">FPS: {fps}</span>
       )}
       <span className="demo-bar-seed" title="Szenario-Key — damit kann das exakte Szenario reproduziert werden">
