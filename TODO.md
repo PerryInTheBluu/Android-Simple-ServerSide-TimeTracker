@@ -67,8 +67,8 @@
 - [x] **A1 [P1] Blinken/Flackern beim Verschieben von Todos beheben (`TodoFlowGraph.tsx`, `useElkLayout.ts`)** — Gruppe: Performance — erledigt 2026-12-17 (Commit `054cfcb4f`)
   - Ursache war `onNodeDrag` -> `setManualPos` pro Mousemove -> kompletter Re-Render inkl. aller Kanten. Jetzt `onNodeDragStop` (einmalig nach Drag-Ende). Gemessen: DOM-Mutationen pro Drag Chromium 5812 -> 307, Firefox headed 5086 -> 224; FPS konstant 60 (headed). FPS-Anzeige in DemoBar v2. Tests 27/27 + Fuzz-Drag 40/40.
 
-- [ ] **A2 [P2] „Hubel" am Kreuzungspunkt: kreuzt ein Pfeil einen anderen, soll einer einen Bogen/Sprung machen (`CustomEdge.tsx`)** — Gruppe: Edge-Rendering
-  - Kreuzungspunkte aus den Kanten-Segmenten erkennen und an einem der beiden Pfeile einen kleinen Halbkreis-Bogen einzeichnen, damit klar ist, dass sich die Striche nicht berühren (nur an den Enden erlaubt). Prüfen gegen Junction-Regel im Test-Checker.
+- [x] **A2 [P2] „Hubel" am Kreuzungspunkt** — erledigt 2026-12-17 (Commit `0f94b5f4b`)
+  - `hops.ts` erkennt proper intersections aller Kanten-Segmente (ELK + Live), Hop (Halbkreis r=8) auf der Kante mit groesserer id, geclampt/merged. Checker: crossings brauchen Hop, Hop-Punkte zaehlen nicht als Junction. Chromium 27/27 + Fuzz 200/200 + FuzzDrag 40/40, Firefox headed E8: 99 crossings / 0 ohne Hop.
 
 - [ ] **A3 [P3] Hover-Highlight: über einer Todo leuchten alle Prerequisite-Todos grün, alle abhängigen rot (`CustomNode.tsx`, `TodoFlowGraph.tsx`)** — Gruppe: Interaktion/Lesbarkeit
   - Nur die Boxen einfärben, nicht die Pfeile; Kontrast/Lesbarkeit wahren (z. B.dezente Flächenfarbe + farbiger Rand). Prereqs rekursiv oder nur direkt? Mit User klären; Vorschlag: nur direkte Nachbarn.
