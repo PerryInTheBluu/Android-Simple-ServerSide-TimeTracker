@@ -41,7 +41,7 @@ function FitViewHotkey({ ready }: { ready: boolean }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [fitView]);
   useEffect(() => {
-    if (ready) fitView({ padding: 0.15 });
+    if (ready && /debug/.test(window.location.hash)) fitView({ padding: 0.15 });
   }, [ready, fitView]);
   useEffect(() => {
     (window as unknown as { __getViewport?: () => unknown }).__getViewport = () => getViewport();
@@ -115,6 +115,11 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
   }, [todos, addedDeps, removedDeps, deletedIds]);
   const { nodes: layoutNodes, edges: layoutEdges, bands: layoutBands, ready } = useElkLayout(todosForLayout);
   const [manualPos, setManualPos] = useState<ManualPos>({});
+  // Live-Positionen während des Drags (onNodeDrag): getrennt von manualPos,
+  // damit die Kanten-Berechnung (teuer) nicht bei jedem Mousemove neu läuft —
+  // Kanten folgen erst beim Drag-Stop (effectiveManual), die Kachel selbst
+  // bewegt sich über livePos flüssig mit.
+  const [livePos, setLivePos] = useState<ManualPos>({});
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [menuBandInput, setMenuBandInput] = useState('');
 
@@ -143,8 +148,12 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
     onDraggingChange?.(true);
     logAction('drag-start', { id: node?.id, at: node ? { x: node.position.x, y: node.position.y } : undefined });
   };
+  const onNodeDrag = (_e: unknown, node: Node) => {
+    setLivePos((m) => ({ ...m, [node.id]: { x: node.position.x, y: node.position.y } }));
+  };
   const onNodeDragStop = (_event: MouseEvent | TouchEvent, node: Node) => {
     setManualPos((m) => ({ ...m, [node.id]: { x: node.position.x, y: node.position.y } }));
+    setLivePos({});
     onDraggingChange?.(false);
     logAction('drag-stop', { id: node.id, to: { x: node.position.x, y: node.position.y } });
   };
@@ -221,7 +230,7 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
     }));
     const todoNodes: Node[] = layoutNodes.map((n) => ({
       ...n,
-      position: effectiveManual[n.id] ?? n.position,
+      position: livePos[n.id] ?? effectiveManual[n.id] ?? n.position,
       zIndex: 1,
       draggable,
       data: {
@@ -233,7 +242,7 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
       },
     }));
     return [...bandNodes, ...todoNodes];
-  }, [layoutNodes, layoutBands, effectiveManual, draggable, layoutEdges, todos, deleteTodos, debugIds]);
+  }, [layoutNodes, layoutBands, effectiveManual, livePos, draggable, layoutEdges, todos, deleteTodos, debugIds]);
 
   // C2: Delete/Backspace löscht die selektierten Todos (B1-Rubber-Band);
   // nur im Edit-Modus und nie während der Eingabe in einem Textfeld.
@@ -536,6 +545,7 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
         onNodeDragStart={draggable ? onNodeDragStart : undefined}
+        onNodeDrag={draggable ? onNodeDrag : undefined}
         onNodeDragStop={draggable ? onNodeDragStop : undefined}
         onConnect={draggable ? onConnect : undefined}
         onEdgeClick={draggable ? onEdgeClick : undefined}
