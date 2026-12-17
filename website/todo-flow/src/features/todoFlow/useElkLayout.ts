@@ -23,10 +23,35 @@ export interface BandBox {
   height: number;
 }
 
+export interface BlackboxInfo {
+  // React-Flow-Node-ID der Blackbox (== Band-ID, "band:<...>")
+  id: string;
+  bandId: string;
+  // Band-Titel (Tag-Union bzw. "Band")
+  title: string;
+  tags: string[];
+  // Anzahl der in der Blackbox buendelten Karten (Middle-Member)
+  count: number;
+  // Sichtbare Boundary-Karten des collapsed Bands (Start/End)
+  visibleMembers: string[];
+  x: number;
+  y: number;
+}
+
+export interface CollapsedInfo {
+  id: string;
+  // Sichtbare Boundary-Karten (Start/End) des collapsed Bands
+  visibleMembers: string[];
+  // Blackbox-Node-ID, falls Middle-Karten vorhanden
+  blackboxId?: string;
+}
+
 export interface LayoutResult {
   nodes: Node[];
   edges: Edge[];
   bands: BandBox[];
+  blackboxes: BlackboxInfo[];
+  collapsed: CollapsedInfo[];
   ready: boolean;
 }
 
@@ -34,17 +59,26 @@ export interface LayoutResult {
 // Richtung rechts, orthogonales Routing) die Positionen aller Boxen
 // UND die Wegpunkte aller Pfeile, und gibt fertige React-Flow-Nodes/Edges zurück.
 //
+// Einklappen (collapsedIds): Ein Band wird zu einer "Blackbox" mit Band-Titel.
+// Start-Karten (nur ausgehende Pfeile) und End-Karten (nur eingehende) bleiben
+// als eigene Boxen sichtbar; alle Middle-Karten (in UND out) fließen in die
+// Blackbox. Kanten werden auf die sichtbaren Endpunkte remappt:
+//   start -> middle  becomes start -> blackbox
+//   middle -> end    becomes blackbox -> end
+//   start -> end     bleibt DIREKTE Kante (Grenzfall: direkte Abhängigkeit)
+// Kanten innerhalb der Blackbox (middle -> middle) entfallen.
+//
 // WICHTIG: zyklische Kanten werden an ELK nicht übergeben (ELK erwartet
 // einen kreisfreien Graphen). Sie bekommen keinen Wegpunkt und werden in
 // CustomEdge über einen Fallback-Pfad gezeichnet.
-export function useElkLayout(todos: TodoItem[]): LayoutResult {
+export function useElkLayout(todos: TodoItem[], collapsedIds: ReadonlySet<string> = new Set()): LayoutResult {
   // Defensiv: doppelte Todo-ids auf den ersten Eintrag reduzieren.
   const uniqueTodos = useMemo(() => {
     const seen = new Set<string>();
     return todos.filter((t) => !seen.has(t.id) && seen.add(t.id));
   }, [todos]);
   const depEdges = useDependencyGraph(uniqueTodos);
-  const [result, setResult] = useState<LayoutResult>({ nodes: [], edges: [], bands: [], ready: false });
+  const [result, setResult] = useState<LayoutResult>({ nodes: [], edges: [], bands: [], blackboxes: [], collapsed: [], ready: false });
 
   // Bänder werden aus den Abhängigkeiten abgeleitet (Zusammenhangskomponenten
   // mit >= 2 Mitgliedern) — eine manuelle Band-Zuweisung gibt es nicht.
@@ -60,16 +94,73 @@ export function useElkLayout(todos: TodoItem[]): LayoutResult {
 
     const acyclic = depEdges.filter((e) => !e.cyclic);
 
-    // ELK-Compound-Graph — jedes abgeleitete Band ist ein Container-Knoten,
-    // seine Todos liegen als Children darin. Dadurch wächst die Band-Box
-    // automatisch mit und ELK garantiert, dass sich Band-Boxen nicht überlappen.
+    // --- Einklappen: Start/End/Middle-Klassifikation pro collapsed Band ---
+    // Start = kein eingehender Pfeil, End = kein ausgehender, Middle = beides.
+    const inIds = new Set<string>(), outIds = new Set<string>();
+    for (const e of depEdges) { outIds.add(e.source); inIds.add(e.target); }
+    const collapsedBand = new Map<string, { start: string[]; end: string[]; middle: string[] }>();
+    const hiddenTodo = new Set<string>(); // Middle-Member (fließen in Blackbox)
+    const blackboxOfTodo = new Map<string, string>(); // todoId -> blackbox node id
+    for (const b of bands) {
+      if (!collapsedIds.has(b.id)) continue;
+      const start = b.members.filter((id) => !inIds.has(id));
+      const end = b.members.filter((id) => inIds.has(id) && !outIds.has(id));
+      const middle = b.members.filter((id) => inIds.has(id) && outIds.has(id));
+      collapsedBand.set(b.id, { start, end, middle });
+      for (const id of middle) {
+        hiddenTodo.add(id);
+        blackboxOfTodo.set(id, b.id);
+      }
+    }
+    // Kanten-Endpunkte auf sichtbare Nodes remappen (Blackbox ersetzt Middle).
+    const mapEnd = (id: string) => blackboxOfTodo.get(id) ?? id;
+    const remapEdge = (e: { id: string; source: string; target: string }) => ({
+      ...e,
+      source: mapEnd(e.source),
+      target: mapEnd(e.target),
+    });
+    const remapped = depEdges.map(remapEdge).filter((e) => e.source !== e.target);
+    const remappedAcyclic = acyclic.map(remapEdge).filter((e) => e.source !== e.target);
+    // Eindeutige Kanten-IDs: remappte Paare können kollidieren (z. B. zwei
+    // Middle-Karten mit gleicher Quelle) -> Suffix #2, #3, ...
+    const usedEdgeIds = new Set<string>();
+    const edgeIdOf = new Map<string, string>(); // original id -> finale id
+    for (const e of remapped) {
+      let id = `${e.source}->${e.target}`;
+      let n = 2;
+      while (usedEdgeIds.has(id)) id = `${e.source}->${e.target}#${n++}`;
+      usedEdgeIds.add(id);
+      edgeIdOf.set(e.id, id);
+    }
+
+    // ELK-Compound-Graph —expandierte Bands sind Container-Knoten. Einklappbare
+    // Bands liefern ihre Start/End-Karten als freie Root-Nodes plus eine
+    // Blackbox-Node (Middle-Member sind unsichtbar).
     const byId = new Map(uniqueTodos.map((t) => [t.id, t]));
-    const free = uniqueTodos.filter((t) => !bandOfTodo.has(t.id));
+    const free = uniqueTodos.filter((t) => !bandOfTodo.has(t.id) && !hiddenTodo.has(t.id));
     const childNode = (t: (typeof uniqueTodos)[number]) => ({
       id: t.id,
       width: NODE_WIDTH,
       height: NODE_HEIGHT,
     });
+    const graphChildren: ElkNode[] = [];
+    for (const b of bands) {
+      if (collapsedIds.has(b.id)) {
+        const cb = collapsedBand.get(b.id)!;
+        for (const id of [...cb.start, ...cb.end]) graphChildren.push(childNode(byId.get(id)!));
+        if (cb.middle.length > 0) {
+          graphChildren.push({ id: b.id, width: NODE_WIDTH, height: NODE_HEIGHT });
+        }
+      } else {
+        graphChildren.push({
+          id: b.id,
+          // Platz oben für das Band-Label (Tags), rundherum für den Rahmen.
+          layoutOptions: { 'elk.padding': '[top=36,left=18,bottom=18,right=18]' },
+          children: b.members.map((id) => childNode(byId.get(id)!)),
+        });
+      }
+    }
+    for (const t of free) graphChildren.push(childNode(t));
 
     const graph: ElkNode = {
       id: 'root',
@@ -92,17 +183,9 @@ export function useElkLayout(todos: TodoItem[]): LayoutResult {
         'elk.layered.crossingMinimization.strategy': 'LAYER_SWEEP',
         'elk.layered.cycleBreaking.strategy': 'DEPTH_FIRST',
       },
-      children: [
-        ...bands.map((b) => ({
-          id: b.id,
-          // Platz oben für das Band-Label (Tags), rundherum für den Rahmen.
-          layoutOptions: { 'elk.padding': '[top=36,left=18,bottom=18,right=18]' },
-          children: b.members.map((id) => childNode(byId.get(id)!)),
-        })),
-        ...free.map(childNode),
-      ],
-      edges: acyclic.map((e) => ({
-        id: e.id,
+      children: graphChildren,
+      edges: remappedAcyclic.map((e) => ({
+        id: edgeIdOf.get(e.id)!,
         sources: [e.source],
         targets: [e.target],
       })),
@@ -113,16 +196,35 @@ export function useElkLayout(todos: TodoItem[]): LayoutResult {
       .then((g) => {
         if (cancelled) return;
 
-        // Container-Positionen/-Größen der Bänder auslesen; Todo-Positionen
-        // sind relativ zum jeweiligen Band-Container (React Flow erwartet bei
-        // parentId genau das: child position relativ zum parent).
+        // Container-Positionen/-Größen der expandierten Bänder und der
+        // Blackboxen auslesen; Todo-Positionen sind relativ zum jeweiligen
+        // Band-Container (React Flow erwartet bei parentId child-relativ).
         const bandMeta = new Map(bands.map((b) => [b.id, b]));
         const bandBoxes: BandBox[] = [];
+        const blackboxes: BlackboxInfo[] = [];
         const pos = new Map<string, { x: number; y: number }>();
         const parentOf = new Map<string, string>();
         for (const c of g.children ?? []) {
           if (c.id.startsWith('band:')) {
             const meta = bandMeta.get(c.id);
+            if (collapsedIds.has(c.id)) {
+              // Blackbox (kein Container, keine Children)
+              if ((c.children ?? []).length === 0) {
+                const cb = collapsedBand.get(c.id)!;
+                blackboxes.push({
+                  id: c.id,
+                  bandId: c.id,
+                  title: meta?.name ?? c.id.slice('band:'.length),
+                  tags: meta?.tags ?? [],
+                  count: cb.middle.length,
+                  visibleMembers: [...cb.start, ...cb.end],
+                  x: c.x ?? 0,
+                  y: c.y ?? 0,
+                });
+                pos.set(c.id, { x: c.x ?? 0, y: c.y ?? 0 });
+              }
+              continue;
+            }
             bandBoxes.push({
               id: c.id,
               name: meta?.name ?? c.id.slice('band:'.length),
@@ -141,25 +243,33 @@ export function useElkLayout(todos: TodoItem[]): LayoutResult {
             pos.set(c.id, { x: c.x ?? 0, y: c.y ?? 0 });
           }
         }
-        const nodes: Node[] = uniqueTodos.map((t) => ({
-          id: t.id,
-          type: 'todo',
-          position: pos.get(t.id) ?? { x: 0, y: 0 },
-          parentId: bandOfTodo.get(t.id),
-          data: { title: t.title, done: t.done, tags: t.tags },
-          draggable: false, // Positionen kommen vom Layout, nicht von Hand
-        }));
+        const nodes: Node[] = uniqueTodos
+          .filter((t) => !hiddenTodo.has(t.id))
+          .map((t) => ({
+            id: t.id,
+            type: 'todo',
+            position: pos.get(t.id) ?? { x: 0, y: 0 },
+            // Einklappbare Bands haben keine Container — ihre Start/End-Karten
+            // sind Root-Nodes.
+            parentId: collapsedIds.has(bandOfTodo.get(t.id) ?? '')
+              ? undefined
+              : bandOfTodo.get(t.id),
+            data: { title: t.title, done: t.done, tags: t.tags },
+            draggable: false, // Positionen kommen vom Layout, nicht von Hand
+          }));
 
-        // B2: Wegpunkte der Pfeile. ELK liefert pro Kante "sections" — bei
+        // Wegpunkte der Pfeile. ELK liefert pro Kante "sections" — bei
         // Kanten innerhalb eines Band-Containers sind die Koordinaten relativ
         // zum Container, nur Kanten über Band-Grenzen hinweg (oder zu freien
-        // Todos) liegen im Root-Koordinatensystem. React Flow erwartet
-        // absolute Koordinaten -> Offset des gemeinsamen Parent-Containers
-        // addieren.
+        // Todos/Blackboxen) liegen im Root-Koordinatensystem. React Flow
+        // erwartet absolute Koordinaten -> Offset des gemeinsamen Parent-
+        // Containers addieren. Die Prüfung nutzt die ORIGINAL-Endpunkte
+        // (aus der originalen Kanten-id), nicht die remappten.
         const bandPos = new Map(bandBoxes.map((b) => [b.id, { x: b.x, y: b.y }]));
         const pointsByEdge = new Map<string, FlowPoint[]>();
         for (const e of g.edges ?? []) {
-          const [src, tgt] = e.id.split('->');
+          const originalId = [...edgeIdOf.entries()].find(([, fin]) => fin === e.id)?.[0] ?? e.id;
+          const [src, tgt] = originalId.split('->');
           const ps = parentOf.get(src);
           const pt = parentOf.get(tgt);
           const offset = ps && ps === pt ? bandPos.get(ps) ?? { x: 0, y: 0 } : { x: 0, y: 0 };
@@ -174,18 +284,31 @@ export function useElkLayout(todos: TodoItem[]): LayoutResult {
           pointsByEdge.set(e.id, pts);
         }
 
-        const edges: Edge[] = depEdges.map((e) => ({
-          id: e.id,
+        const edges: Edge[] = remapped.map((e) => ({
+          id: edgeIdOf.get(e.id)!,
           source: e.source,
           target: e.target,
           type: 'todoEdge',
-          data: { points: pointsByEdge.get(e.id) ?? [], cyclic: e.cyclic },
-          markerEnd: e.cyclic
+          data: {
+            points: pointsByEdge.get(edgeIdOf.get(e.id)!) ?? [],
+            cyclic: depEdges.find((d) => d.id === e.id)?.cyclic ?? false,
+          },
+          markerEnd: depEdges.find((d) => d.id === e.id)?.cyclic
             ? { type: MarkerType.ArrowClosed, color: '#e5484d', width: 18, height: 18 }
             : { type: MarkerType.ArrowClosed, color: '#9a9a9a', width: 20, height: 20 },
         }));
 
-        setResult({ nodes, edges, bands: bandBoxes, ready: true });
+        const collapsed: CollapsedInfo[] = bands
+          .filter((b) => collapsedIds.has(b.id))
+          .map((b) => {
+            const cb = collapsedBand.get(b.id)!;
+            return {
+              id: b.id,
+              visibleMembers: [...cb.start, ...cb.end],
+              blackboxId: cb.middle.length > 0 ? b.id : undefined,
+            };
+          });
+        setResult({ nodes, edges, bands: bandBoxes, blackboxes, collapsed, ready: true });
       })
       .catch((err) => {
         console.error('ELK layout failed:', err);
@@ -194,7 +317,7 @@ export function useElkLayout(todos: TodoItem[]): LayoutResult {
     return () => {
       cancelled = true;
     };
-  }, [uniqueTodos, depEdges, bands, bandOfTodo]);
+  }, [uniqueTodos, depEdges, bands, bandOfTodo, collapsedIds]);
 
   return result;
 }

@@ -14,6 +14,7 @@ export interface BandNodeData {
   color: string;
   count: number;
   tags?: string[];
+  onToggleCollapse?: () => void;
 }
 
 // Stabile Farbcodierung: einfacher String-Hash -> Palette.
@@ -34,6 +35,18 @@ function BandNode({ data }: NodeProps) {
     >
       <div className="todo-band-label" style={{ color: d.color }}>
         {d.name} · {d.count}
+        {d.onToggleCollapse && (
+          <button
+            className="todo-band-collapse"
+            title="Band einklappen (Start/End-Karten + Blackbox)"
+            onClick={(e) => {
+              e.stopPropagation();
+              d.onToggleCollapse!();
+            }}
+          >
+            ⊞
+          </button>
+        )}
       </div>
       {(d.tags ?? []).length > 0 && (
         <div className="todo-band-tags">

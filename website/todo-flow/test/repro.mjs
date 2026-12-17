@@ -4,6 +4,7 @@
 // Importiert denselben Generator wie die App (src/.../demoScenario.js), daher
 // ist jeder Seed 1:1 reproduzierbar.
 import { spawn } from 'node:child_process';
+import { startStaticServer } from './static-server.mjs';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -33,8 +34,8 @@ async function waitPort(port, timeoutMs = 30000) {
 async function main() {
   const arg = process.argv[2] || 'fuzz';
   const arg2 = process.argv[3];
-  const preview = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort'], { cwd: ROOT, env: cleanEnv, stdio: 'ignore' });
-  await waitPort(PORT);
+  const srv = await startStaticServer(PORT, path.join(ROOT, 'dist'));
+  const preview = { kill: () => srv.close() };
   const puppeteer = (await import('puppeteer-core')).default;
   const browser = await puppeteer.launch({
     executablePath: '/usr/bin/chromium',
