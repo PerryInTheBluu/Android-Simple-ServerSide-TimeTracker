@@ -15,6 +15,7 @@ import { CHECK_SRC, SET_AND_WAIT_SRC, FPS_SRC, SCENARIOS, makeBigTodos, EDGE_CAS
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SHOTS = '/tmp/vibe-scratchpad';
+fs.mkdirSync(SHOTS, { recursive: true });
 const PORT = 5199;
 const BASE = `http://127.0.0.1:${PORT}/`;
 const cleanEnv = { ...process.env };
