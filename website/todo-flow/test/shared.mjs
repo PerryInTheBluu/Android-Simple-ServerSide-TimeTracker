@@ -8,12 +8,13 @@ export const CHECK_SRC = `function checkGraph(opts) {
   const EPS = 1.5;
   const allNodes = [...document.querySelectorAll('.react-flow__node')].map(el => {
     const m = /translate\\(([-\\d.]+)px,\\s*([-\\d.]+)px\\)/.exec(el.style.transform || '');
-    return { id: el.dataset.id, x: m ? parseFloat(m[1]) : NaN, y: m ? parseFloat(m[2]) : NaN, w: el.offsetWidth, h: el.offsetHeight };
+    return { id: el.dataset.id, x: m ? parseFloat(m[1]) : NaN, y: m ? parseFloat(m[2]) : NaN, w: el.offsetWidth, h: el.offsetHeight,
+      isBand: el.classList.contains('react-flow__node-band') };
   });
   // B2: Band-Boxen (node id "band:<name>") sind eigene Nodes: sie duerfen von
   // Kanten durchkreuzt werden und ueberlappen gewollt mit ihren Kindern.
-  const bandNodes = allNodes.filter(n => n.id.indexOf('band:') === 0);
-  const nodes = allNodes.filter(n => n.id.indexOf('band:') !== 0);
+  const bandNodes = allNodes.filter(n => n.isBand);
+  const nodes = allNodes.filter(n => !n.isBand);
   const edges = [...document.querySelectorAll('.react-flow__edge')].map(el => {
     const p = el.querySelector('path.react-flow__edge-path');
     const d = p.getAttribute('d');
@@ -66,7 +67,7 @@ export const CHECK_SRC = `function checkGraph(opts) {
   for (const e of edges) {
     if (e.pts.length < 2) { failures.push('edge ' + e.id + ': no drawable path, d=' + JSON.stringify(e.d)); continue; }
     const parts = e.id.split('->');
-    const s = parts[0], t = parts[1];
+    const s = parts[0], t = parts[1].split('#')[0];
     const sn = nodes.find(n => n.id === s), tn = nodes.find(n => n.id === t);
     if (!sn || !tn) { failures.push('edge ' + e.id + ': endpoint node missing'); continue; }
     if (!onBorder(e.pts[0], box(sn))) failures.push('edge ' + e.id + ': start not on source border ' + JSON.stringify(e.pts[0]) + ' vs ' + JSON.stringify(box(sn)));

@@ -85,6 +85,13 @@ node test/repro.mjs fuzzdrag 40     # 40 Seeds mit Maus-Drags
   (Header-Chips). Ein Tag kann 1..n Notizen haben.
 - Tag auf einer Single-Note = Regelverstoß `tags-nur-in-baendern`.
 - Kontextmenü (Rechtsklick auf Todo) = **Tag-Editor** (früher: Band-Zuweisung — entfernt).
+- **Whole-Node-Drop (C1)**: Pfeil von einem Handle auf eine ganze Box ziehen verbindet
+  automatisch: Start rechts (out) -> Ziel links (in); Start links (in) -> Ziel rechts (out).
+  Implementierung: onConnectStart/onConnectEnd + elementsFromPoint in TodoFlowGraph.
+- **Einklappen (Blackbox)**: Band-Header-Button ⊞ klappt ein: Start-Karten (nur out) und
+  End-Karten (nur in) bleiben sichtbar, Middle-Karten fliessen in eine Blackbox-Node
+  (Band-Titel). Kanten werden remappt (start->blackbox, blackbox->end, start->end direkt),
+  middle->middle entfallen. Ausklappen über ↔-Button auf der Blackbox.
 - Band-Container sind `pointer-events: none !important` (Todo-Children `all !important`),
   sonst blockiert das Band Rubber-Band-Selektion und Pane-Interaktion.
 

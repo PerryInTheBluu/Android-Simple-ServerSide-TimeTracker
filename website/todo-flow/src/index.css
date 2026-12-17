@@ -611,3 +611,46 @@ body,
 .react-flow__node[data-id^="band:"] .react-flow__node {
   pointer-events: all !important;
 }
+
+/* Einklapp-Button am Band-Header */
+.todo-band-collapse {
+  pointer-events: auto;
+  margin-left: 6px;
+  background: transparent;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  color: inherit;
+  cursor: pointer;
+  font-size: 11px;
+  padding: 0 4px;
+}
+
+/* Blackbox (eingeklapptess Band) */
+.todo-blackbox {
+  position: relative;
+  box-sizing: border-box;
+  border: 2px solid #8a6fc4;
+  border-radius: 12px;
+  background: #8a6fc414;
+  padding: 6px 10px;
+}
+.todo-blackbox-title {
+  font-weight: 700;
+  font-size: 13px;
+}
+.todo-blackbox-count {
+  font-size: 11px;
+  color: #999;
+}
+.todo-blackbox-expand {
+  position: absolute;
+  top: 2px;
+  right: 4px;
+  background: transparent;
+  border: 1px solid #8a6fc4;
+  border-radius: 4px;
+  color: #8a6fc4;
+  cursor: pointer;
+  font-size: 11px;
+  padding: 0 4px;
+}

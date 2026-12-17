@@ -211,6 +211,55 @@ async function runBandTests(browser, exec, load, screenshot, reload) {
   report(browser, 'B2f x mit Dep + Tag im Band: keine Tag-Violation mehr, Band-Tags enthalten Übung',
     !v.some((x) => x.startsWith('tags-nur-in-baendern')) && JSON.stringify(bandTags).indexOf('\u00dcbung') !== -1,
     `violations=[${v.slice(0, 3).join('; ')}], bands=${JSON.stringify(bandTags).slice(0, 160)}`);
+
+  // B2g: Einklappen — Base-Szenario: Band {a,b,c,d} (a->b->c, a->d), e frei.
+  // a = Start-Karte (nur out), b = Middle, c+d = End-Karten (nur in).
+  // Erwartet: b versteckt, Blackbox band:a, Kanten a->band:a, band:a->c,
+  // a->d bleibt DIREKT (Grenzfall Start->End). Danach Ausklappen.
+  if (reload) await reload();
+  await load(SCENARIOS.base.todos, 5, 3);
+  const colClicked = await exec(`return (() => {
+    const btn = document.querySelector('.react-flow__node[data-id="band:a"] .todo-band-collapse');
+    if (!btn) return 'no-btn';
+    btn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    return 'ok';
+  })()`);
+  await new Promise((r) => setTimeout(r, 900));
+  const colState = JSON.parse(await exec(`return JSON.stringify({
+    bHidden: !document.querySelector('.react-flow__node[data-id="b"]'),
+    blackbox: !!document.querySelector('.react-flow__node[data-id="band:a"].react-flow__node-blackbox'),
+    aVisible: !!document.querySelector('.react-flow__node[data-id="a"]'),
+    cVisible: !!document.querySelector('.react-flow__node[data-id="c"]'),
+    dVisible: !!document.querySelector('.react-flow__node[data-id="d"]'),
+    edgeIds: Array.from(document.querySelectorAll('.react-flow__edge')).map(e => e.dataset.id).sort(),
+    violations: (window.__violations || []).map(v => v.rule + ': ' + v.detail),
+  })`));
+  const colCheck = await exec(`return (${CHECK_SRC})(${JSON.stringify({ expectNodes: 5, expectEdges: 3, skipIsolated: true })})`);
+  const wantEdges = JSON.stringify(['a->band:a', 'a->d', 'band:a->c']);
+  report(browser, 'B2g Einklappen: b in Blackbox, Start/End-Karten sichtbar, a->d direkt, keine Violations',
+    colClicked === 'ok' && colState.bHidden && colState.blackbox && colState.aVisible
+      && colState.cVisible && colState.dVisible
+      && JSON.stringify(colState.edgeIds) === wantEdges
+      && colState.violations.length === 0 && colCheck.failures.length === 0,
+    `clicked=${colClicked}, edges=${JSON.stringify(colState.edgeIds)}, violations=[${colState.violations.slice(0, 2).join('; ')}], failures=[${colCheck.failures.slice(0, 3).join('; ')}]`);
+  await screenshot(`${browser}-b2-collapsed.png`);
+
+  // Ausklappen ueber Blackbox-Button -> urspruenglicher Zustand
+  await exec(`return (() => {
+    const btn = document.querySelector('.react-flow__node[data-id="band:a"] .todo-blackbox-expand');
+    if (btn) btn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    return 1;
+  })()`);
+  await new Promise((r) => setTimeout(r, 900));
+  const expState = JSON.parse(await exec(`return JSON.stringify({
+    bVisible: !!document.querySelector('.react-flow__node[data-id="b"]'),
+    blackboxGone: !document.querySelector('.react-flow__node-blackbox'),
+    bandBack: !!document.querySelector('.react-flow__node[data-id="band:a"].react-flow__node-band'),
+    violations: (window.__violations || []).length,
+  })`));
+  report(browser, 'B2h Ausklappen: b und Band-Container zurueck, Blackbox weg, keine Violations',
+    expState.bVisible && expState.blackboxGone && expState.bandBack && expState.violations === 0,
+    JSON.stringify(expState));
 }
 
 // ---------- Chromium via puppeteer-core ----------
@@ -437,6 +486,43 @@ async function runChromium() {
   report('chromium', 'D7b C2 Shift-Drag selektiert + Delete löscht Selektion (d inkl. Kante a->d)',
     selBefore.length === 1 && selBefore[0] === 'd' && nc2 === 3 && ec5 === 2 && chkC2b.failures.length === 0,
     `sel=${JSON.stringify(selBefore)}, nodes ${nc1}->${nc2}, edges ${ec4}->${ec5}, failures=[${chkC2b.failures.slice(0, 2).join('; ')}]`);
+  // D6d/e: Whole-Node-Drop (ganze Box = Hitbox). Frischer Base-Stand, damit
+  // D7/D8 unveraendert bleiben. Echter Reload noetig: lokale States
+  // (deletedIds etc.) ueberleben __setTodos nicht.
+  await page.goto(BASE, { waitUntil: 'networkidle0' });
+  await page.waitForSelector('.react-flow__node');
+  await load(SCENARIOS.base.todos, 5, 3);
+  await wrappedExec(`window.__setV2(true); return 1`);
+  await new Promise((r) => setTimeout(r, 400));
+  const fitBtn2 = await page.$('.react-flow__controls-fitview');
+  if (fitBtn2) { await fitBtn2.click(); await new Promise((r) => setTimeout(r, 400)); }
+  const nodeCenter = async (id) => JSON.parse(await wrappedExec(`return (() => {
+    const b = document.querySelector('.react-flow__node[data-id="' + ${JSON.stringify(id)} + '"]').getBoundingClientRect();
+    return JSON.stringify({ x: b.left + b.width / 2, y: b.top + b.height / 2 });
+  })()`));
+  const dragHandleToNode = async (fromId, sel, toId) => {
+    const from = await handlePos(fromId, sel);
+    const to = await nodeCenter(toId);
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    for (let i = 1; i <= 8; i++) await page.mouse.move(from.x + ((to.x - from.x) * i) / 8, from.y + ((to.y - from.y) * i) / 8);
+    await page.mouse.up();
+    await new Promise((r) => setTimeout(r, 700));
+  };
+  const edgeIds = () => wrappedExec(`return JSON.stringify(Array.from(document.querySelectorAll('.react-flow__edge')).map(e => e.dataset.id).sort())`);
+  // D6d: Start RECHTS (out) an a, Loslassen auf der ganzen Box e
+  // -> Automat: a(out) -> e(in), also a->e
+  await dragHandleToNode('a', 'source', 'e');
+  const idsD = JSON.parse(await edgeIds());
+  report('chromium', 'D6d Whole-Node-Drop rechts->links: a(out) auf Box e gelassen -> a->e',
+    idsD.includes('a->e') && idsD.length === 4, `edges=${JSON.stringify(idsD)}`);
+  // D6e: Start LINKS (in) an e, Loslassen auf der ganzen Box b
+  // -> Automat: b(out) -> e(in), also b->e (Richtung umgekehrt!)
+  await dragHandleToNode('e', 'target', 'b');
+  const idsE = JSON.parse(await edgeIds());
+  report('chromium', 'D6e Whole-Node-Drop links->rechts: e(in) auf Box b gelassen -> b->e',
+    idsE.includes('b->e') && idsE.length === 5, `edges=${JSON.stringify(idsE)}`);
+
   // D8: B5 kein offen/erledigt-Sublabel mehr; erledigt nur über .done (grün/durchgestrichen)
   const subCount = await wrappedExec(`return document.querySelectorAll('.todo-node-sub').length`);
   const doneInfo = JSON.parse(await wrappedExec(`return (() => {

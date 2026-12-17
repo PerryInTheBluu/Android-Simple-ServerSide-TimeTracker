@@ -8,10 +8,11 @@ import { checkRules, type EngineState, type RuleViolation } from './rules';
 import CustomNode from './CustomNode';
 import CustomEdge from './CustomEdge';
 import BandNode, { bandColor } from './BandNode';
+import BlackboxNode from './BlackboxNode';
 
 // nodeTypes/edgeTypes gehören bewusst auf Modulebene, damit React Flow sie
 // nicht bei jedem Rendern als "neu" interpretiert.
-const nodeTypes = { todo: CustomNode, band: BandNode };
+const nodeTypes = { todo: CustomNode, band: BandNode, blackbox: BlackboxNode };
 const edgeTypes = { todoEdge: CustomEdge };
 
 interface ManualPos {
@@ -95,6 +96,8 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
       todos: todosForLayout,
       nodes: nodes.map((n) => ({ id: n.id, x: n.position.x, y: n.position.y, tags: ((n.data as { tags?: string[] }).tags ?? []) })),
       bands: layoutBands.map((b) => ({ id: b.id, members: b.members, tags: b.tags })),
+      blackboxes: blackboxes.map((b) => ({ id: b.id, title: b.title, count: b.count })),
+      collapsed: collapsed.map((c) => ({ id: c.id, visibleMembers: c.visibleMembers, blackboxId: c.blackboxId })),
       edges: edges.map((e) => ({ id: e.id, source: e.source, target: e.target, cyclic: Boolean((e.data as { cyclic?: boolean }).cyclic) })),
       manualPos: effectiveManual,
       deletedIds: [...deletedIds],
@@ -134,7 +137,18 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
     }
     return out;
   }, [todos, addedDeps, removedDeps, deletedIds]);
-  const { nodes: layoutNodes, edges: layoutEdges, bands: layoutBands, ready } = useElkLayout(todosForLayout);
+  // Einklappbare Baender: Band-ID -> eingeklappt (Blackbox + Start/End-Karten)
+  const [collapsedIds, setCollapsedIds] = useState<ReadonlySet<string>>(new Set());
+  const toggleCollapse = useCallback((bandId: string) => {
+    setCollapsedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(bandId)) next.delete(bandId);
+      else next.add(bandId);
+      logAction(next.has(bandId) ? 'band-collapse' : 'band-expand', { id: bandId });
+      return next;
+    });
+  }, [logAction]);
+  const { nodes: layoutNodes, edges: layoutEdges, bands: layoutBands, blackboxes, collapsed, ready } = useElkLayout(todosForLayout, collapsedIds);
   const [manualPos, setManualPos] = useState<ManualPos>({});
   // Live-Positionen während des Drags (onNodeDrag): getrennt von manualPos,
   // damit die Kanten-Berechnung (teuer) nicht bei jedem Mousemove neu läuft —
@@ -186,11 +200,11 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
     return new Set(todosForLayout.filter((t) => t.deps.includes(hoveredId)).map((t) => t.id));
   }, [hoveredId, todosForLayout]);
 
-  // C1: Kante per Drag vom Source-Handle zum Target-Handle hinzufügen.
-  // key = "source->target" (gleiches Schema wie die Edge-IDs im Layout).
-  const onConnect = useCallback((c: Connection) => {
-    if (!c.source || !c.target || c.source === c.target) return;
-    const key = `${c.source}->${c.target}`;
+  // C1: Dep hinzufügen. key = "source->target" (gleiches Schema wie die
+  // Edge-IDs im Layout).
+  const addDep = useCallback((source: string, target: string) => {
+    if (!source || !target || source === target) return;
+    const key = `${source}->${target}`;
     logAction('connect', { key });
     setRemovedDeps((s) => {
       if (!s.has(key)) return s;
@@ -200,6 +214,41 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
     });
     setAddedDeps((arr) => (arr.includes(key) ? arr : [...arr, key]));
   }, [logAction]);
+  const connectDoneRef = useRef(false);
+  const onConnect = useCallback((c: Connection) => {
+    connectDoneRef.current = true;
+    if (c.source && c.target) addDep(c.source, c.target);
+  }, [addDep]);
+
+  // C1: Ganzer Node als Hitbox. Drag von einem Handle und Loslassen ÜBER EINER
+  // BOX verbindet automatisch mit dem passenden Gegen-Handle:
+  //   Start RECHTS (out)  -> Ziel LINKS (in):  source = Start-Node
+  //   Start LINKS  (in)   -> Ziel RECHTS (out): source = Ziel-Node
+  // D.h. man zieht den Pfeil "aus" einer Box heraus und zeigt damit auf die
+  // andere Box — die Richtung ergibt sich aus der Start-Seite.
+  const connectStartRef = useRef<{ nodeId: string; handleType: 'source' | 'target' } | null>(null);
+  const onConnectStart = useCallback((_e: unknown, params: { nodeId?: string | null; handleType?: 'source' | 'target' | null }) => {
+    connectDoneRef.current = false;
+    connectStartRef.current = params.nodeId && params.handleType
+      ? { nodeId: params.nodeId, handleType: params.handleType }
+      : null;
+  }, []);
+  const onConnectEnd = useCallback((event: MouseEvent | TouchEvent) => {
+    const start = connectStartRef.current;
+    connectStartRef.current = null;
+    if (!start || connectDoneRef.current) return; // Handle->Handle schon verbunden
+    const e = event as MouseEvent;
+    if (typeof e.clientX !== 'number') return;
+    // elementsFromPoint: robust gegen Pfeile/Linien über der Box
+    const nodeEl = document.elementsFromPoint(e.clientX, e.clientY)
+      .map((el) => el.closest?.('.react-flow__node'))
+      .find((n) => n != null) as HTMLElement | undefined;
+    const targetId = nodeEl?.dataset.id;
+    if (!targetId || targetId === start.nodeId) return;
+    const source = start.handleType === 'source' ? start.nodeId : targetId;
+    const target = start.handleType === 'source' ? targetId : start.nodeId;
+    addDep(source, target);
+  }, [addDep]);
 
   // C1: Klick auf eine Kante entfernt die dep (Overlays beider Richtungen).
   const onEdgeClick = useCallback((_e: unknown, edge: { id: string; source: string; target: string }) => {
@@ -240,7 +289,7 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
       zIndex: 0,
       draggable: false,
       selectable: false,
-      data: { name: b.name, color: bandColor(b.id), count: b.members.length, tags: b.tags },
+      data: { name: b.name, color: bandColor(b.id), count: b.members.length, tags: b.tags, onToggleCollapse: () => toggleCollapse(b.id) },
     }));
     const todoNodes: Node[] = layoutNodes.map((n) => ({
       ...n,
@@ -255,8 +304,26 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
         showId: debugIds,
       },
     }));
-    return [...bandNodes, ...todoNodes];
-  }, [layoutNodes, layoutBands, effectiveManual, livePos, draggable, layoutEdges, deleteTodos, debugIds]);
+    const blackboxNodes: Node[] = blackboxes.map((b) => ({
+      id: b.id,
+      type: 'blackbox',
+      position: { x: b.x, y: b.y },
+      width: 180,
+      height: 72,
+      zIndex: 1,
+      draggable: false,
+      data: {
+        title: b.title,
+        tags: b.tags,
+        count: b.count,
+        inCount: inCount[b.id] ?? 0,
+        outCount: outCount[b.id] ?? 0,
+        onToggleExpand: () => toggleCollapse(b.bandId),
+        showId: debugIds,
+      },
+    }));
+    return [...bandNodes, ...blackboxNodes, ...todoNodes];
+  }, [layoutNodes, layoutBands, blackboxes, effectiveManual, livePos, draggable, layoutEdges, deleteTodos, debugIds, toggleCollapse]);
 
   // C2: Delete/Backspace löscht die selektierten Todos (B1-Rubber-Band);
   // nur im Edit-Modus und nie während der Eingabe in einem Textfeld.
@@ -360,7 +427,7 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
   const edges = useMemo(() => {
     // Live-Kanten (an manuell verschobenen Todos) bekommen pro Source-Gruppe
     // versetzte Bend-X-Offsets, damit sie sich nicht eine Strecke teilen.
-    const posOf = (id: string) => effectiveManual[id] ?? layoutNodes.find((n) => n.id === id)?.position ?? { x: 0, y: 0 };
+    const posOf = (id: string) => effectiveManual[id] ?? layoutNodes.find((n) => n.id === id)?.position ?? blackboxes.find((b) => b.id === id) ?? { x: 0, y: 0 };
     const liveBySource = new Map<string, typeof layoutEdges>();
     for (const e of layoutEdges) {
       if (effectiveManual[e.source] || effectiveManual[e.target]) {
@@ -468,8 +535,26 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
     const es: EngineState = {
       nodes: nodes
         .filter((n) => n.type !== 'band')
-        .map((n) => ({ id: n.id, x: n.position.x, y: n.position.y, tags: (n.data as { tags?: string[] }).tags ?? [] })),
-      bands: layoutBands.map((b) => ({ id: b.id, members: b.members })),
+        .map((n) => {
+          // Child-Positionen sind relativ zum Band-Container; die Rules-Engine
+          // braucht absolute Koordinaten (Kanten-pts sind absolut).
+          const parent = n.parentId
+            ? nodes.find((p) => p.id === n.parentId)
+            : undefined;
+          return {
+            id: n.id,
+            x: n.position.x + (parent?.position.x ?? 0),
+            y: n.position.y + (parent?.position.y ?? 0),
+            tags: (n.data as { tags?: string[] }).tags ?? [],
+          };
+        }),
+      bands: [
+        ...layoutBands.map((b) => ({ id: b.id, members: b.members })),
+        ...collapsed.map((c) => ({
+          id: c.id,
+          members: [...c.visibleMembers, ...(c.blackboxId ? [c.blackboxId] : [])],
+        })),
+      ],
       edges: edges.map((e) => ({
         id: e.id,
         source: e.source,
@@ -480,7 +565,7 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
       })),
     };
     return checkRules(es);
-  }, [nodes, edges, layoutBands]);
+  }, [nodes, edges, layoutBands, collapsed]);
   useEffect(() => {
     (window as unknown as { __violations?: RuleViolation[] }).__violations = violations;
   }, [violations]);
@@ -578,6 +663,8 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
         onNodeDrag={draggable ? onNodeDrag : undefined}
         onNodeDragStop={draggable ? onNodeDragStop : undefined}
         onConnect={draggable ? onConnect : undefined}
+        onConnectStart={draggable ? onConnectStart : undefined}
+        onConnectEnd={draggable ? onConnectEnd : undefined}
         onEdgeClick={draggable ? onEdgeClick : undefined}
         onNodeMouseEnter={(_e, node) => setHoveredId(node.id)}
         onNodeMouseLeave={() => setHoveredId(null)}
