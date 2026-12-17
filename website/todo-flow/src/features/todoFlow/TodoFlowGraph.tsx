@@ -22,7 +22,7 @@ interface ManualPos {
 // Manuell verschobene Positionen werden gemerkt und überleben Re-Layouts;
 // Kanten an verschobenen Todos routen live über die Handle-Positionen.
 // "Auto-Layout" löscht alle manuellen Positionen.
-export default function TodoFlowGraph({ todos, draggable = false }: { todos: TodoItem[]; draggable?: boolean }) {
+export default function TodoFlowGraph({ todos, draggable = false, onDraggingChange }: { todos: TodoItem[]; draggable?: boolean; onDraggingChange?: (d: boolean) => void }) {
   const { nodes: layoutNodes, edges: layoutEdges, ready } = useElkLayout(todos);
   const [manualPos, setManualPos] = useState<ManualPos>({});
 
@@ -40,8 +40,10 @@ export default function TodoFlowGraph({ todos, draggable = false }: { todos: Tod
   // (inkl. aller SVG-Kanten) re-rendern -> Flackern. React Flow bewegt den
   // Node intern ohnehin sichtbar; erst onNodeDragStop schreibt die finale
   // Position einmalig in den State (ein einzelnes Re-Render nach Drag-Ende).
+  const onNodeDragStart = () => onDraggingChange?.(true);
   const onNodeDragStop = (_event: MouseEvent | TouchEvent, node: Node) => {
     setManualPos((m) => ({ ...m, [node.id]: { x: node.position.x, y: node.position.y } }));
+    onDraggingChange?.(false);
   };
 
   // A3: Hover-Highlight — nur direkte Nachbarn (Vorschlag aus dem Todo):
@@ -187,6 +189,7 @@ export default function TodoFlowGraph({ todos, draggable = false }: { todos: Tod
         edges={edges}
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
+        onNodeDragStart={draggable ? onNodeDragStart : undefined}
         onNodeDragStop={draggable ? onNodeDragStop : undefined}
         onNodeMouseEnter={(_e, node) => setHoveredId(node.id)}
         onNodeMouseLeave={() => setHoveredId(null)}
