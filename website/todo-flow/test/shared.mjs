@@ -19,18 +19,18 @@ export const CHECK_SRC = `function checkGraph(opts) {
     // A2: Halbkreis-Boegen (Arcs "A r r 0 0 1 x,y") finden; Hop-Mitte ist der
     // Mittelpunkt zwischen dem Punkt vor dem Arc (E1) und dem Arc-Endpunkt (E2)
     const hopCenters = [];
-    const hopPts = new Set(); // Indizes der Punkte, die direkt an einem Arc liegen (E1/E2)
+    const arcPts = new Set(); // Indizes der Punkte, die direkt an einem Arc liegen (Hop- oder Corner-E1/E2)
     for (const m of d.matchAll(/A[0-9.]+ [0-9.]+ 0 0 [01] (-?[0-9.]+),(-?[0-9.]+)/g)) {
       const ex = Number(m[1]), ey = Number(m[2]);
       const idx = pts.findIndex((q) => Math.abs(q[0] - ex) < 0.01 && Math.abs(q[1] - ey) < 0.01);
       if (idx > 0) {
         hopCenters.push([(pts[idx - 1][0] + ex) / 2, (pts[idx - 1][1] + ey) / 2]);
-        hopPts.add(idx - 1);
-        hopPts.add(idx);
+        arcPts.add(idx - 1);
+        arcPts.add(idx);
       }
     }
     const hopPtCoords = new Set();
-    for (const i of hopPts) hopPtCoords.add(pts[i][0].toFixed(2) + ',' + pts[i][1].toFixed(2));
+    for (const i of arcPts) hopPtCoords.add(pts[i][0].toFixed(2) + ',' + pts[i][1].toFixed(2));
     const style = p.getAttribute('style') || '';
     return { id: el.dataset.id, d, pts, hops: hopCenters, hopPtCoords, curved: d.indexOf('C') !== -1, marker: p.getAttribute('marker-end'), style, cyclic: style.indexOf('dasharray') !== -1 };
   });
@@ -119,9 +119,9 @@ export const CHECK_SRC = `function checkGraph(opts) {
       if (a.edge === b.edge) {
         // A2: Hop-Chords (E1->E2, Laenge = 2*HOP_R) sind Artefakte des Bogens
         // und duerfen sich mit benachbarten Hop-Chords derselben Kante beruehren
-        const aIsHop = Math.hypot(a.x2 - a.x1, a.y2 - a.y1) <= 2 * 8 + 0.5;
-        const bIsHop = Math.hypot(b.x2 - b.x1, b.y2 - b.y1) <= 2 * 8 + 0.5;
-        if (aIsHop && bIsHop) continue;
+        const aIsArc = Math.hypot(a.x2 - a.x1, a.y2 - a.y1) <= 2 * 8 + 0.5;
+        const bIsArc = Math.hypot(b.x2 - b.x1, b.y2 - b.y1) <= 2 * 8 + 0.5;
+        if (aIsArc && bIsArc) continue; // Hop-/Corner-Sehnen ueberlappen gewollt
         selfOverlaps++; failures.push('self-overlap in edge ' + a.edge + ' (' + o.toFixed(1) + 'px)');
       }
       else {
@@ -141,11 +141,11 @@ export const CHECK_SRC = `function checkGraph(opts) {
         return e && e.hopPtCoords.has(px.toFixed(2) + ',' + py.toFixed(2));
       };
       for (const p of [[a.x1, a.y1], [a.x2, a.y2]]) {
-        if (isHopPt(a.edge, p[0], p[1])) continue; // A2: Hop-Punkt (E1/E2), kein Junction
+        if (isHopPt(a.edge, p[0], p[1])) continue; // A2/A4: Arc-Punkt (Hop/Corner E1/E2), kein Junction
         if (pointOnSeg(p[0], p[1], b) && !onAnyBorder(p[0], p[1])) { junctions++; if (junctions <= 3) failures.push('junction: end of ' + a.edge + ' touches middle of ' + b.edge + ' at ' + p); }
       }
       for (const p of [[b.x1, b.y1], [b.x2, b.y2]]) {
-        if (isHopPt(b.edge, p[0], p[1])) continue;
+        if (isHopPt(b.edge, p[0], p[1])) continue; // A2/A4
         if (pointOnSeg(p[0], p[1], a) && !onAnyBorder(p[0], p[1])) { junctions++; if (junctions <= 3) failures.push('junction: end of ' + b.edge + ' touches middle of ' + a.edge + ' at ' + p); }
       }
     }
@@ -168,7 +168,9 @@ export const CHECK_SRC = `function checkGraph(opts) {
   const allHops = edges.flatMap((e) => e.hops);
   // A2: Kreuzungen auf den rohen DOM-Segmenten (so wie gezeichnet, inkl.
   // Hop-Chords E1->E2). Ein Hop-Chord liegt genau auf der Kreuzung -> gedeckt.
-  const origSegs = segs;
+  // A2/A4: Sehnen von Arcs (Hop r=8, Corner r=8 -> Laenge <= 16.5) sind
+  // Artefakte und nehmen nicht an der Kreuzungserkennung teil.
+  const origSegs = segs.filter((sg) => Math.hypot(sg.x2 - sg.x1, sg.y2 - sg.y1) > 2 * HOP_R + 0.5);
   for (let i = 0; i < origSegs.length; i++) for (let j = i + 1; j < origSegs.length; j++) {
     const a = origSegs[i], b = origSegs[j];
     if (a.edge === b.edge || a.cyclic || b.cyclic) continue;

@@ -4,6 +4,9 @@ import { HOP_RADIUS, type Hop } from './hops';
 
 type TodoEdge = Edge<TodoEdgeData, 'todoEdge'>;
 
+// A4: Radius der gerundeten Ecken an inneren Wegpunkten (Bends).
+const CORNER_RADIUS = 8;
+
 // Baut den SVG-Pfad der Kante.
 // - Hat ELK Wegpunkte geliefert UND liegt keine manuelle Verschiebung vor
 //   (data.live), wird die Kante exakt entlang der ELK-Punkte gezeichnet:
@@ -60,24 +63,43 @@ function buildPath(
       const tb = segLen ? ((b.x - p0.x) * (p1.x - p0.x) + (b.y - p0.y) * (p1.y - p0.y)) / (segLen * segLen) : 0;
       return ta - tb;
     });
+    // A4: innere Ecke an p1 runden (Radius ~8, gekuerzt auf halbe Segmentlaengen).
+    // Erster/letzter Punkt bleiben exakt -> Clipping am Boxrand unberuehrt.
+    let corner: { e1: FlowPoint; e2: FlowPoint; r: number; sweep: number } | null = null;
+    if (i < pts.length - 2) {
+      const p2 = pts[i + 2];
+      const nextLen = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+      const r = Math.min(CORNER_RADIUS, segLen / 2, nextLen / 2);
+      if (r > 0.5) {
+        const ux = (p1.x - p0.x) / (segLen || 1);
+        const uy = (p1.y - p0.y) / (segLen || 1);
+        const vx = (p2.x - p1.x) / (nextLen || 1);
+        const vy = (p2.y - p1.y) / (nextLen || 1);
+        // SVG y-down: sweep=1 bei cross>0 waelbt den Bogen nach aussen
+        const cross = ux * vy - uy * vx;
+        corner = {
+          e1: { x: p1.x - r * ux, y: p1.y - r * uy },
+          e2: { x: p1.x + r * vx, y: p1.y + r * vy },
+          r,
+          sweep: cross > 0 ? 1 : 0,
+        };
+      }
+    }
+    const endCmd = corner
+      ? ` L${corner.e1.x.toFixed(2)},${corner.e1.y.toFixed(2)} A${corner.r} ${corner.r} 0 0 ${corner.sweep} ${corner.e2.x.toFixed(2)},${corner.e2.y.toFixed(2)}`
+      : ` L${p1.x},${p1.y}`;
     if (segHops.length === 0) {
-      d += ` L${p1.x},${p1.y}`;
+      d += endCmd;
     } else {
-      let cur = p0;
       for (const h of segHops) {
-        // Teilstück cur -> Hop: bis E1, dann Arc bis E2, cur = E2
-        const dx = p1.x - p0.x;
-        const dy = p1.y - p0.y;
-        const len = segLen || 1;
-        const ux = dx / len;
-        const uy = dy / len;
+        // Teilstück -> Hop: bis E1, dann Halbkreis-Arc bis E2
+        const ux = (p1.x - p0.x) / (segLen || 1);
+        const uy = (p1.y - p0.y) / (segLen || 1);
         const e1 = { x: h.x - HOP_RADIUS * ux, y: h.y - HOP_RADIUS * uy };
         const e2 = { x: h.x + HOP_RADIUS * ux, y: h.y + HOP_RADIUS * uy };
         d += ` L${e1.x.toFixed(2)},${e1.y.toFixed(2)} A${HOP_RADIUS} ${HOP_RADIUS} 0 0 1 ${e2.x.toFixed(2)},${e2.y.toFixed(2)}`;
-        cur = e2;
       }
-      d += ` L${p1.x},${p1.y}`;
-      void cur;
+      d += endCmd;
     }
   }
   return d;
