@@ -377,12 +377,16 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
       }
     }
     const bendX = new Map<string, number>();
+    const fanIdx = new Map<string, number>();
     for (const [src, arr] of liveBySource) {
       const srcX = posOf(src).x + 180; // rechter Handle
-      arr.forEach((e, i) => {
+      // Nach Ziel-Y sortieren, damit der Fan der Live-Kanten sich nicht kreuzt.
+      const sorted = [...arr].sort((a, b) => posOf(a.target).y - posOf(b.target).y);
+      sorted.forEach((e, i) => {
         const tgtX = posOf(e.target).x;
         const base = (srcX + tgtX) / 2;
-        bendX.set(e.id, base + (i - (arr.length - 1) / 2) * 28);
+        bendX.set(e.id, base + (i - (sorted.length - 1) / 2) * 28);
+        fanIdx.set(e.id, i);
       });
     }
     // Jedem Edge einen eigenen Handle zuweisen (in-/out-Index pro Knoten)
@@ -413,6 +417,8 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
       inCountOf[e.target] = (inCountOf[e.target] ?? 0) + 1;
     }
     const edgePts = new Map<string, { pts: FlowPoint[]; cyclic: boolean }>();
+    // Oberkante aller Boxen (effektive Positionen) fuer Umweg-Routen nach links.
+    const allTop = Math.min(...layoutNodes.map((n) => posOf(n.id).y));
     for (const e of mapped) {
       const ed = e.data as TodoEdgeData;
       const live = Boolean(ed.live);
@@ -428,11 +434,27 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
               const sy = sp.y + ((oi + 1) / ((outCountOf[e.source] ?? 1) + 1)) * NODE_HEIGHT;
               const tx = tp.x;
               const ty = tp.y + ((ii + 1) / ((inCountOf[e.target] ?? 1) + 1)) * NODE_HEIGHT;
-              const mx = (ed.bendX as number) ?? (sx + tx) / 2;
+              const mx0 = (ed.bendX as number) ?? (sx + tx) / 2;
+              if (tx > sx + 8) {
+                // Ziel rechts vom Source: Bend-X so klemmen, dass weder das
+                // erste noch das letzte horizontale Segment eine Box durchquert.
+                const mx = Math.min(Math.max(mx0, sx + 4), tx - 4);
+                return [
+                  { x: sx, y: sy },
+                  { x: mx, y: sy },
+                  { x: mx, y: ty },
+                  { x: tx, y: ty },
+                ];
+              }
+              // Ziel links vom Source (z. B. Karte nach rechts gezogen): Umweg
+              // ueber Oberkante beider Boxen, nur Start-/Pfeilspitze beruehren.
+              const ymid = allTop - 24 - (fanIdx.get(e.id) ?? 0) * 16;
               return [
                 { x: sx, y: sy },
-                { x: mx, y: sy },
-                { x: mx, y: ty },
+                { x: sx + 20, y: sy },
+                { x: sx + 20, y: ymid },
+                { x: tx - 20, y: ymid },
+                { x: tx - 20, y: ty },
                 { x: tx, y: ty },
               ];
             })();
