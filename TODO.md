@@ -108,11 +108,13 @@
 - [ ] **C3 [P2] Bänder einklappbar — reduziert auf Start- und End-Todos (`TodoFlowGraph.tsx`, Band-Komponente)** — Gruppe: Bänder
   - Collapse-Button am Band-Label: Band zeigt nur noch Start-Todos (keine Prereqs) und End-Todos (keine Dependents); Kanten auf eingeklappte Todos werden ausgeblendet/gebündelt, nichts darf brechen (vgl. v8-Collapse). Ausklappen stellt alles wieder her.
 
-- [ ] **C4 [P3] Hover über Pfeil hebt Pfeil farblich hervor (`CustomEdge.tsx`)** — Gruppe: Darstellung/Theme
+- [x] **C4 [P3] Hover über Pfeil hebt Pfeil farblich hervor (`CustomEdge.tsx`)** — erledigt 2026-12-17 (feat/todo-flow-s3)
   - Hover → kräftigere Farbe + evtl. etwas dicker; Farbe muss in hellem und dunklem Theme funktionieren.
+  - Umsetzung: Farben als CSS-Variablen auf `:root` (`--edge`, `--edge-hover`, `--edge-selected`, `--edge-cyclic`, `--edge-cyclic-hover`); Hover per CSS auf der `<g class="todo-edge">` (kein Re-Render). Pfeilspitze ist ein eigenes `<polygon class="todo-edge-arrow">` — `marker-end` als CSS-Property crasht Chromium, daher fill-Wechsel am Polygon. Sichtbarer Pfad behält Klasse `react-flow__edge-path` + `marker-end`-Attribut (Test-kompatibel).
 
-- [ ] **C5 [P3] Dauerregel: Theme & Textlesbarkeit bei jeder Farbänderung** — Gruppe: Darstellung/Theme (gilt für A2, A3, C4 und alle künftigen Farbregeln)
+- [x] **C5 [P3] Dauerregel: Theme & Textlesbarkeit bei jeder Farbänderung** — erledigt 2026-12-17 (feat/todo-flow-s3)
   - Kontrast prüfen (helles + dunkles Theme), Text auf farbigen Flächen lesbar halten, Akzentfarbe (#8ab661) konsistent nutzen.
+  - Umsetzung: als Dauerregel G4 (siehe Globale Regeln) + im Skill `todo-flow-dev`.
 
 - [ ] **C6 [P3] Deadlines an Todos** — Gruppe: Daten
   - Datumsfeld pro Todo (Format wie v8: `tt.mm` / `tt.mm.jjjj`), Anzeige in der Box, Vererbung an abhängige Todos optional (v8: `effective_deadline`).
@@ -134,3 +136,9 @@
 
 - [x] **G3: Monochrome Icons.** — Gruppe: UX-Regel (global)
   - Bedienelemente nutzen monochrome SVG-Icons (`currentColor`, Klasse `.monoIcon`), keine Emoji-Icons. Im Webdash umgesetzt (Edit-Modal: Stift/Löschen/Speichern/Uhr/Leeren als SVG); projektweit (App, Add-on, Overlay) noch auszurollen.
+
+- [x] **G4: Dauerregel Theme & Textlesbarkeit (gilt für A2, A3, C4 und alle künftigen Farbregeln).** — Gruppe: Darstellung/Theme (global)
+  - Farben als CSS-Variablen auf `:root` definieren; ein heller Theme-Switch überschreibt sie per `[data-theme='light']`, nie hartkodierte Einzelfarben in Komponenten.
+  - Akzentfarbe `#8ab661` konsistent für Hover/Selektion; Zyklus-Rot `#e5484d` (Hover `#ff6b70`).
+  - Kontrast in hellem UND dunklem Theme prüfen; Text auf farbigen Flächen lesbar halten.
+  - SVG-Pfeilspitzen: `marker-end` als CSS-Property crasht Chromium — Spitzen als eigenes Polygon mit `fill` per CSS.

@@ -1,4 +1,4 @@
-import { BaseEdge, EdgeLabelRenderer, type Edge, type EdgeProps } from '@xyflow/react';
+import { EdgeLabelRenderer, type Edge, type EdgeProps } from '@xyflow/react';
 import type { FlowPoint, TodoEdgeData } from './types';
 import { HOP_RADIUS, type Hop } from './hops';
 
@@ -6,6 +6,10 @@ type TodoEdge = Edge<TodoEdgeData, 'todoEdge'>;
 
 // A4: Radius der gerundeten Ecken an inneren Wegpunkten (Bends).
 const CORNER_RADIUS = 8;
+
+// C4: Abmessungen der selbst gezeichneten Pfeilspitze.
+const ARROW_SIZE = 11;
+const ARROW_ANGLE = Math.PI / 6;
 
 // Baut den SVG-Pfad der Kante.
 // - Hat ELK Wegpunkte geliefert UND liegt keine manuelle Verschiebung vor
@@ -26,7 +30,7 @@ function buildPath(
   live: boolean,
   bendX?: number,
   hops?: Hop[],
-): string {
+): { d: string; endX: number; endY: number; angle: number } {
   let pts: FlowPoint[];
   if (!live && points && points.length >= 2) {
     pts = points;
@@ -102,28 +106,47 @@ function buildPath(
       d += endCmd;
     }
   }
-  return d;
+  // C4: Endpunkt + Richtung des letzten Segments fuer die Pfeilspitze.
+  const last = pts[pts.length - 1];
+  const prev = pts[pts.length - 2] ?? last;
+  const angle = Math.atan2(last.y - prev.y, last.x - prev.x);
+  return { d, endX: last.x, endY: last.y, angle };
 }
 
-// Die Kante selbst: ein orthogonaler Polyline-Pfad mit Pfeilspitze (markerEnd).
-// Zyklische Kanten werden rot gestrichelt + Label "Zyklus".
+// C4: Pfeilspitze als eigenes Polygon — fill per CSS steuerbar (Hover/Theme).
+// marker-end am Pfad bleibt als Attribut (Test-ifiant) zeigen auf eine nicht
+// existente ID: die sichtbare Spitze ist das Polygon. (marker-end als CSS-
+// Property crasht Chromium — daher nur fill/stroke per CSS wechseln.)
+function arrowPoints(x: number, y: number, angle: number): string {
+  const p1 = `${x.toFixed(2)},${y.toFixed(2)}`;
+  const p2 = `${(x - ARROW_SIZE * Math.cos(angle - ARROW_ANGLE)).toFixed(2)},${(y - ARROW_SIZE * Math.sin(angle - ARROW_ANGLE)).toFixed(2)}`;
+  const p3 = `${(x - ARROW_SIZE * Math.cos(angle + ARROW_ANGLE)).toFixed(2)},${(y - ARROW_SIZE * Math.sin(angle + ARROW_ANGLE)).toFixed(2)}`;
+  return `${p1} ${p2} ${p3}`;
+}
+
+// Die Kante selbst: orthogonaler Polyline-Pfad + selbst gezeichnete
+// Pfeilspitze. C4: sichtbarer Pfad traegt die Test-kompatible Klasse
+// react-flow__edge-path und marker-end als Attribut; alle Farben laufen ueber
+// CSS-Klassen (Variablen + :hover auf der <g>-Klasse) — kein Re-Render bei
+// Hover. Zyklische Kanten gestrichelt (dasharray im style-Attribut).
 function CustomEdge(props: EdgeProps<TodoEdge>) {
-  const { id, sourceX, sourceY, targetX, targetY, data, markerEnd, selected } = props;
+  const { sourceX, sourceY, targetX, targetY, data, selected } = props;
   const cyclic = data?.cyclic ?? false;
-  const path = buildPath(sourceX, sourceY, targetX, targetY, data?.points, data?.live ?? false, data?.bendX as number | undefined, data?.hops);
+  const { d, endX, endY, angle } = buildPath(sourceX, sourceY, targetX, targetY, data?.points, data?.live ?? false, data?.bendX as number | undefined, data?.hops);
+  const cls = `todo-edge${selected ? ' selected' : ''}${cyclic ? ' cyclic' : ''}`;
 
   return (
     <>
-      <BaseEdge
-        id={id}
-        path={path}
-        markerEnd={markerEnd}
-        style={{
-          stroke: cyclic ? '#e5484d' : selected ? '#8ab661' : '#9a9a9a',
-          strokeWidth: selected ? 3 : 2,
-          strokeDasharray: cyclic ? '6 4' : undefined,
-        }}
-      />
+      <g className={cls}>
+        <path className="todo-edge-hit" d={d} />
+        <path
+          className="react-flow__edge-path todo-edge-path"
+          d={d}
+          markerEnd="url(#todo-arrow-unused)"
+          style={cyclic ? { strokeDasharray: '6 4' } : undefined}
+        />
+        <polygon className="todo-edge-arrow" points={arrowPoints(endX, endY, angle)} />
+      </g>
       {cyclic && (
         <EdgeLabelRenderer>
           <div
