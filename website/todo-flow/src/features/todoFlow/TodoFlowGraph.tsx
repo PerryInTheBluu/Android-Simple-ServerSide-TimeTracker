@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Background, Controls, MiniMap, ReactFlow, useReactFlow, type Connection, type Node } from '@xyflow/react';
+import { Background, Controls, ReactFlow, useReactFlow, type Connection, type Node } from '@xyflow/react';
 import type { FlowPoint, TodoEdgeData, TodoItem } from './types';
 import { NODE_HEIGHT, NODE_WIDTH } from './types';
 import { useElkLayout } from './useElkLayout';
@@ -674,14 +674,12 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
         fitView
         nodesDraggable={draggable}
         nodesConnectable={draggable}
-        panOnScroll
         zoomOnScroll
         minZoom={0.2}
         maxZoom={2}
       >
         <Background gap={24} size={1} />
         <Controls />
-        <MiniMap pannable zoomable />
         <FitViewHotkey ready={ready} />
       </ReactFlow>
       {debug && (
