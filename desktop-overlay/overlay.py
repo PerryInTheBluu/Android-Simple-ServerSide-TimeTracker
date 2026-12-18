@@ -1064,11 +1064,29 @@ class OverlayApp:
             save_config(self.cfg)
             os.execv(sys.executable, [sys.executable, os.path.abspath(__file__)])
 
+        def do_close():
+            save_config(self.cfg)
+            self.root.destroy()
+
+        def autostart_enabled():
+            out = _run(["systemctl", "--user", "is-enabled", "st-overlay.service"], timeout=10)
+            return out.strip() == "enabled"
+
+        def do_toggle_autostart():
+            enable = not autostart_enabled()
+            action = "enable" if enable else "disable"
+            out = _run(["systemctl", "--user", action, "st-overlay.service"], timeout=10)
+            state = "an" if autostart_enabled() else "aus"
+            set_status(f"Autostart {state}" + (f" ({out.strip()})" if out and "error" in out.lower() else ""))
+
         btn_row = row + 6
         tk.Button(win, text="Save", command=save).grid(row=btn_row, column=0, pady=10, padx=5)
         tk.Button(win, text="⬇ Update", command=do_update).grid(row=btn_row, column=1, pady=10, padx=5)
         tk.Button(win, text="↻ Neustart", command=do_restart).grid(row=btn_row, column=2, pady=10, padx=5)
-        tk.Label(win, textvariable=status_var).grid(row=btn_row + 1, column=0, columnspan=3, sticky="w", padx=5)
+        tk.Button(win, text="✕ Schließen", command=do_close).grid(row=btn_row, column=3, pady=10, padx=5)
+        autostart_btn = tk.Button(win, text="Autostart: " + ("an" if autostart_enabled() else "aus") + " umschalten", command=do_toggle_autostart)
+        autostart_btn.grid(row=btn_row + 1, column=0, columnspan=4, sticky="w", padx=5, pady=2)
+        tk.Label(win, textvariable=status_var).grid(row=btn_row + 2, column=0, columnspan=3, sticky="w", padx=5)
 
         # footer: version + last data change ("last changed")
         stand = self._last_change.strftime("%Y-%m-%d %H:%M:%S") if self._last_change else "–"
