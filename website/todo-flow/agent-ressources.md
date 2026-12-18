@@ -76,10 +76,11 @@ dateidisjunkte Aufträge mit sauberem Branch-/Commit-Workflow.
 ## Merge-Reihenfolge (HAUPTAGENT)
 1. `feat/ux-graph-logic` mergen (liefert `data.onToggleSelect` + moved-Logik)
 2. `feat/ux-node-ui` mergen (nutzt diese Daten)
-3. API-Review des Gesamt-Diffs (mistral-bridge `mistral_review_diff`).
-   HINWEIS: MCP-Server `mistral-bridge` muss in Vibe konfiguriert sein — in
-   aktuellen Sessions nicht verfügbar. Vor Merge einrichten oder Review
-   überspringen.
+3. API-Review des Gesamt-Diffs über den Mistral-API-MCP-Server (`mistralai`,
+   `https://api.mistral.ai/mcp`). KONFIGURIERT und ERREICHBAR GEPRÜFT am
+   2026-12-18 (tools/list erfolgreich mit MISTRAL_API_KEY). MCP-Tools werden
+   beim Session-Start geladen — nach Hinzufügung Session neu starten oder
+   `/reload` ausführen, damit die Tools in der Session verfügbar sind.
 4. Gesamt-Test: Chromium 52/52 + `fuzzdrag`
 
 ## Offene Entscheidungen (vor Beauftragung durch Hauptagent treffen)
