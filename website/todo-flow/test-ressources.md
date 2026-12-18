@@ -106,3 +106,19 @@ node test/repro.mjs fuzzdrag 40     # 40 Seeds mit Maus-Drags
   Arbeit nicht überschreiben.
 - Violations-Memo muss absolute Positionen verwenden (Child-Nodes sind relativ zum
   Band-Container) — bei Band-Szenarien können sonst False-Positives entstehen.
+
+## 9. Test-Runner: Firefox/Marionette (Roadmap Punkt 4, erledigt)
+
+- Aufruf: `node test/run.mjs [chromium|firefox|all]` — `all` laeuft beide Browser parallel.
+- **HOME muss absolut sein**: Der Runner setzt `cleanEnv.HOME = os.userInfo().homedir`,
+  weil Firefox mit relativem HOME (z. B. `env -i ... HOME=$USER`) mit
+  "Could not find profile folder" abbricht und Port 2828 nie oeffnet.
+  Node selbst verträgt relatives HOME, Firefox nicht.
+- Firefox-Szenarien werden per `localStorage['todo-flow:test-todos']` + Reload geladen
+  (Live-Updates via Marionette erreichen React nicht). Navigate nutzt einen
+  Cache-Buster (`?ff=...`), damit das Reload garantiert passiert.
+- **Band-Boxen zaehlen nicht mit**: Firefox-load() zaehlt
+  `.react-flow__node:not([data-id^='band:'])` — analog zum Chromium-Hook.
+- Marionette laeuft nativ ueber TCP (Frames "<laenge>:<json>"), Responses als
+  `[1,id,null,{value}]`; Port 2828, Profil `/tmp/ff-robustness-profile`.
+- Status: firefox 32/32, all 81/81 PASS (Chromium 49 + Firefox 32).

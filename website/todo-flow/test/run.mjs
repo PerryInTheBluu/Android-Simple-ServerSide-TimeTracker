@@ -7,6 +7,7 @@
 //  S5 Zyklus wird erkannt und markiert (App hängt nicht)
 // Usage: node test/run.mjs [chromium|firefox|all]
 import { spawn } from 'node:child_process';
+import os from 'node:os';
 import { startStaticServer } from './static-server.mjs';
 import net from 'node:net';
 import fs from 'node:fs';
@@ -21,6 +22,11 @@ const PORT = 5399;
 const BASE = `http://127.0.0.1:${PORT}/`;
 const cleanEnv = { ...process.env };
 delete cleanEnv.LD_LIBRARY_PATH;
+// Firefox bricht mit "Could not find profile folder" ab, wenn HOME fehlt oder
+// relativ ist (z. B. env -i ... HOME=$USER -> HOME="piusd"). Der Runner spawnt
+// Firefox mit cleanEnv, deshalb immer den echten Home des effektiven Users
+// setzen (aus /etc/passwd, unabhaengig von der HOME-Env).
+cleanEnv.HOME = os.userInfo().homedir;
 
 const results = [];
 function report(browser, name, ok, detail) {
@@ -635,9 +641,13 @@ async function runFirefox() {
     const load = async (todos, expectNodes, expectEdges) => {
       const t0 = Date.now();
       await exec(`localStorage.setItem('todo-flow:test-todos', ${JSON.stringify(JSON.stringify(todos))}); return 1`);
-      await m.send('WebDriver:Navigate', { url: BASE });
+      // Cache-Buster erzwingt echtes Reload (Navigate auf identische URL kann
+      // no-op sein). Band-Boxen (data-id^="band:") zaehlen NICHT mit — analog
+      // zum Chromium-Hook SET_AND_WAIT_SRC, sonst timeout bei Szenarios mit
+      // Baendern (Base: 5 Todos + 1 Band-Box = 6 DOM-Nodes statt 5).
+      await m.send('WebDriver:Navigate', { url: BASE + '?ff=' + Date.now() });
       for (let i = 0; i < 120; i++) {
-        const r = await exec('return (document.querySelector(".react-flow") ? 1 : 0) + ":" + document.querySelectorAll(".react-flow__node").length + ":" + document.querySelectorAll(".react-flow__edge").length');
+        const r = await exec('return (document.querySelector(".react-flow") ? 1 : 0) + ":" + document.querySelectorAll(".react-flow__node:not([data-id^=\'band:\'])").length + ":" + document.querySelectorAll(".react-flow__edge").length');
         const [loaded, count, edges] = String(r).split(':').map(Number);
         if (loaded === 1 && count === expectNodes && (expectEdges === undefined || edges === expectEdges)) {
           await exec('return new Promise(r2 => requestAnimationFrame(() => requestAnimationFrame(r2)))');
