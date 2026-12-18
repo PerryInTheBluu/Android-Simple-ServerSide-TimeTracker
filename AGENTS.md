@@ -50,3 +50,14 @@ Beispiel-Themen:
 - `feat/cleanup-test-fix` — Test-Anpassungen
 - `feat/cleanup-gitignore` — `.vscode/` und aehnliches ignorieren
 - `feat/cleanup-upstream` — Branch-Tracking korrigieren
+
+## Coordinator-Notizen
+
+Vor jedem Merge: `COORDINATOR-HINWEIS.md` lesen (falls vorhanden) und offene Punkte pruefen.
+
+### Aktiv (Stand 2026-12-18)
+
+- **Auto-Close Debugging**: Website-Fix deployed mit Debug-Buttons (nur bei `?stt_autoclose=1`).
+  Add-on-Fix auf `feat/autoclose-token-fix` (Commit `6a01742d5`) — Merge in dev erst nach Verifizierung.
+  Nach Verifizierung: Debug-Buttons aus `website/index.html` entfernen + redeployen.
+- **Untracked nicht anfassen**: `website/todo-flow/agent-auftrag-{a-node-ui,b-graph-logic}.md`, `agent-ressources.md`.

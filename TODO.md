@@ -6,6 +6,12 @@ Stand: 2026-12-18 (Branch `dev`)
 
 ## Offene Aufgaben
 
+### Auto-Close Debugging (Stand 2026-12-18)
+
+- [ ] **Auto-Close verifizieren** — Add-on-Fix lokal testen via `about:debugging` → `/tmp/wt-autoclose-fix/firefox-addon/manifest.json`
+- [ ] **Debug-Buttons entfernen** — nach Verifizierung aus `website/index.html` entfernen und redeployen (ct-caddy)
+- [ ] **Branch mergen** — `feat/autoclose-token-fix` in dev mergen erst NACH Verifizierung
+
 ### Overlay
 
 - [ ] **O2 [P3] Overlay-Fenster optisch abgerundete Ecken** (X11 XShape) — aktuell nur runde Skalier-Hitbox.
