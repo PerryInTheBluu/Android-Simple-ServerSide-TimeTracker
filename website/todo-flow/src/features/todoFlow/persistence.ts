@@ -45,6 +45,7 @@ export interface PersistedOverlays {
   removedDeps: string[];
   deletedIds: string[];
   manualPos: Record<string, { x: number; y: number }>;
+  collapsedIds: string[];
 }
 
 export function loadOverlays(): PersistedOverlays | null {
@@ -59,6 +60,7 @@ export function loadOverlays(): PersistedOverlays | null {
       removedDeps: Array.isArray(p.removedDeps) ? p.removedDeps : [],
       deletedIds: Array.isArray(p.deletedIds) ? p.deletedIds : [],
       manualPos: typeof p.manualPos === 'object' && p.manualPos !== null ? p.manualPos : {},
+      collapsedIds: Array.isArray(p.collapsedIds) ? p.collapsedIds : [],
     };
   } catch {
     return null;

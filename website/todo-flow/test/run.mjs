@@ -656,6 +656,50 @@ async function runChromium() {
   await page.screenshot({ path: path.join(SHOTS, 'chromium-p1-persist.png') });
   // Aufraeumen: persistenten Stand leeren, damit kein Folgelauf davon erbt.
   await page.evaluate('localStorage.clear()');
+
+  // P1b Collapse-Persistenz: eingeklapptes Band muss einen Reload ueberleben.
+  // Ablauf: Base-Szenario (Band {a,b,c,d}) laden, Band a einklappen, Reload
+  // OHNE Hooks, dann pruefen dass Blackbox da und b weiterhin versteckt ist.
+  await page.goto(BASE, { waitUntil: 'networkidle0', timeout: 60000 });
+  await page.waitForSelector('.react-flow__node', { timeout: 30000 });
+  await load(SCENARIOS.base.todos, 5, 3);
+  const p1bCollapse = await wrappedExec(`return (() => {
+    const btn = document.querySelector('.react-flow__node[data-id="band:a"] .todo-band-collapse');
+    if (!btn) return 'no-btn';
+    btn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    return 'ok';
+  })()`);
+  await new Promise((r) => setTimeout(r, 900));
+  const p1bBefore = JSON.parse(await wrappedExec(`return JSON.stringify({
+    blackbox: !!document.querySelector('.react-flow__node[data-id="band:a"].react-flow__node-blackbox'),
+    bHidden: !document.querySelector('.react-flow__node[data-id="b"]'),
+  })`));
+  await page.goto(BASE, { waitUntil: 'networkidle0', timeout: 60000 });
+  await page.waitForSelector('.react-flow__node', { timeout: 30000 });
+  await wrappedExec(`return (async () => {
+    await new Promise((res, rej) => {
+      let stable = null;
+      const iv = setInterval(() => {
+        const bb = document.querySelector('.react-flow__node[data-id="band:a"].react-flow__node-blackbox');
+        const b = document.querySelector('.react-flow__node[data-id="b"]');
+        if ((window.__layoutNonce || 0) > 0 && bb && !b) {
+          if (stable === null) stable = performance.now();
+          else if (performance.now() - stable > 200) { clearInterval(iv); res(); }
+        } else stable = null;
+      }, 50);
+      setTimeout(() => { clearInterval(iv); rej(new Error('P1b reload timeout')); }, 30000);
+    });
+    return 1;
+  })()`).catch((e) => String(e && e.message || e));
+  const p1bAfter = JSON.parse(await wrappedExec(`return JSON.stringify({
+    blackbox: !!document.querySelector('.react-flow__node[data-id="band:a"].react-flow__node-blackbox'),
+    bHidden: !document.querySelector('.react-flow__node[data-id="b"]'),
+  })`));
+  report('chromium', 'P1b Collapse-Persistenz: eingeklapptes Band ueberlebt Reload',
+    p1bCollapse === 'ok' && p1bBefore.blackbox && p1bBefore.bHidden && p1bAfter.blackbox && p1bAfter.bHidden,
+    `collapse=${p1bCollapse}, before=${JSON.stringify(p1bBefore)}, after=${JSON.stringify(p1bAfter)}`);
+  await page.screenshot({ path: path.join(SHOTS, 'chromium-p1b-collapse-persist.png') });
+  await page.evaluate('localStorage.clear()');
   await wrappedExec(`window.__setV2(false); return 1`);
   await browser.close();
 }

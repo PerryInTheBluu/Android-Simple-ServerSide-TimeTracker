@@ -171,7 +171,7 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
     return out;
   }, [todos, addedDeps, removedDeps, deletedIds]);
   // Einklappbare Baender: Band-ID -> eingeklappt (Blackbox + Start/End-Karten)
-  const [collapsedIds, setCollapsedIds] = useState<ReadonlySet<string>>(new Set());
+  const [collapsedIds, setCollapsedIds] = useState<ReadonlySet<string>>(() => new Set(loadOverlays()?.collapsedIds ?? []));
   const toggleCollapse = useCallback((bandId: string) => {
     setCollapsedIds((prev) => {
       const next = new Set(prev);
@@ -206,8 +206,9 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
       removedDeps: [...removedDeps],
       deletedIds: [...deletedIds],
       manualPos,
+      collapsedIds: [...collapsedIds],
     });
-  }, [addedDeps, removedDeps, deletedIds, manualPos]);
+  }, [addedDeps, removedDeps, deletedIds, manualPos, collapsedIds]);
 
   // Test-Hook der App (__setTodos) und DemoBar-Reset rufen diesen Hook auf,
   // um einen definierten Stand mit leeren Overlays zu erzwingen.
@@ -218,6 +219,7 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
       setRemovedDeps(new Set());
       setDeletedIds(new Set());
       setManualPos({});
+      setCollapsedIds(new Set());
     };
     return () => { delete w.__resetOverlays; };
   }, []);
