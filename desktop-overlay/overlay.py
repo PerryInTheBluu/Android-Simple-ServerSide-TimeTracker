@@ -974,8 +974,6 @@ class OverlayApp:
 
         tk.Button(win, text="×", width=2, command=win.destroy, bg=glass_bg, fg="#9AA1B2",
                   activebackground=glass_bg, relief="flat", bd=0).grid(row=0, column=2, sticky="ne", padx=6, pady=6)
-        tk.Label(win, text="ST Overlay Settings", font=("DejaVu Sans", 10, "bold"),
-                 bg=glass_bg, fg="#9AA1B2" if self.dark else "#555").grid(row=0, column=0, columnspan=2, sticky="w", padx=8, pady=6)
 
         entries = {}
         fields = [
