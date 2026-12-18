@@ -1,6 +1,6 @@
 # TODO — Simple Time Tracker
 
-Stand: 2026-12-17 (Branch `dev`)
+Stand: 2026-12-18 (Branch `dev`)
 
 ---
 
@@ -12,12 +12,6 @@ Stand: 2026-12-17 (Branch `dev`)
 
 ### Web-Dashboard / Website
 
-- [ ] **B3 [P2] Serien hinzufügen (Bulk-Create)** — Dialog "Serie anlegen": Titel mit `{n}`, Von/Bis, Schritt → erzeugt n Todos (optional als Kette oder unabhängig), ggf. direkt einem Band zugeordnet. Vorlage: `website/demo-todo-graph-v8.html` (`POST /api/todos/bulk`).
-- [ ] **B4 [P3] Start-Todos von Bändern hervorheben** — `start` = keine Prerequisites, `single` = Start ohne Dependents. Innerhalb eines Bands Start-Todos markieren (blauer/pinker Rand wie v8).
-- [ ] **B6 [P3] Suchfunktion** — Eingabefeld (Demo-Bar), filtert/highlightet Todos nach Titel, Enter springt zum ersten Treffer. Optional: Treffer-Anzahl.
-- [ ] **C3 [P2] Bänder einklappbar** — Collapse-Button am Band-Label: Band zeigt nur Start- und End-Todos; Kanten werden ausgeblendet/gebündelt. Ausklappen stellt alles wieder her.
-- [ ] **C6 [P3] Deadlines an Todos** — Datumsfeld pro Todo (`tt.mm` / `tt.mm.jjjj`), Anzeige in der Box, Vererbung an abhängige Todos optional.
-- [ ] **C7 [P3] Vererben von Tags** — Todo hat Tags; abhängige Todos erben Tags der Prerequisites, Anzeige als Chips.
 - [ ] **C8 [P4] Anbindung an Simple Time Tracker** — Todos mit Aktivitäten verknüpfen: Picker als Grid farbiger Aktivitäts-Kacheln (Farbe + Name). Datenquelle: `website/todo_api.py` / SyncEngine/Room. **Erst nach Abnahme der Flowchart-Logik.**
 
 ### Globale UX-Regeln (projektweit)
@@ -75,6 +69,9 @@ Stand: 2026-12-17 (Branch `dev`)
 - [x] **B1** Selection-Window lässt sich ziehen, selektiert aber nichts (Rubber-Band-Selection)
 - [x] **B2** Gruppieren in Bänder (ELK-Compound-Layout, Band als Container)
 - [x] **B5** "offen/erledigt"-Hinweis in der Todo-Box entfernt
+- [x] **B3** Serien hinzufügen (Bulk-Create) — `SeriesModal.tsx`: Titel-Vorlage `{n}`, Von/Bis/Schritt, Chain-Option — erledigt 2026-12-18 (Commit `1a74e6188`, Branch `feat/agent-website`)
+- [x] **B4** Start-Todos von Bändern hervorheben — `kind`-Feld (`single`/`start`/`graph`), CSS `.kind-start` (blau) / `.kind-single` (pink) — erledigt 2026-12-18 (Commit `1a74e6188`)
+- [x] **B6** Suchfunktion — Suchfeld in DemoBar, Filter/Highlight per `.search-hit`, Treffer-Anzahl — erledigt 2026-12-18 (Commit `1a74e6188`)
 
 ### Flowchart-Todo — Teil 3 (C-Serie)
 
@@ -82,6 +79,9 @@ Stand: 2026-12-17 (Branch `dev`)
 - [x] **C2** Löschen von Todos (Delete-Taste / Kontextmenü / ×-Button)
 - [x] **C4** Hover über Pfeil hebt Pfeil farblich hervor (CSS-Variablen)
 - [x] **C5** Dauerregel: Theme & Textlesbarkeit bei jeder Farbänderung
+- [x] **C3** Bänder einklappbar — Blackbox + Start/End-Karten (Tests B2g/B2h), Collapse-Zustand persistiert — erledigt 2026-12-18 (persistiert seit Commit `9ce2d6196`)
+- [x] **C6** Deadlines an Todos — `deadline`-Feld, `parseDeadline`/`formatDeadline` + `effective_deadline`-Vererbung in `inheritance.ts`, Anzeige in der Box — erledigt 2026-12-18 (Commit `1a74e6188`)
+- [x] **C7** Vererben von Tags — `effective_tags`-Vererbung in `inheritance.ts`, Chips in `CustomNode` — erledigt 2026-12-18 (Commit `1a74e6188`)
 
 ### Globale Regeln (erledigt)
 
