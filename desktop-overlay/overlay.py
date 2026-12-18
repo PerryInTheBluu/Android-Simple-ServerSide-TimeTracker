@@ -153,7 +153,9 @@ def activity_color(activity):
         return raw
     if raw.lstrip("-").isdigit():
         try:
-            return "#%08X" % (int(raw) & 0xFFFFFFFF)
+            # ARGB int -> #RRGGBB: Tkinter kann kein Alpha (#RRGGBBAA),
+            # eine 9-stellige Hex-Farbe wird als Grau fehlinterpretiert.
+            return "#%06X" % (int(raw) & 0xFFFFFF)
         except Exception:
             pass
     try:
