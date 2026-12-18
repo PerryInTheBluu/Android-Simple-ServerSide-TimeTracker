@@ -78,6 +78,11 @@ DEFAULT_CONFIG = {
     "dashboard_autoclose": True,  # dashboard opened from the overlay closes when another activity starts
 }
 
+# Server-Prefs (app_settings), die das Web-Dashboard steuert. Wenn der Server
+# einen Wert liefert, hat er Vorrang vor der lokalen Config (Umzug der
+# Pomodoro-Steuerung vom Overlay-Zusatzfenster ins Dashboard).
+POMODORO_PREF_KEYS = ("pomodoro_minutes", "show_pomodoro", "countdown_minutes", "alarm_sound")
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -1196,6 +1201,13 @@ class OverlayApp:
             today = datetime.now().strftime("%Y-%m-%d")
             day_data = api_get(self.cfg, f"/api/dashboard/day?date={today}")
             yt_data = api_get(self.cfg, "/api/site-usage/today?site=youtube")
+            # Pomodoro/Countdown-Steuerung kommt vom Dashboard (Server-Prefs);
+            # Fehler sind non-critical, die lokale Config bleibt Fallback.
+            try:
+                prefs_data = api_get(self.cfg, "/api/app-settings/prefs")
+                server_prefs = prefs_data.get("prefs") if isinstance(prefs_data, dict) else None
+            except Exception:
+                server_prefs = None
             # activities/categories change rarely: only refetch every
             # stats_meta_interval_ms or when forced (e.g. sync_completed push)
             now_m = time.monotonic()
@@ -1212,8 +1224,22 @@ class OverlayApp:
                 acts_map = prev.get("activities") or {}
                 cats_list = prev.get("categories") or []
             self.root.after(0, lambda: self._on_stats(day_data, yt_data, acts_map, cats_list))
+            if server_prefs is not None:
+                self.root.after(0, lambda p=server_prefs: self._apply_server_pomodoro_prefs(p))
         except Exception:
             pass  # stats errors are non-critical
+
+    def _apply_server_pomodoro_prefs(self, prefs):
+        if not isinstance(prefs, dict):
+            return
+        changed = False
+        for key in POMODORO_PREF_KEYS:
+            if key in prefs and prefs[key] is not None and self.cfg.get(key) != prefs[key]:
+                self.cfg[key] = prefs[key]
+                changed = True
+        if changed:
+            # lokal cachen, damit die Dashboard-Werte auch offline verfuegbar bleiben
+            save_config(self.cfg)
 
     # ---- local tick (updates display every second without network) ----
 
