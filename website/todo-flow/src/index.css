@@ -154,8 +154,9 @@ body,
 }
 
 /* UX: moved-Hinweis nach Drop-Verbindung — warmes Orange, deutlich ungleich
-   Selektion (Akzent). Klasse wird vom Graph-Logic-Agent via data.moved gesetzt. */
-.todo-node.moved {
+   Selektion (Akzent). .moved sitzt wie .selected auf dem RF-Wrapper
+   (per DOM toggelt der Graph-Logic-Agent), die Box ist das Kind .todo-node. */
+.react-flow__node.moved .todo-node {
   border-color: var(--moved);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--moved) 30%, transparent);
 }
