@@ -139,6 +139,24 @@ body,
   color: var(--text-muted);
 }
 
+/* Coordinator-Präferenz: kopierbare Versionszeile (Klick kopiert) */
+.version-line {
+  display: inline-block;
+  margin: 2px 0 0;
+  padding: 0;
+  background: none;
+  border: 0;
+  font: inherit;
+  font-size: 11px;
+  color: var(--text-faint);
+  cursor: pointer;
+}
+
+.version-line:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
 .app-main {
   flex: 1;
   min-height: 0;
