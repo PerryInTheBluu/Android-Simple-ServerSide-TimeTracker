@@ -945,12 +945,21 @@ class OverlayApp:
     def _open_settings(self):
         win = tk.Toplevel(self.root)
         win.title("ST Overlay Settings")
-        # feste Groesse, nicht resizable — alles auf einen Blick sichtbar.
+        # App-Icon in der Titelleiste
+        try:
+            icon_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "icon.png")
+            if os.path.exists(icon_path):
+                win.iconphoto(True, tk.PhotoImage(file=icon_path))
+        except Exception:
+            pass
         # update_idletasks + minsize, damit der WM die Groesse uebernimmt.
         win.update_idletasks()
-        win.minsize(400, 320)
-        win.geometry("480x780")
+        win.minsize(440, 320)
+        win.geometry("560x760")
         win.resizable(True, True)
+        # Nach dem Layout die tatsaechlich benoetigte Groesse uebernehmen,
+        # damit keine Buttons/Felder abgeschnitten sind (req > gesetzte geom).
+        win.after(50, lambda: win.geometry(f"{max(560, win.winfo_reqwidth())}x{max(760, win.winfo_reqheight())}"))
         win.attributes("-topmost", True)
         try:
             win.attributes("-alpha", 0.97)
@@ -1001,6 +1010,7 @@ class OverlayApp:
         # collapsible "advanced" section - default OFFEN, Fenster ist gross genug
         adv = tk.Frame(win, bg=glass_bg)
         adv.grid(row=2, column=0, columnspan=3, sticky="ew")
+        adv.grid_remove()  # default geschlossen
         for i, (key, label) in enumerate(fields):
             tk.Label(adv, text=label, bg=glass_bg, fg="#9AA1B2" if self.dark else "#555").grid(row=i, column=0, sticky="w", padx=5, pady=2)
             e = tk.Entry(adv, width=32)
@@ -1008,7 +1018,7 @@ class OverlayApp:
             e.grid(row=i, column=1, padx=5, pady=2)
             entries[key] = e
 
-        adv_open = tk.BooleanVar(value=True)
+        adv_open = tk.BooleanVar(value=False)
 
         def toggle_adv():
             if adv_open.get():
@@ -1115,12 +1125,19 @@ class OverlayApp:
             set_status(f"Autostart {state}" + (f" ({out.strip()})" if out and "error" in out.lower() else ""))
 
         btn_row = row + 6
-        flat_btn(win, "Save", "#88ADA1", save, width=10).grid(row=btn_row, column=0, pady=10, padx=5)
-        flat_btn(win, "Update", "#89A7C2", do_update, width=10).grid(row=btn_row, column=1, pady=10, padx=5)
-        flat_btn(win, "Neustart", "#9AA1B2", do_restart, width=10).grid(row=btn_row, column=2, pady=10, padx=5)
-        flat_btn(win, "Schließen", "#C48B8B", do_close, width=10).grid(row=btn_row, column=3, pady=10, padx=5)
-        flat_btn(win, "Autostart: " + ("an" if autostart_enabled() else "aus") + " umschalten", "#9AA1B2", do_toggle_autostart, width=34).grid(row=btn_row + 1, column=0, columnspan=4, sticky="w", padx=5, pady=2)
-        tk.Label(win, textvariable=status_var, bg=glass_bg, fg="#9AA1B2" if self.dark else "#777").grid(row=btn_row + 2, column=0, columnspan=3, sticky="w", padx=5)
+        # Reihenfolge: Save, Update, Neustart, Schließen (monochrome Icons), Autostart (Toggle)
+        flat_btn(win, "✓", "#88ADA1", save, width=3).grid(row=btn_row, column=0, pady=10, padx=5)
+        flat_btn(win, "⬇", "#89A7C2", do_update, width=3).grid(row=btn_row, column=1, pady=10, padx=5)
+        flat_btn(win, "↻", "#9AA1B2", do_restart, width=3).grid(row=btn_row, column=2, pady=10, padx=5)
+        flat_btn(win, "×", "#C48B8B", do_close, width=3).grid(row=btn_row, column=3, pady=10, padx=5)
+        autostart_lbl = tk.Label(win, text="autostart: " + ("an" if autostart_enabled() else "aus"),
+                                 bg=glass_bg, fg="#9AA1B2" if self.dark else "#555", font=("DejaVu Sans", 9, "bold"))
+        autostart_lbl.grid(row=btn_row, column=4, pady=10, padx=(8,2), sticky="w")
+        def _toggle_as():
+            do_toggle_autostart()
+            autostart_lbl.config(text="autostart: " + ("an" if autostart_enabled() else "aus"))
+        flat_btn(win, "◉", "#9AA1B2", _toggle_as, width=3).grid(row=btn_row, column=5, pady=10, padx=5)
+        tk.Label(win, textvariable=status_var, bg=glass_bg, fg="#9AA1B2" if self.dark else "#777").grid(row=btn_row + 1, column=0, columnspan=3, sticky="w", padx=5)
 
         # footer: version + last data change ("last changed")
         stand = self._last_change.strftime("%Y-%m-%d %H:%M:%S") if self._last_change else "–"
