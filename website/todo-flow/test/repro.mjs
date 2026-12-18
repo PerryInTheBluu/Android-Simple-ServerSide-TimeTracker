@@ -54,13 +54,16 @@ async function main() {
     if (arg === 'fuzzdrag') {
       // N Seeds: Demo laden, v2 an, 3 zufällige Nodes per Maus ziehen, dann Checks
       // (manuelle Kollisionen erlaubt -> skipNodeOverlap, aber Kanten müssen am Rand clippen)
+      // Pro Seed ein Reload: manuelle Positionen duerfen NICHT ueber Szenarios
+      // hinweg geleakt werden (jeder Seed ist ein unabhaengiges Szenario).
       const N = parseInt(arg2 || '30', 10);
-      await page.goto(BASE, { waitUntil: 'networkidle0', timeout: 60000 });
-      await page.waitForSelector('.react-flow__node', { timeout: 30000 });
-      await exec(`window.__setV2(true); return 1`);
-      await new Promise((r) => setTimeout(r, 400));
+      const seed0 = parseInt(process.argv[4] || '1', 10); // optionaler Start-Seed: fuzzdrag <N> [seed0]
       const failures = [];
-      for (let seed = 1; seed <= N; seed++) {
+      for (let seed = seed0; seed < seed0 + N; seed++) {
+        await page.goto(BASE, { waitUntil: 'networkidle0', timeout: 60000 });
+        await page.waitForSelector('.react-flow__node', { timeout: 30000 });
+        await exec(`window.__setV2(true); return 1`);
+        await new Promise((r) => setTimeout(r, 400));
         const todos = buildDemoTodos(seed);
         const edges = todos.reduce((s, t) => s + t.deps.length, 0);
         await exec(`return (${SET_AND_WAIT_SRC})(${JSON.stringify(todos)}, ${DEMO_TODO_COUNT}, ${edges})`);
@@ -72,9 +75,27 @@ async function main() {
           const bb = await h.boundingBox();
           const dx = (k % 2 === 0 ? -1 : 1) * (60 + ((seed * 31 + k * 17) % 120));
           const dy = (k % 3 - 1) * (40 + ((seed * 13 + k * 29) % 100));
+          // Ziel muss frei sein (in FLOW-Koordinaten, viewport-unabhaengig):
+          // Ein Drag AUF EINE ANDERE BOX waere ein unloesbarer Szenario-Fall
+          // (Handle liegt dann in der fremden Box, jede Kante muss sie kreuzen).
+          // Band-Container zaehlen nicht (umschliessen ihre Kinder absichtlich).
+          const flowBoxes = await page.$$eval('.react-flow__node:not(.react-flow__node-band)', (els) =>
+            els.map((el) => {
+              const m = /translate\(([-\d.]+)px,\s*([-\d.]+)px\)/.exec(el.style.transform || '');
+              return { id: el.dataset.id, x: m ? parseFloat(m[1]) : 0, y: m ? parseFloat(m[2]) : 0, w: el.offsetWidth, h: el.offsetHeight };
+            }));
+          const vp = await exec('return (window.__getViewport ? window.__getViewport() : { zoom: 1 })');
+          const zoom = vp && vp.zoom ? vp.zoom : 1;
+          const me = flowBoxes.find((b) => b.id === id);
+          if (!me) continue;
+          const blocked = (nx, ny) => flowBoxes.some((o) => o.id !== id &&
+            nx < o.x + o.w - 2 && o.x < nx + me.w - 2 && ny < o.y + o.h - 2 && o.y < ny + me.h - 2);
+          let fx = dx, fy = dy;
+          if (blocked(me.x + fx / zoom, me.y + fy / zoom)) { fx /= 2; fy /= 2; }
+          if (blocked(me.x + fx / zoom, me.y + fy / zoom)) continue;
           await page.mouse.move(bb.x + bb.width / 2, bb.y + bb.height / 2);
           await page.mouse.down();
-          for (let i = 1; i <= 6; i++) await page.mouse.move(bb.x + bb.width / 2 + (dx * i) / 6, bb.y + bb.height / 2 + (dy * i) / 6);
+          for (let i = 1; i <= 6; i++) await page.mouse.move(bb.x + bb.width / 2 + (fx * i) / 6, bb.y + bb.height / 2 + (fy * i) / 6);
           await page.mouse.up();
         }
         await new Promise((r) => setTimeout(r, 350));

@@ -10,6 +10,7 @@ import CustomEdge from './CustomEdge';
 import BandNode, { bandColor } from './BandNode';
 import BlackboxNode from './BlackboxNode';
 import { computeBands } from './bands';
+import { routeLive, pathHitsObstacles, type RouteBox } from './liveRoute';
 import { layoutTags, desiredTagAnchors } from './tagLayout';
 
 // nodeTypes/edgeTypes gehören bewusst auf Modulebene, damit React Flow sie
@@ -53,14 +54,21 @@ function FitViewHotkey({ ready }: { ready: boolean }) {
 }
 
 // Gruppen-Focus: Beim Wechsel der aktiven Gruppe (Alle / Singles / Band)
-// fitet die View auf die Nodes dieser Gruppe.
+// fitet die View auf die Nodes dieser Gruppe. Bewusst NICHT nodeIds als
+// Dependency: die ändern sich bei jedem Drag-Stop (manuelle Positionen) und
+// würden die View nach jedem Ziehen neu fitten (desorientierend).
 function GroupFocus({ activeGroup, nodeIds, ready }: { activeGroup: string | null; nodeIds: string[]; ready: boolean }) {
   const { fitView } = useReactFlow();
+  const nodeIdsRef = useRef(nodeIds);
+  nodeIdsRef.current = nodeIds;
   useEffect(() => {
     if (!ready) return;
     if (activeGroup === null) fitView({ padding: 0.15, duration: 300 });
-    else if (nodeIds.length > 0) fitView({ nodes: nodeIds.map((id) => ({ id })), padding: 0.2, duration: 300 });
-  }, [activeGroup, nodeIds, ready, fitView]);
+    else {
+      const ids = nodeIdsRef.current;
+      if (ids.length > 0) fitView({ nodes: ids.map((id) => ({ id })), padding: 0.2, duration: 300 });
+    }
+  }, [activeGroup, ready, fitView]);
   return null;
 }
 
@@ -467,100 +475,87 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
   }, [logAction]);
 
   const baseEdges = useMemo(() => {
-    // Live-Kanten (an manuell verschobenen Todos) bekommen pro Source-Gruppe
-    // versetzte Bend-X-Offsets, damit sie sich nicht eine Strecke teilen.
-    const posOf = (id: string) => effectiveManual[id] ?? layoutNodes.find((n) => n.id === id)?.position ?? blackboxes.find((b) => b.id === id) ?? { x: 0, y: 0 };
-    const liveBySource = new Map<string, typeof layoutEdges>();
-    for (const e of layoutEdges) {
-      if (effectiveManual[e.source] || effectiveManual[e.target]) {
-        const arr = liveBySource.get(e.source) ?? [];
-        arr.push(e);
-        liveBySource.set(e.source, arr);
-      }
-    }
-    const bendX = new Map<string, number>();
-    const fanIdx = new Map<string, number>();
-    for (const [src, arr] of liveBySource) {
-      const srcX = posOf(src).x + 180; // rechter Handle
-      // Nach Ziel-Y sortieren, damit der Fan der Live-Kanten sich nicht kreuzt.
-      const sorted = [...arr].sort((a, b) => posOf(a.target).y - posOf(b.target).y);
-      sorted.forEach((e, i) => {
-        const tgtX = posOf(e.target).x;
-        const base = (srcX + tgtX) / 2;
-        bendX.set(e.id, base + (i - (sorted.length - 1) / 2) * 28);
-        fanIdx.set(e.id, i);
-      });
-    }
+    // Absolute Position eines Nodes. WICHTIG: Band-Kinder haben
+    // State-Positionen relativ zum Band-Container (React Flow addiert den
+    // Parent-Offset erst beim Rendern) — der Offset muss hier addiert werden,
+    // analog zur Rules-Engine (violations) und tagLayout.ts. Sonst routen
+    // Live-Kanten an Band-Kindern um den Band-Offset versetzt.
+    const posOf = (id: string) => {
+      const n = layoutNodes.find((nd) => nd.id === id);
+      const parent = n?.parentId ? layoutBands.find((b) => b.id === n.parentId) : undefined;
+      const p = effectiveManual[id] ?? n?.position ?? blackboxes.find((b) => b.id === id) ?? { x: 0, y: 0 };
+      return { x: p.x + (parent?.x ?? 0), y: p.y + (parent?.y ?? 0) };
+    };
     // Jedem Edge einen eigenen Handle zuweisen (in-/out-Index pro Knoten)
     const outIdx: Record<string, number> = {};
     const inIdx: Record<string, number> = {};
     const mapped = layoutEdges.map((e) => {
       const oi = outIdx[e.source] = (outIdx[e.source] ?? -1) + 1;
       const ii = inIdx[e.target] = (inIdx[e.target] ?? -1) + 1;
-      const live = Boolean(effectiveManual[e.source] || effectiveManual[e.target]);
-      return {
-        ...e,
-        sourceHandle: `out-${oi}`,
-        targetHandle: `in-${ii}`,
-        data: {
-          ...e.data,
-          live,
-          bendX: bendX.get(e.id),
-        },
-      };
+      return { ...e, sourceHandle: `out-${oi}`, targetHandle: `in-${ii}` };
     });
 
-    // A2: effektive Punkte pro Kante bestimmen (ELK-Polyline oder Live-Pfad
-    // ueber die echten Handle-Positionen) und X-Kreuzungen erkennen.
+    // Absolute Boxen aller sichtbaren Nodes (Todo + Blackbox) als Routing-,
+    // bzw. Hindernis-Grundlage. Band-Container sind keine Hindernisse
+    // (Kanten duerfen Band-Grenzen kreuzen).
+    const allBoxes = new Map<string, RouteBox>();
+    for (const n of layoutNodes) {
+      const p = posOf(n.id);
+      allBoxes.set(n.id, { x1: p.x, y1: p.y, x2: p.x + NODE_WIDTH, y2: p.y + NODE_HEIGHT });
+    }
+    for (const b of blackboxes) {
+      allBoxes.set(b.id, { x1: b.x, y1: b.y, x2: b.x + NODE_WIDTH, y2: b.y + NODE_HEIGHT });
+    }
+
+    // Manuell verschobene Nodes sind neue Hindernisse fuer ALLE ELK-Routen.
+    // Live-Routing noetig bei: Endpoint manuell verschoben, ELK-Pfad kreuzt
+    // eine verschobene Box, oder kein ELK-Pfad vorhanden (zyklische Kanten).
+    const movedBoxes = Object.keys(effectiveManual)
+      .map((id) => allBoxes.get(id))
+      .filter((b): b is RouteBox => Boolean(b));
+    const needsLive = (e: (typeof mapped)[number]): boolean => {
+      if (effectiveManual[e.source] || effectiveManual[e.target]) return true;
+      const pts = (e.data as TodoEdgeData).points as FlowPoint[] | undefined;
+      if (!pts || pts.length < 2) return true;
+      return movedBoxes.some((b) => pathHitsObstacles(pts, [b]));
+    };
+    const liveEdges = mapped.filter(needsLive);
+    const liveIds = new Set(liveEdges.map((e) => e.id));
+
+    // Handle-Fraktionen (deckungsgleich mit CustomNode: top = (i+1)/(count+1)).
     const outCountOf: Record<string, number> = {};
     const inCountOf: Record<string, number> = {};
     for (const e of layoutEdges) {
       outCountOf[e.source] = (outCountOf[e.source] ?? 0) + 1;
       inCountOf[e.target] = (inCountOf[e.target] ?? 0) + 1;
     }
+    // Effektive Punkte pro Kante — einzige Quelle der Wahrheit: CustomEdge
+    // zeichnet data.pts exakt, Rules-Engine/Hops/Debug lesen dieselben Punkte.
     const edgePts = new Map<string, { pts: FlowPoint[]; cyclic: boolean }>();
-    // Oberkante aller Boxen (effektive Positionen) fuer Umweg-Routen nach links.
-    const allTop = Math.min(...layoutNodes.map((n) => posOf(n.id).y));
+    const taken: FlowPoint[][] = [];
+    // Pass 1: nicht betroffene Kanten behalten ihre ELK-Punkte (Taken-Basis
+    // fuer die Ueberlappungsvermeidung der Live-Routen).
     for (const e of mapped) {
-      const ed = e.data as TodoEdgeData;
-      const live = Boolean(ed.live);
-      const pts: FlowPoint[] =
-        !live && Array.isArray(ed.points) && (ed.points as FlowPoint[]).length >= 2
-          ? (ed.points as FlowPoint[])
-          : (() => {
-              const oi = Number(String(e.sourceHandle).replace('out-', ''));
-              const ii = Number(String(e.targetHandle).replace('in-', ''));
-              const sp = posOf(e.source);
-              const tp = posOf(e.target);
-              const sx = sp.x + NODE_WIDTH;
-              const sy = sp.y + ((oi + 1) / ((outCountOf[e.source] ?? 1) + 1)) * NODE_HEIGHT;
-              const tx = tp.x;
-              const ty = tp.y + ((ii + 1) / ((inCountOf[e.target] ?? 1) + 1)) * NODE_HEIGHT;
-              const mx0 = (ed.bendX as number) ?? (sx + tx) / 2;
-              if (tx > sx + 8) {
-                // Ziel rechts vom Source: Bend-X so klemmen, dass weder das
-                // erste noch das letzte horizontale Segment eine Box durchquert.
-                const mx = Math.min(Math.max(mx0, sx + 4), tx - 4);
-                return [
-                  { x: sx, y: sy },
-                  { x: mx, y: sy },
-                  { x: mx, y: ty },
-                  { x: tx, y: ty },
-                ];
-              }
-              // Ziel links vom Source (z. B. Karte nach rechts gezogen): Umweg
-              // ueber Oberkante beider Boxen, nur Start-/Pfeilspitze beruehren.
-              const ymid = allTop - 24 - (fanIdx.get(e.id) ?? 0) * 16;
-              return [
-                { x: sx, y: sy },
-                { x: sx + 20, y: sy },
-                { x: sx + 20, y: ymid },
-                { x: tx - 20, y: ymid },
-                { x: tx - 20, y: ty },
-                { x: tx, y: ty },
-              ];
-            })();
-      edgePts.set(e.id, { pts, cyclic: Boolean(ed.cyclic) });
+      if (liveIds.has(e.id)) continue;
+      const pts = (e.data as TodoEdgeData).points as FlowPoint[];
+      edgePts.set(e.id, { pts, cyclic: Boolean((e.data as TodoEdgeData).cyclic) });
+      taken.push(pts);
+    }
+    // Pass 2: betroffene Kanten obstacle-aware routen (in mapped-Reihenfolge,
+    // damit die Taken-Liste deterministisch waechst).
+    for (const e of liveEdges) {
+      const oi = Number(String(e.sourceHandle).replace('out-', ''));
+      const ii = Number(String(e.targetHandle).replace('in-', ''));
+      const sp = posOf(e.source);
+      const tp = posOf(e.target);
+      const s = { x: sp.x + NODE_WIDTH, y: sp.y + ((oi + 1) / ((outCountOf[e.source] ?? 1) + 1)) * NODE_HEIGHT };
+      const t = { x: tp.x, y: tp.y + ((ii + 1) / ((inCountOf[e.target] ?? 1) + 1)) * NODE_HEIGHT };
+      const obstacles = [...allBoxes.entries()]
+        .filter(([id]) => id !== e.source && id !== e.target)
+        .map(([, b]) => b);
+      const pts = routeLive({ s, t, obstacles, taken });
+      edgePts.set(e.id, { pts, cyclic: Boolean((e.data as TodoEdgeData).cyclic) });
+      taken.push(pts);
     }
     const hops = computeHops(edgePts);
 
@@ -569,7 +564,7 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
       data: { ...e.data, hops: hops.get(e.id) ?? [], pts: edgePts.get(e.id)?.pts ?? [], showId: debug },
     }));
     return withPts;
-  }, [layoutEdges, effectiveManual, layoutNodes, debug]);
+  }, [layoutEdges, effectiveManual, layoutNodes, layoutBands, blackboxes, debug]);
 
   // Sichtbare Nodes der aktiven Gruppe (fuer Fit-View)
   const groupNodeIds = useMemo(() => {

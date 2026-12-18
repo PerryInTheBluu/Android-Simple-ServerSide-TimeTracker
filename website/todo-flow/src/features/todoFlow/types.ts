@@ -66,11 +66,10 @@ export interface Hop {
 
 export interface TodoEdgeData {
   points?: FlowPoint[];
+  // Finale Route (ELK-Polyline oder obstacle-aware Live-Route) — einzige
+  // Quelle der Wahrheit fuer Drawing, Rules-Engine, Hops und Debug.
+  pts?: FlowPoint[];
   cyclic?: boolean;
-  // true, wenn source oder target manuell verschoben wurde -> Live-Routing
-  live?: boolean;
-  // versetzter X-Bend für Live-Kanten (verhindert gemeinsame Segmente)
-  bendX?: number;
   // A2: Kreuzungspunkte auf dieser Kante, an denen ein Halbkreis-Bogen
   // ("Hubel") gezeichnet wird, damit klar ist, dass sich die Linien nicht berühren
   hops?: Hop[];

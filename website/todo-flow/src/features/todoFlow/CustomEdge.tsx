@@ -12,33 +12,27 @@ const ARROW_SIZE = 11;
 const ARROW_ANGLE = Math.PI / 6;
 
 // Baut den SVG-Pfad der Kante.
-// - Hat ELK Wegpunkte geliefert UND liegt keine manuelle Verschiebung vor
-//   (data.live), wird die Kante exakt entlang der ELK-Punkte gezeichnet:
-//   ELK legt Start-/Endpunkt exakt auf den Boxrand und verteilt sie bei
-//   vielen Kanten entlang der Seite — dadurch clippen Pfeile nie in Boxen
-//   hinein und überlagern sich nicht.
-// - Sobald ein Todo manuell verschoben wurde (data.live), folgen die Kanten
-//   live den Handle-Positionen (orthogonaler Smoothstep-Pfad) — die ELK-Punkte
-//   wären sonst veraltet. Clipping am Boxrand bleibt über die Handles garantiert.
-// - Zyklische Kanten (kein ELK-Pfad) bekommen denselben Live-Fallback.
+// Einzige Quelle der Wahrheit sind data.pts (von TodoFlowGraph.baseEdges):
+// ELK-Polyline im ruhigen Zustand, obstacle-aware Live-Route (liveRoute.ts)
+// sobald Nodes manuell verschoben wurden. Hops, Rules-Engine, Tag-Layout und
+// Debug lesen dieselben Punkte — gezeichnete Kante und gepruefte Geometrie
+// kann nicht auseinanderauslaufen. Nur wenn gar keine Punkte vorliegen
+// ( defensiveness), wird ein einfacher Z-Pfad von den Handle-Koordinaten
+// gebaut. Start-/Endpunkt liegen exakt auf dem Boxrand (Handle-Positionen).
 function buildPath(
   sourceX: number,
   sourceY: number,
   targetX: number,
   targetY: number,
   points: FlowPoint[] | undefined,
-  live: boolean,
-  bendX?: number,
   hops?: Hop[],
 ): { d: string; endX: number; endY: number; angle: number } {
   let pts: FlowPoint[];
-  if (!live && points && points.length >= 2) {
+  if (points && points.length >= 2) {
     pts = points;
   } else {
-    // Live-/Fallback-Pfad: exakt ab den Handle-Koordinaten (kein Border-Radius,
-    // damit Start/Ende garantiert am Boxrand anliegen). bendX (vom Layout-Hook
-    // pro Source-Gruppe versetzt) verhindert gemeinsame Segmente.
-    const mx = bendX ?? (sourceX + targetX) / 2;
+    // Defensive: kein data.pts vorhanden -> einfacher Z-Pfad von den Handles.
+    const mx = (sourceX + targetX) / 2;
     pts = [
       { x: sourceX, y: sourceY },
       { x: mx, y: sourceY },
@@ -136,7 +130,7 @@ function arrowPoints(x: number, y: number, angle: number): string {
 function CustomEdge(props: EdgeProps<TodoEdge>) {
   const { sourceX, sourceY, targetX, targetY, data, selected } = props;
   const cyclic = data?.cyclic ?? false;
-  const { d, endX, endY, angle } = buildPath(sourceX, sourceY, targetX, targetY, data?.points, data?.live ?? false, data?.bendX as number | undefined, data?.hops);
+  const { d, endX, endY, angle } = buildPath(sourceX, sourceY, targetX, targetY, data?.pts as FlowPoint[] | undefined, data?.hops);
   const cls = `todo-edge${selected ? ' selected' : ''}${cyclic ? ' cyclic' : ''}`;
 
   return (
