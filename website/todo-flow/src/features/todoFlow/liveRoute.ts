@@ -1,8 +1,10 @@
-// Obstacle-aware orthogonales Live-Routing fuer manuell verschobene Graphen.
-// Einzige Quelle der Wahrheit fuer die gezeichneten Kanten-Pfade (data.pts):
-// CustomEdge, Rules-Engine, Hops, Tag-Layout und Debug lesen alle dieselben
-// Punkte — deshalb kann ein Live-Pfad nicht mehr am gezeichneten Weg
-// vorbei-hoppen oder am Test-Checker vorbei kreuzuen.
+// Fallback-Router (track-basierter Dijkstra) fuer Graphen ausserhalb des
+// libavoid-Guards (avoidRouter.ts) sowie als Fallback pro Kante, wenn die
+// Avoid-Route Validierung (Endpunkte/Überlappungen) fehlschlaegt. Primaer
+// routet seit dem Switch avoidRouter.ts (libavoid-js/WASM); beide schreiben
+// data.pts — CustomEdge, Rules-Engine, Hops, Tag-Layout und Debug lesen alle
+// dieselben Punkte, deshalb kann kein Pfad am gezeichneten Weg vorbei-hoppen
+// oder am Test-Checker vorbei kreuzuen.
 //
 // Routing: orthogonaler Sichtgraph über "Tracks" (horizontale/vertikale
 // Linien durch Start/Ziel sowie an den Lücken aller Hindernis-Boxen).
@@ -20,12 +22,6 @@ const GAP = 12; // Track-Abstand zu Hindernis-Boxen
 const OVERLAP_MAX = 2; // kollineare Ueberlappung mit anderen Kanten (px)
 const TURN_PENALTY = 30; // Kostenzuschlag pro Biegung (in px)
 const TAKEN_PENALTY = 100000; // hart: Ueberlappung mit fremder Kante vermeiden
-
-// Liang-Barsky: Segment trifft die (um EPS verkleinerte) Box?
-export function segHitsBox(x1: number, y1: number, x2: number, y2: number, b: RouteBox): boolean {
-  const r = { x1: b.x1 + EPS, y1: b.y1 + EPS, x2: b.x2 - EPS, y2: b.y2 - EPS };
-  return segHitsRect(x1, y1, x2, y2, r);
-}
 
 // Exakte Box: Randberuehrung zaehlt als Treffer (keine EPS-Verkleinerung).
 // Fuer Source/Ziel-Boxen: Randlaeufe sind verboten, nur Strichstart und

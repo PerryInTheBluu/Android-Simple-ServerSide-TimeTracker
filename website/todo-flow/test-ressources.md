@@ -112,7 +112,9 @@ testet man den alten Stand (eine weitere Falsch-Stand-Quelle). `npm test` und
 ## 8. Offene Punkte
 
 - **fuzzdrag Routing-Debt (pre-existent)**: 120 Seeds getestet (3 Batches à 40):
-  73 clean, 47 mit Fehlern. Fehlerbilder: Kanten durch Boxen, Junctions
+  Baseline 73 clean, 47 mit Fehlern; nach libavoid-Switch (Commit 89b615c7a)
+  erneut gemessen: 75 clean, 45 mit Fehlern — keine Regression.
+  Fehlerbilder: Kanten durch Boxen, Junctions
   (Endpunkte beruehren Mittelstuecke fremder Kanten), Kanten-Ueberlappungen —
   v. a. in dichten Band-Graphen (Fallback-Routing teilt sich Tracks).
   Baseline-Vergleich Seeds 1-40: identische failing Seeds vor/nach den

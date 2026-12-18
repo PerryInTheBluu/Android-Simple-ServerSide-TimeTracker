@@ -180,3 +180,26 @@ Sofort (1-4): Branch-Chaos auflösen und die drei Robustheits-Blocker (Hop, Rout
 angreifen — sie determinieren, ob Tests aussagekräftig sind.
 Danach (5-7):Theme, Runner-Harmonisierung, dichte-Graphen-Performance.
 Langfristig (8-10): Persistenz, Polish, Doku.
+
+---
+
+## Nachtrag: Routing-Engine-Switch auf libavoid-js (ERLEDIGT, Commit 89b615c7a)
+
+- **Adapter**: `avoidRouter.ts` routet mit libavoid-js 0.5 (echte libavoid,
+  C++→WASM); obstacle-router und reactflow-edge-routing entfernt. Die Engine
+  routet inkrementell per `moveShape` bei Struktur-Gleichheit, Neuaufbau bei
+  Struktur-Aenderung. `liveRoute.ts` bleibt Fallback-Router.
+- **WASM-Load**: in `main.tsx` VOR dem React-Render (5s-Timeout-Fallback).
+  Firefox-Befund: ein spaetes `avoidReady`-State-Update liess Edge-Groups
+  dauerhaft unerendert (nodes da, edges 0, keine Konsolenwarnung) — durch Load
+  vor dem Render behoben.
+- **Guard**: Avoid aktiv nur fuer kleine Graphen (<=16 Kanten, Grad <=12);
+  Messungen in `test/routing-bench.mjs` (K4,4 ~80 ms, Stern/InStar n=10 ~40 ms;
+  K5,5 und Stern/InStar n>=20 ~2 s bis >45 s bleiben auf dem Fallback-Routing).
+- **Hit-Pfad**: segmentuebergreifend um 14 px getrimmt, sichtbarer Pfad
+  `pointer-events: none` — Connection-Drags (D6/D7) wieder funktionsfaehig.
+- **Validierung**: avoid 8/8 (T8 inkrementell == Full-Rebuild), Unit 85/85,
+  Chromium 52/52, Firefox 33/33, Verify 21/21, fuzzdrag 75/120 clean
+  (Baseline 73/120).
+- **Offen**: breiterer Rollout fuer grosse Graphen (Web Worker) und Phase 4
+  Sonderfälle (Bands/Blackbox/RTL/Zyklen) als eigener Test-Fokus.
