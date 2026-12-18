@@ -25,6 +25,7 @@ function makeEl(id) {
         toggle(c, force) { if (force !== undefined) { if (force) this.add(c); else this.remove(c); } else { if (this.contains(c)) this.remove(c); else this.add(c); } }
       },
       addEventListener() {},
+      querySelector(sel) { if (!this._qs) this._qs = {}; if (!this._qs[sel]) { this._qs[sel] = makeEl(this.id + " " + sel); } return this._qs[sel]; },
       style: {}
     };
   }
@@ -477,9 +478,13 @@ async function runEdgeCaseTests() {
     const origDate = CALENDAR_DATE;
     const origTimer = CURRENT_TIMER;
     const act = DATA.activities.find((a) => !a.archived) || DATA.activities[0];
+    // Ganzen Tag spannen (00:00–23:59), damit der Test unabhängig von der aktuellen
+    // Uhrzeit ist: Eintrag ist immer "aktiv" (findActiveFixedEntry vs. Date.now())
+    // und rendert im Tageskalender (clippt ins Schichtfenster 06:00–23:00)
     const now = new Date();
-    const startDt = new Date(now.getTime() - 20 * 60 * 1000);
-    const futureEndDt = new Date(now.getTime() + 70 * 60 * 1000);
+    const base = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0);
+    const startDt = new Date(base.getTime() - 20 * 60 * 1000);
+    const futureEndDt = new Date(base.getTime() + 23 * 60 * 60 * 1000 + 59 * 60 * 1000);
 
     DATA.tags = [
       { id: "tag-retro", name: "Nachgepflegt", color_id: 2, archived: false, sort_order: 0, activity_ids: [act.id] },
@@ -496,7 +501,7 @@ async function runEdgeCaseTests() {
     DATA.time_entries = [...origEntries, futureEntry];
 
     // Visible in Day View & Week View & Timer Banner
-    CALENDAR_DATE = new Date(now);
+    CALENDAR_DATE = new Date(base);
     CALENDAR_VIEW_MODE = "day";
     renderTodayTimeline();
     assert(makeEl("dayCalInner").innerHTML.includes("future-fixed-1") && makeEl("dayCalInner").innerHTML.includes("Nachgepflegt"), "Future-ending entry and tag must render in Day view");
@@ -742,11 +747,14 @@ async function runEdgeCaseTests() {
     const actNote = { id: "a16-1", name: "Lesen", color_id: 2, sort_order: 0, archived: false };
     DATA.activities = [actNote];
     const nowIso = new Date().toISOString();
+    // Eintrag auf 11:00–11:30 heute pinnen, damit er unabhängig von der Uhrzeit
+    // im Schichtfenster (06:00–23:00) liegt und im Tageskalender rendert
+    const dayBase = new Date(new Date().getFullYear(), new Date().getMonth(), new Date().getDate(), 11, 0, 0);
     const noteEntry = {
       id: "e16-note",
       activity_id: actNote.id,
-      started_at: new Date(Date.now() - 3600000).toISOString(),
-      ended_at: new Date(Date.now() - 1800000).toISOString(),
+      started_at: dayBase.toISOString(),
+      ended_at: new Date(dayBase.getTime() + 1800000).toISOString(),
       duration_seconds: 1800,
       comment: "GeheimeTestNotiz",
       tags: "[]",
@@ -774,7 +782,7 @@ async function runEdgeCaseTests() {
     ]) {
       assert(makeEl(id).classList.contains("hide"), id + " must be hidden when tracking notes are OFF");
     }
-    assert.strictEqual(makeEl("tabBtnNotes").textContent, "📜 Verlauf", "Notes tab must read Verlauf when notes are OFF");
+    assert.strictEqual(makeEl("tabBtnNotes").querySelector(".tabLabel").textContent, "Verlauf", "Notes tab label must read Verlauf when notes are OFF");
     assert(!makeEl("timerActivityDisplay").innerHTML.includes("LaufendeNotiz"), "Running banner must hide comment when notes OFF");
     assert(!makeEl("dayCalInner").innerHTML.includes("GeheimeTestNotiz"), "Day calendar must hide comment when notes OFF");
     assert(!makeEl("historyAccordionList").innerHTML.includes("GeheimeTestNotiz"), "History must hide comment when notes OFF");
@@ -797,7 +805,7 @@ async function runEdgeCaseTests() {
     ]) {
       assert(!makeEl(id).classList.contains("hide"), id + " must be visible when tracking notes are ON");
     }
-    assert.strictEqual(makeEl("tabBtnNotes").textContent, "📝 Notizen & Verlauf", "Notes tab must include Notizen when notes ON");
+    assert.strictEqual(makeEl("tabBtnNotes").querySelector(".tabLabel").textContent, "Notizen & Verlauf", "Notes tab label must include Notizen when notes ON");
     assert(makeEl("timerActivityDisplay").innerHTML.includes("LaufendeNotiz"), "Running banner must display comment when notes ON");
     assert(makeEl("dayCalInner").innerHTML.includes("GeheimeTestNotiz"), "Day calendar must display comment when notes ON");
     assert(makeEl("historyAccordionList").innerHTML.includes("GeheimeTestNotiz"), "History must display comment when notes ON");

@@ -1,0 +1,804 @@
+* {
+  box-sizing: border-box;
+}
+
+/* === Semantische Theme-Variablen ===
+   Dark ist der Standard (:root). [data-theme='light'] am <html> ueberschreibt
+   alle Werte. Alle Komponenten nutzen nur diese Variablen — JS-Farben
+   (Marker, Band-Palette) liegen in theme.ts. */
+:root {
+  --bg: #121212;
+  --surface: #232323;
+  --node-bg: #1e1e1e;
+  --surface-2: #1c1c1c;
+  --surface-3: #2c2c2c;
+  --surface-hover: #2f2f2f;
+  --text: #e0e0e0;
+  --text-muted: #9a9a9a;
+  --text-strong: #cccccc;
+  --text-faint: #777777;
+  --border: #2a2a2a;
+  --border-strong: #3a3a3a;
+  --accent: #8ab661;
+  --done: #7bb661;
+  --danger: #e5484d;
+  --danger-hover: #ff6b70;
+  --moved: #e8a33d; /* warmes Orange fuer moved-Hinweis, ungleich Selektion */
+  --purple: #8a6fc4;
+  --on-accent: #111111;
+  --tag-dark: #000000; /* Basis fuer color-mix-Tag-Hintergruende */
+  --debug-text: #c8e6a0;
+  --menu-shadow: rgba(0, 0, 0, 0.5);
+  --edge: #9a9a9a;
+  --edge-hover: var(--accent);
+  --edge-selected: var(--accent);
+  --edge-cyclic: var(--danger);
+  --edge-cyclic-hover: var(--danger-hover);
+  /* Tags (Notiz + Band): referenzieren die Theme-Variablen, damit Dark und
+     Light automatisch konsistente, lesbare Tag-Farben bekommen (frueher
+     harte Hell-Werte #f2f2f2/#444 — grell im Dark-Theme). */
+  --tag-bg: var(--surface-3);
+  --tag-text: var(--text-strong);
+  --tag-border: var(--text-muted);
+}
+
+[data-theme='light'] {
+  --bg: #f4f4f4;
+  --surface: #ffffff;
+  --node-bg: #ffffff;
+  --surface-2: #ececec;
+  --surface-3: #f0f0f0;
+  --surface-hover: #e8e8e8;
+  --text: #242424;
+  --text-muted: #666666;
+  --text-strong: #333333;
+  --text-faint: #666666;
+  --border: #d4d4d4;
+  --border-strong: #b8b8b8;
+  --accent: #4d7a2a;
+  --done: #4d7a2a;
+  --danger: #c43338;
+  --danger-hover: #d94348;
+  --moved: #b56a00; /* warmes Orange, kontrastreich auf hellem Grund */
+  --purple: #6a4fa8;
+  --on-accent: #ffffff;
+  --tag-dark: #ffffff;
+  --debug-text: #40621f;
+  --menu-shadow: rgba(0, 0, 0, 0.12);
+  --edge: #808080;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.4 -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.app-header {
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--border);
+}
+
+.app-header h1 {
+  margin: 0;
+  font-size: 17px;
+}
+
+.app-header p {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.app-main {
+  flex: 1;
+  min-height: 0;
+}
+
+.todo-flow-graph {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  /* Flex-Column: Die Gruppen-Leiste (wrappt auf schmalen Viewports und wird
+     hoeher) nimmt ihren Platz im Fluss, ReactFlow fuellt den Rest — nichts
+     wird ueberdeckt oder unten abgeschnitten. */
+  display: flex;
+  flex-direction: column;
+}
+
+.todo-flow-graph > .react-flow {
+  flex: 1;
+  min-height: 0;
+}
+
+.todo-flow-loading {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 14px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+/* --- Todo-Box (CustomNode) --- */
+.todo-node {
+  width: 180px;
+  height: 72px;
+  background: var(--node-bg);
+  border: 2px solid var(--border);
+  border-radius: 12px;
+  padding: 12px 14px;
+  cursor: default;
+  user-select: none;
+  position: relative;
+}
+
+.todo-node.selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent);
+}
+
+/* UX: moved-Hinweis nach Drop-Verbindung — warmes Orange, deutlich ungleich
+   Selektion (Akzent). .moved sitzt wie .selected auf dem RF-Wrapper
+   (per DOM toggelt der Graph-Logic-Agent), die Box ist das Kind .todo-node. */
+.react-flow__node.moved .todo-node {
+  border-color: var(--moved);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--moved) 30%, transparent);
+}
+
+/* B1: Rubber-Band-Selektion — .selected sitzt auf dem RF-Wrapper, die Box
+   ist das Kind .todo-node. Rechteck in client-Koordinaten -> position: fixed. */
+.react-flow__node.selected .todo-node {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+.todo-selection-rect {
+  position: fixed;
+  border: 1px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  pointer-events: none;
+  z-index: 10;
+}
+
+/* C1: Handles sind nur im Verbindungs-Modus (Klasse .connectable) und per
+   Node-Hover sichtbar; waehrend des Ziehens einer Verbindung (connecting /
+   valid / invalid) immer. Klick auf Kante loescht die dep -> pointer-Cursor.
+   UX: Hitbox ~3x veraegert (18px statt 6px) fuer einfaches Pfeil-Ziehen —
+   der sichtbare Punkt bleibt 6px (::after), Zentrierung via RF-Transform. */
+.react-flow__handle {
+  width: 18px;
+  height: 18px;
+  background: transparent;
+  border: none;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.react-flow__handle::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 6px;
+  height: 6px;
+  transform: translate(-50%, -50%);
+  border-radius: 100%;
+  background-color: var(--xy-handle-background-color, var(--xy-handle-background-color-default));
+  border: 1px solid var(--xy-handle-border-color, var(--xy-handle-border-color-default));
+}
+
+.react-flow__node:hover .react-flow__handle.connectable,
+.react-flow__handle.connecting,
+.react-flow__handle.valid,
+.react-flow__handle.invalid {
+  opacity: 1;
+}
+
+.react-flow__edge {
+  cursor: pointer;
+}
+
+/* C2 + UX: Button-Group oben rechts auf der Todo-Box — Selektions-Kreis
+   (links) und Loeschen × (direkt daneben). Beide Buttons sind nur bei Hover
+   über der Karte sichtbar und klickbar. */
+.todo-node-actions {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  display: flex;
+  gap: 0;
+  align-items: center;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.15s, visibility 0.15s;
+}
+
+.todo-node:hover .todo-node-actions {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.todo-node-select {
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+.todo-node-select-circle {
+  width: 12px;
+  height: 12px;
+  border-radius: 100%;
+  border: 2px solid var(--text-muted);
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.todo-node-select:hover .todo-node-select-circle {
+  border-color: var(--accent);
+}
+
+.todo-node-select.active .todo-node-select-circle {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.todo-node-delete {
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0;
+}
+
+.todo-node-delete:hover {
+  background: color-mix(in srgb, var(--danger) 18%, transparent);
+  color: var(--danger-hover);
+}
+
+.todo-node.done {
+  border-color: var(--done);
+  opacity: 0.6;
+}
+
+.todo-node.done .todo-node-title {
+  text-decoration: line-through;
+}
+
+/* A3: Hover-Highlight — nur Boxen, nie Pfeile. Dezente Flaeche + farbiger Rand. */
+.todo-node.hl-self {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent);
+}
+
+.todo-node.hl-prereq {
+  background: color-mix(in srgb, var(--done) 16%, transparent);
+  border-color: var(--done);
+}
+
+.todo-node.hl-dependent {
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  border-color: var(--danger);
+}
+
+.todo-node-title {
+  font-weight: 600;
+  font-size: 13px;
+}
+
+/* --- B2: Band-Box (umschließende Region pro Band) --- */
+.todo-band {
+  width: 100%;
+  height: 100%;
+  border: 2px dashed;
+  border-radius: 18px;
+  pointer-events: none;
+}
+
+/* Band-Label als Pill auf der Band-Linie: angehobener Surface-Hintergrund
+   (besserer Kontrast zur gestrichelten Linie als --bg), und lange Band-Namen
+   (Tag-Union) werden mit Ellipsis gekuerzt statt ueber den Rand zu laufen. */
+.todo-band-label {
+  position: absolute;
+  top: -13px;
+  left: 14px;
+  background: var(--surface);
+  border-radius: 6px;
+  padding: 2px 8px;
+  font-size: 12px;
+  font-weight: 700;
+  user-select: none;
+  max-width: calc(100% - 28px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* B2: Kontextmenü (Rechtsklick auf Todo/Pane) */
+.todo-flow-menu {
+  position: fixed;
+  z-index: 100;
+  min-width: 180px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  padding: 4px;
+  box-shadow: 0 6px 24px var(--menu-shadow);
+}
+
+.todo-flow-menu-title {
+  font-size: 11px;
+  color: var(--text-muted);
+  padding: 4px 8px 6px;
+  font-weight: 600;
+}
+
+.todo-flow-menu-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: 0;
+  color: var(--text);
+  font-size: 12px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.todo-flow-menu-item:hover {
+  background: var(--surface-hover);
+}
+
+.todo-flow-menu-item.active {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.todo-flow-menu-input {
+  width: calc(100% - 16px);
+  margin: 4px 8px;
+  background: var(--node-bg);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  padding: 5px 8px;
+  font-size: 12px;
+}
+
+/* --- Kanten (CustomEdge) --- */
+/* C4/C5: Farben als CSS-Variablen — das Light-Theme ueberschreibt sie per
+   [data-theme='light'], ohne die Regeln anzufassen. */
+.todo-edge-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 24;
+  pointer-events: stroke;
+}
+
+.todo-edge-path {
+  fill: none;
+  stroke: var(--edge);
+  stroke-width: 2;
+  /* Klicks laufen ueber .todo-edge-hit; der sichtbare Pfad darf Handles
+     nicht abfangen (Edges liegen ueber den Nodes, z-index 5). */
+  pointer-events: none;
+}
+
+.todo-edge.selected .todo-edge-path {
+  stroke: var(--edge-selected);
+  stroke-width: 3;
+}
+
+.todo-edge.cyclic .todo-edge-path {
+  stroke: var(--edge-cyclic);
+}
+
+/* C4: Hover hebt die Kante kräftig hervor (Akzentfarbe, dicker, Spitze mit
+   umgefaerbt) — per CSS, damit keine Edge re-rendert. marker-end per CSS
+   ueberschreibt das presentation attribute am Pfad. */
+.todo-edge:hover .todo-edge-path {
+  stroke: var(--edge-hover);
+  stroke-width: 3.5;
+}
+
+.todo-edge.selected:hover .todo-edge-path {
+  stroke-width: 4;
+}
+
+.todo-edge.cyclic:hover .todo-edge-path {
+  stroke: var(--edge-cyclic-hover);
+}
+
+/* Pfeilspitze (eigenes Polygon): fill folgt derselben Variablen wie die
+   Linie. Hinweis: marker-end als CSS-Property crasht Chromium — daher
+   Polygon statt SVG-Marker, fill per CSS wechselbar. */
+.todo-edge-arrow {
+  fill: var(--edge);
+}
+
+.todo-edge.selected .todo-edge-arrow {
+  fill: var(--edge-selected);
+}
+
+.todo-edge.cyclic .todo-edge-arrow {
+  fill: var(--edge-cyclic);
+}
+
+.todo-edge:hover .todo-edge-arrow {
+  fill: var(--edge-hover);
+}
+
+.todo-edge.cyclic:hover .todo-edge-arrow {
+  fill: var(--edge-cyclic-hover);
+}
+
+/* --- Kanten-Label (Zyklus) --- */
+.todo-edge-label {
+  background: var(--surface-3);
+  border: 1px solid var(--danger);
+  color: var(--danger);
+  font-size: 10px;
+  font-weight: 600;
+  border-radius: 7px;
+  padding: 1px 6px;
+  pointer-events: none;
+}
+
+/* --- Demo-Steuerung --- */
+.demo-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 18px;
+  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+
+.demo-bar-title {
+  font-weight: 700;
+  font-size: 13px;
+}
+
+.demo-bar-stat {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.demo-bar-seed {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.demo-bar-seed code {
+  background: var(--surface-3);
+  border-radius: 6px;
+  padding: 2px 8px;
+  color: var(--accent);
+  font-size: 12px;
+}
+
+.demo-btn {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.demo-btn:hover {
+  border-color: var(--accent);
+}
+
+.demo-btn.primary {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: var(--accent);
+}
+
+.demo-seed-input {
+  width: 90px;
+  background: var(--node-bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 8px;
+  font-size: 12px;
+}
+
+.auto-layout-btn {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 10;
+}
+
+/* Debug-Modus (#debug): Node-ID als Tag auf der Karte */
+.todo-node-id {
+  position: absolute;
+  bottom: 4px;
+  right: 6px;
+  font-size: 10px;
+  font-family: monospace;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--tag-dark) 45%, transparent);
+  border-radius: 4px;
+  padding: 1px 5px;
+  pointer-events: none;
+}
+
+/* Kanten liegen über den Karten: ein Pfeil wird nie von einer Karte
+   verdeckt (z.B. manuell gezogene Live-Kante quer durch eine Spalte). */
+.react-flow__edges {
+  z-index: 5;
+}
+
+.react-flow__nodes {
+  z-index: 1;
+}
+
+/* Debug-Modus (#debug): Kanten-ID als Tag am Kanten-Mittelpunkt */
+.todo-edge-id {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  font-size: 9px;
+  font-family: monospace;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--tag-dark) 55%, transparent);
+  border-radius: 4px;
+  padding: 0 4px;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+/* Debug-Panel: Ist-Zustand + letzte Aktionen (nur mit #debug) */
+.todo-debug-panel {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  z-index: 100;
+  background: color-mix(in srgb, var(--bg) 92%, transparent);
+  border: 1px solid var(--accent);
+  border-radius: 10px;
+  padding: 8px 10px;
+  font-family: monospace;
+  font-size: 11px;
+  color: var(--debug-text);
+  max-width: 340px;
+  pointer-events: none;
+}
+
+.todo-debug-title {
+  color: var(--accent);
+  font-weight: 700;
+  margin-bottom: 4px;
+}
+
+.todo-debug-action {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Rules-Engine: Violations im Debug-Panel (rot) */
+.todo-debug-violations {
+  margin-top: 4px;
+  color: var(--danger-hover);
+}
+
+.todo-debug-violation {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Band-Tags (Union der Notiz-Tags im Band-Header) */
+.todo-band-tags {
+  position: absolute;
+  top: 18px;
+  left: 12px;
+  right: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  pointer-events: none;
+}
+.todo-band-tag {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 8px;
+  background: var(--tag-bg);
+  border: 1px solid currentColor;
+  color: var(--tag-text);
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Notiz-Tags auf der Todo-Box */
+.todo-node-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin-top: 3px;
+}
+.todo-node-tag {
+  font-size: 10px;
+  padding: 0 6px;
+  border-radius: 8px;
+  border: 1px solid var(--tag-border);
+  background: var(--tag-bg);
+  color: var(--tag-text);
+  cursor: pointer;
+  /* Lange Tags kuerzen innerhalb der Box statt ueber den Rand zu laufen. */
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.todo-flow-menu-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 4px 0;
+}
+.todo-flow-menu-hint {
+  font-size: 11px;
+  color: var(--text-faint);
+  max-width: 240px;
+  margin-bottom: 4px;
+}
+
+/* Band-Container selbst nicht klickbar — Todo-Children schon */
+.react-flow__node[data-id^="band:"] {
+  pointer-events: none !important;
+}
+.react-flow__node[data-id^="band:"] .react-flow__node {
+  pointer-events: all !important;
+}
+
+/* Einklapp-Button am Band-Header */
+.todo-band-collapse {
+  pointer-events: auto;
+  margin-left: 6px;
+  background: transparent;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  color: inherit;
+  cursor: pointer;
+  font-size: 11px;
+  padding: 0 4px;
+}
+
+/* Blackbox (eingeklapptess Band) */
+.todo-blackbox {
+  position: relative;
+  box-sizing: border-box;
+  border: 2px solid var(--purple);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--purple) 8%, transparent);
+  padding: 6px 10px;
+}
+.todo-blackbox-title {
+  font-weight: 600;
+  font-size: 13px;
+  /* Langer Band-Titel kuerzen, der Expand-Button oben rechts braucht Platz. */
+  max-width: calc(100% - 26px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.todo-blackbox-count {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.todo-blackbox-expand {
+  position: absolute;
+  top: 2px;
+  right: 4px;
+  background: transparent;
+  border: 1px solid var(--purple);
+  border-radius: 4px;
+  color: var(--purple);
+  cursor: pointer;
+  font-size: 11px;
+  padding: 0 4px;
+}
+
+/* Gruppen-Leiste (Alle / Singles / Baender) */
+.todo-group-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 10px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border-strong);
+}
+.todo-group-btn {
+  background: var(--border);
+  color: var(--text-strong);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  padding: 3px 10px;
+  font-size: 12px;
+  cursor: pointer;
+  /* Lange Band-Namen (Tag-Union) kuerzen statt die Leiste zu sprengen —
+     zusammen mit flex-wrap: wrap auf schmalen Viewports. */
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.todo-group-btn:hover {
+  border-color: var(--purple);
+}
+.todo-group-btn.active {
+  background: var(--purple);
+  color: #fff;
+  border-color: var(--purple);
+}
+
+/* Highlight der aktiven Gruppe */
+.react-flow__node.group-focus {
+  outline: 2px solid var(--purple);
+  outline-offset: 3px;
+  border-radius: 12px;
+}
+
+/* React-Flow-Controls theme-faehig (RF-Default waere hell) */
+.react-flow__controls-button {
+  background: var(--surface);
+  fill: var(--text);
+  border-bottom: 1px solid var(--border);
+}
+.react-flow__controls-button:hover {
+  background: var(--surface-hover);
+}
+
+/* Stand-Badge: welcher Commit wird vom Dev-Server geliefert
+   (/__stand.json). Unauffaellig unten links, nur informativ. */
+.todo-stand-badge {
+  position: fixed;
+  left: 8px;
+  bottom: 8px;
+  z-index: 200;
+  font: 11px/1.4 monospace;
+  color: var(--border, #888);
+  background: color-mix(in srgb, var(--node-bg, #222) 85%, transparent);
+  border: 1px solid var(--border, #444);
+  border-radius: 6px;
+  padding: 2px 6px;
+  pointer-events: none;
+}

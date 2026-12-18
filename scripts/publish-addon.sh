@@ -35,7 +35,8 @@ usage() {
 Usage: scripts/publish-addon.sh [options]
   --package-only       Build unsigned local .zip package in ADDON_DIR and exit
   --xpi <path>         Use an already signed .xpi instead of calling web-ext sign
-  --bump <mode>        Auto-bump manifest.json version: patch|minor|major|none (default: auto -> patch when publishing)
+  --bump <mode>        Auto-bump manifest.json version: patch|minor|major|none (default: auto -> patch when publishing;
+                       on AMO 409 "version already exists" the patch version is auto-incremented and signing retried)
   --major              Shorthand for --bump major
   --minor              Shorthand for --bump minor
   --no-bump            Shorthand for --bump none
@@ -79,6 +80,46 @@ if [[ ! -f "$MANIFEST_PATH" ]]; then
   echo "Error: manifest not found at $MANIFEST_PATH" >&2
   exit 1
 fi
+
+manifest_version() {
+  python3 -c '
+import json, sys
+with open(sys.argv[1], "r", encoding="utf-8") as f:
+    print(str(json.load(f).get("version", "")).strip())
+' "$1"
+}
+
+set_manifest_version() {
+  python3 - "$1" "$2" <<'PY'
+import json, sys
+path, new_ver = sys.argv[1], sys.argv[2]
+with open(path, "r", encoding="utf-8") as f:
+    m = json.load(f)
+m["version"] = new_ver
+with open(path, "w", encoding="utf-8") as f:
+    json.dump(m, f, indent=2, ensure_ascii=False)
+    f.write("\n")
+PY
+}
+
+bump_version_str() {
+  python3 - "$1" "$2" <<'PY'
+import sys
+ver, mode = sys.argv[1:3]
+parts = [int(p) for p in ver.split(".")]
+while len(parts) < 3:
+    parts.append(0)
+maj, min_, pat = parts[0], parts[1], parts[2]
+if mode == "patch":
+    print(f"{maj}.{min_}.{pat + 1}")
+elif mode == "minor":
+    print(f"{maj}.{min_ + 1}.0")
+elif mode == "major":
+    print(f"{maj + 1}.0.0")
+else:
+    print(ver)
+PY
+}
 
 WORK_DIR="$(mktemp -d)"
 BUMPED_FILE=""
@@ -130,39 +171,14 @@ PY
     BUMP_ORIG="$WORK_DIR/manifest.json.orig"
     cp "$MANIFEST_PATH" "$BUMP_ORIG"
     BUMPED_FILE="$MANIFEST_PATH"
-    BUMP_INFO=()
-    while IFS= read -r line; do
-      BUMP_INFO+=("$line")
-    done < <(python3 - "$MANIFEST_PATH" "$BUMP_MODE" <<'PY'
-import json, sys
-
-path, mode = sys.argv[1:3]
-with open(path, "r", encoding="utf-8") as f:
-    m = json.load(f)
-old_ver = str(m.get("version", "")).strip()
-if not old_ver:
-    raise SystemExit(f"Missing version in {path}")
-parts = [int(p) for p in old_ver.split(".")]
-while len(parts) < 3:
-    parts.append(0)
-maj, min_, pat = parts[0], parts[1], parts[2]
-if mode == "patch":
-    new_ver = f"{maj}.{min_}.{pat + 1}"
-elif mode == "minor":
-    new_ver = f"{maj}.{min_ + 1}.0"
-elif mode == "major":
-    new_ver = f"{maj + 1}.0.0"
-else:
-    raise SystemExit(f"Unsupported bump mode: {mode}")
-m["version"] = new_ver
-with open(path, "w", encoding="utf-8") as f:
-    json.dump(m, f, indent=2, ensure_ascii=False)
-    f.write("\n")
-print(old_ver)
-print(new_ver)
-PY
-)
-    echo "==> Bumped add-on version ($BUMP_MODE): ${BUMP_INFO[0]} -> ${BUMP_INFO[1]}"
+    OLD_VER="$(manifest_version "$MANIFEST_PATH")"
+    if [[ -z "$OLD_VER" ]]; then
+      echo "Error: missing version in $MANIFEST_PATH" >&2
+      exit 1
+    fi
+    NEW_VER="$(bump_version_str "$OLD_VER" "$BUMP_MODE")"
+    set_manifest_version "$MANIFEST_PATH" "$NEW_VER"
+    echo "==> Bumped add-on version ($BUMP_MODE): $OLD_VER -> $NEW_VER"
   fi
 fi
 
@@ -255,10 +271,8 @@ else
   export WEB_EXT_API_KEY WEB_EXT_API_SECRET
 
   echo "==> Signing $ADDON_ID v$ADDON_VERSION via AMO (unlisted)"
-  "${WEB_EXT_CMD[@]}" sign \
-    --source-dir "$STAGE_SRC" \
-    --artifacts-dir "$ARTIFACTS_DIR" \
-    --channel unlisted 2>&1 | python3 -u -c '
+  redact_stream() {
+    python3 -u -c '
 import io, os, sys
 
 key = os.environ.get("WEB_EXT_API_KEY", "")
@@ -272,6 +286,43 @@ for line in stdin:
     sys.stdout.write(line)
     sys.stdout.flush()
 '
+  }
+  sign_once() {
+    "${WEB_EXT_CMD[@]}" sign \
+      --source-dir "$STAGE_SRC" \
+      --artifacts-dir "$ARTIFACTS_DIR" \
+      --channel unlisted 2>&1
+  }
+
+  # AMO rejects re-using an already uploaded version (409 "already exists").
+  # When that happens, bump the patch version again and retry, so a stale
+  # local manifest after an earlier partially-failed release cannot wedge the pipeline.
+  SIGN_ATTEMPTS=0
+  MAX_SIGN_ATTEMPTS=8
+  while :; do
+    SIGN_ATTEMPTS=$((SIGN_ATTEMPTS + 1))
+    set +e
+    SIGN_OUTPUT="$(sign_once)"
+    SIGN_RC=$?
+    set -e
+    if (( SIGN_RC == 0 )); then
+      printf '%s\n' "$SIGN_OUTPUT" | redact_stream
+      break
+    fi
+    if [[ "$SIGN_OUTPUT" == *"already exists"* ]] && [[ "$BUMP_MODE" != "none" ]] && (( SIGN_ATTEMPTS < MAX_SIGN_ATTEMPTS )); then
+      OLD_VER="$(manifest_version "$MANIFEST_PATH")"
+      NEW_VER="$(bump_version_str "$OLD_VER" "patch")"
+      set_manifest_version "$MANIFEST_PATH" "$NEW_VER"
+      set_manifest_version "$STAGE_SRC/manifest.json" "$NEW_VER"
+      ADDON_VERSION="$NEW_VER"
+      XPI_FILENAME="${PACKAGE_PREFIX}-${ADDON_VERSION}.xpi"
+      echo "==> AMO 409: version $OLD_VER already exists - bumped to $NEW_VER, retrying (attempt $((SIGN_ATTEMPTS + 1)))"
+      rm -f "$ARTIFACTS_DIR"/*.xpi 2>/dev/null || true
+      continue
+    fi
+    printf '%s\n' "$SIGN_OUTPUT" | redact_stream
+    exit 1
+  done
 
   PRODUCED_XPI="$(find "$ARTIFACTS_DIR" -maxdepth 1 -type f -name '*.xpi' | head -n 1 || true)"
   if [[ -z "$PRODUCED_XPI" ]]; then

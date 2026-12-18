@@ -38,3 +38,5 @@ __pycache__/
 
 # Lokale Build-, ADB- und Kaltstart-Logs
 /logs/
+website/todo-flow/piusd/
+piusd/
