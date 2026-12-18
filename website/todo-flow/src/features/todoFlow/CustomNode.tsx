@@ -14,20 +14,40 @@ function CustomNode({ id, data, selected, positionAbsoluteX, positionAbsoluteY }
   const outCount = Math.max(1, data.outCount ?? 1);
   // C2: ×-Button nur im Edit-Modus (Handler wird nur dann durchgereicht).
   const onRequestDelete = data.onRequestDelete as ((ids: Iterable<string>) => void) | undefined;
+  // UX: Selektions-Button (Kreis) — Callback liefert der Graph-Logic-Agent;
+  // rendert nur wenn vorhanden. data.selected steuert die Kreis-Füllung,
+  // data.moved die Orange-Hervorhebung.
+  const onToggleSelect = data.onToggleSelect as ((todoId: string) => void) | undefined;
+  const isSelected = Boolean(data.selected);
+  const isMoved = Boolean(data.moved);
   return (
-    <div className={`todo-node${data.done ? ' done' : ''}${selected ? ' selected' : ''}`}>
-      {onRequestDelete && (
-        <button
-          className="todo-node-delete"
-          title="Todo löschen"
-          onClick={(e) => {
-            e.stopPropagation();
-            onRequestDelete([id]);
-          }}
-        >
-          ×
-        </button>
-      )}
+    <div className={`todo-node${data.done ? ' done' : ''}${selected ? ' selected' : ''}${isMoved ? ' moved' : ''}`}>
+      <div className="todo-node-actions">
+        {onToggleSelect && (
+          <button
+            className={`todo-node-select${isSelected ? ' active' : ''}`}
+            title={isSelected ? 'Selektion aufheben' : 'Todo selektieren'}
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleSelect(id);
+            }}
+          >
+            <span className="todo-node-select-circle" />
+          </button>
+        )}
+        {onRequestDelete && (
+          <button
+            className="todo-node-delete"
+            title="Todo löschen"
+            onClick={(e) => {
+              e.stopPropagation();
+              onRequestDelete([id]);
+            }}
+          >
+            ×
+          </button>
+        )}
+      </div>
       {Array.from({ length: inCount }, (_, i) => (
         <Handle
           key={`in-${i}`}

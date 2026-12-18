@@ -23,6 +23,7 @@
   --done: #7bb661;
   --danger: #e5484d;
   --danger-hover: #ff6b70;
+  --moved: #e8a33d; /* warmes Orange fuer moved-Hinweis, ungleich Selektion */
   --purple: #8a6fc4;
   --on-accent: #111111;
   --tag-dark: #000000; /* Basis fuer color-mix-Tag-Hintergruende */
@@ -58,6 +59,7 @@
   --done: #4d7a2a;
   --danger: #c43338;
   --danger-hover: #d94348;
+  --moved: #b56a00; /* warmes Orange, kontrastreich auf hellem Grund */
   --purple: #6a4fa8;
   --on-accent: #ffffff;
   --tag-dark: #ffffff;
@@ -151,6 +153,13 @@ body,
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent);
 }
 
+/* UX: moved-Hinweis nach Drop-Verbindung — warmes Orange, deutlich ungleich
+   Selektion (Akzent). Klasse wird vom Graph-Logic-Agent via data.moved gesetzt. */
+.todo-node.moved {
+  border-color: var(--moved);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--moved) 30%, transparent);
+}
+
 /* B1: Rubber-Band-Selektion — .selected sitzt auf dem RF-Wrapper, die Box
    ist das Kind .todo-node. Rechteck in client-Koordinaten -> position: fixed. */
 .react-flow__node.selected .todo-node {
@@ -168,10 +177,29 @@ body,
 
 /* C1: Handles sind nur im Verbindungs-Modus (Klasse .connectable) und per
    Node-Hover sichtbar; waehrend des Ziehens einer Verbindung (connecting /
-   valid / invalid) immer. Klick auf Kante loescht die dep -> pointer-Cursor. */
+   valid / invalid) immer. Klick auf Kante loescht die dep -> pointer-Cursor.
+   UX: Hitbox ~3x veraegert (18px statt 6px) fuer einfaches Pfeil-Ziehen —
+   der sichtbare Punkt bleibt 6px (::after), Zentrierung via RF-Transform. */
 .react-flow__handle {
+  width: 18px;
+  height: 18px;
+  background: transparent;
+  border: none;
   opacity: 0;
   transition: opacity 0.15s;
+}
+
+.react-flow__handle::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 6px;
+  height: 6px;
+  transform: translate(-50%, -50%);
+  border-radius: 100%;
+  background-color: var(--xy-handle-background-color, var(--xy-handle-background-color-default));
+  border: 1px solid var(--xy-handle-border-color, var(--xy-handle-border-color-default));
 }
 
 .react-flow__node:hover .react-flow__handle.connectable,
@@ -185,11 +213,49 @@ body,
   cursor: pointer;
 }
 
-/* C2: ×-Button der Todo-Box — nur on hover sichtbar, sitzt oben rechts. */
-.todo-node-delete {
+/* C2 + UX: Button-Group oben rechts auf der Todo-Box — Selektions-Kreis
+   (links) und Loeschen × (ganz rechts). × nur on hover sichtbar wie bisher;
+   Selektions-Kreis ist immer sichtbar (Selektion muss moeglich sein). */
+.todo-node-actions {
   position: absolute;
   top: 4px;
   right: 6px;
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.todo-node-select {
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+.todo-node-select-circle {
+  width: 12px;
+  height: 12px;
+  border-radius: 100%;
+  border: 2px solid var(--text-muted);
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.todo-node-select:hover .todo-node-select-circle {
+  border-color: var(--accent);
+}
+
+.todo-node-select.active .todo-node-select-circle {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.todo-node-delete {
   width: 20px;
   height: 20px;
   border: none;
@@ -201,6 +267,7 @@ body,
   cursor: pointer;
   opacity: 0;
   transition: opacity 0.15s;
+  padding: 0;
 }
 
 .todo-node:hover .todo-node-delete {
