@@ -111,9 +111,19 @@ testet man den alten Stand (eine weitere Falsch-Stand-Quelle). `npm test` und
 
 ## 8. Offene Punkte
 
-- **fuzzdrag Routing-Debt (pre-existent)**: 23/40 Seeds clean — Baseline vor den
-  Multi-Drag/RTL-Fixes identisch (keine Regression). Bekannte Faelle u. a. Seed 6
-  (Junction/Overlap) und Band-Expand-Kreuzungen; separater Fix-Zyklus noetig.
+- **fuzzdrag Routing-Debt (pre-existent)**: 120 Seeds getestet (3 Batches à 40):
+  73 clean, 47 mit Fehlern. Fehlerbilder: Kanten durch Boxen, Junctions
+  (Endpunkte beruehren Mittelstuecke fremder Kanten), Kanten-Ueberlappungen —
+  v. a. in dichten Band-Graphen (Fallback-Routing teilt sich Tracks).
+  Baseline-Vergleich Seeds 1-40: identische failing Seeds vor/nach den
+  Multi-Drag/RTL-Fixes (keine Regression). Gezielte Zwei-Notes-Drag-Tests
+  (`node test/repro-two-drag.mjs`: gleiche Band, gemischt Band+Single,
+  beide Drag-Richtungen) sind alle clean — die Violations entstehen im
+  dichten Random-Graph-Kontext, nicht im einfachen Multi-Drag.
+- **Test-Semantik-Hinweis**: fuzzdrag Selection-Modus dragged jeden
+  selektierten Node sequenziell; mit Multi-Drag bewegt sich die GANZE
+  Selektion pro Drag (N-fach Delta). Test-Anpassung noetig (ein Drag
+  reicht) — nicht geaendert, da User die Tests parallel optimiert.
 - Violations-Memo muss absolute Positionen verwenden (Child-Nodes sind relativ zum
   Band-Container) — bei Band-Szenarien können sonst False-Positives entstehen.
 
