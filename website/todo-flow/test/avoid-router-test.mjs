@@ -1,7 +1,7 @@
 // Phase 1: avoidRouter-Adapter — pts-Vertrag und Docking-Regeln verifizieren.
 // Ausfuehren via: npm run test:avoid (rolldown-Bundle + Node, weil obstacle-router
 // extensionlose Imports nutzt).
-import { routeAllAvoid } from '../src/features/todoFlow/avoidRouter';
+import { routeAllAvoid, AvoidRouterEngine } from '../src/features/todoFlow/avoidRouter';
 
 const results = [];
 const check = (name, pass, detail = '') => {
@@ -116,6 +116,68 @@ const eq = (a, b) => Math.abs(a.x - b.x) < 0.01 && Math.abs(a.y - b.y) < 0.01;
   const routes = routeAllAvoid(boxes, [edge('a->b', 'a', 'b')]);
   const pts = routes.get('a->b');
   check('T6 Band-Umriss umfahren', pts.length >= 2 && !crosses(pts, boxes[2]), JSON.stringify(pts));
+}
+
+// T7: Engine setGraph liefert identische Routen wie routeAllAvoid
+{
+  const positions = [[0, 0], [300, 0], [600, 0], [0, 200], [300, 200], [600, 200]];
+  const boxes = positions.map((p, i) => box(`n${i}`, p[0], p[1]));
+  const pairs = [[0, 1], [1, 2], [0, 3], [1, 4], [2, 5], [3, 4], [4, 5], [0, 4]];
+  const edges = pairs.map(([i, j]) => edge(`n${i}->n${j}`, `n${i}`, `n${j}`));
+  const direct = routeAllAvoid(boxes, edges);
+  const engine = new AvoidRouterEngine();
+  const viaEngine = engine.setGraph(boxes, edges);
+  let equal = direct.size === viaEngine.size;
+  for (const [id, pts] of direct) {
+    const other = viaEngine.get(id);
+    if (!other || other.length !== pts.length) { equal = false; break; }
+    for (let i = 0; i < pts.length; i++) if (!eq(pts[i], other[i])) { equal = false; break; }
+  }
+  check('T7 Engine setGraph == routeAllAvoid (identische Routen)', equal);
+}
+// T8: updatePositions (Drag) — inkrementell, Docking am neuen Handle, kreuzungsfrei
+{
+  const positions = [[0, 0], [300, 0], [600, 0], [0, 200], [300, 200], [600, 200]];
+  let boxes = positions.map((p, i) => box(`n${i}`, p[0], p[1]));
+  const pairs = [[0, 1], [1, 2], [0, 3], [1, 4], [2, 5], [3, 4], [4, 5], [0, 4]];
+  const edges = pairs.map(([i, j]) => edge(`n${i}->n${j}`, `n${i}`, `n${j}`));
+  const engine = new AvoidRouterEngine();
+  engine.setGraph(boxes, edges);
+  // Box n4 dragged um (60, 40)
+  boxes = boxes.map((b) => b.id === 'n4' ? { ...b, x: b.x + 60, y: b.y + 40 } : b);
+  const routes = engine.updatePositions(boxes);
+  let allClear = true;
+  let dockingOk = true;
+  for (const e of edges) {
+    const pts = routes.get(e.id);
+    if (!pts || pts.length < 2) { allClear = false; continue; }
+    for (const b of boxes) if (crosses(pts, b)) allClear = false;
+    if (e.source === 'n4') {
+      const s = handleOut(boxes.find((b) => b.id === 'n4'), e.sourceHandle, 1);
+      if (!eq(pts[0], s)) dockingOk = false;
+    }
+    if (e.target === 'n4') {
+      const t = handleIn(boxes.find((b) => b.id === 'n4'), e.targetHandle, 1);
+      if (!eq(pts[pts.length - 1], t)) dockingOk = false;
+    }
+  }
+  // Referenz: frischer Full-Rebuild mit denselben Positionen muss matchen
+  const direct = routeAllAvoid(boxes, edges);
+  let matchesFull = true;
+  for (const [id, pts] of direct) {
+    const other = routes.get(id);
+    if (!other || other.length !== pts.length) { matchesFull = false; break; }
+    for (let i = 0; i < pts.length; i++) if (!eq(pts[i], other[i])) { matchesFull = false; break; }
+  }
+  const dbg = [];
+  for (const e of edges) {
+    if (e.source !== 'n4' && e.target !== 'n4') continue;
+    const pts = routes.get(e.id);
+    dbg.push(`${e.id}: start=${JSON.stringify(pts[0])} end=${JSON.stringify(pts[pts.length - 1])}`);
+  }
+  const n4 = boxes.find((b) => b.id === 'n4');
+  check('T8 updatePositions: kreuzungsfrei + Docking am neuen Handle + == Full-Rebuild',
+    allClear && dockingOk && matchesFull, `clear=${allClear}, docking=${dockingOk}, fullMatch=${matchesFull}; n4=${JSON.stringify(n4)}; ${dbg.join(' | ')}`);
 }
 
 const failed = results.filter((r) => !r.pass);

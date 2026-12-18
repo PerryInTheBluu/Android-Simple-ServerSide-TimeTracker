@@ -10,7 +10,8 @@ import CustomEdge from './CustomEdge';
 import BandNode, { bandColor } from './BandNode';
 import BlackboxNode from './BlackboxNode';
 import { computeBands } from './bands';
-import { routeLive, pathHitsObstacles, type RouteBox } from './liveRoute';
+import { routeLive, pathHitsObstacles, collinearOverlap, type RouteBox } from './liveRoute';
+import { routeAllAvoid, type AvoidBox, type AvoidEdge } from './avoidRouter';
 import { layoutTags, desiredTagAnchors } from './tagLayout';
 import { useTheme, markerColor } from './theme';
 import { loadOverlays, saveOverlays } from './persistence';
@@ -943,17 +944,101 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
     // zeichnet data.pts exakt, Rules-Engine/Hops/Debug lesen dieselben Punkte.
     const edgePts = new Map<string, { pts: FlowPoint[]; cyclic: boolean }>();
     const taken: FlowPoint[][] = [];
+
+    // Phase 3: Avoid-Routing (obstacle-router, libavoid-Port) fuer ALLE Kanten.
+    // Die Routen docken exakt an den Handles (out-i rechts / in-i links,
+    // Fraktion (i+1)/(count+1) wie in CustomNode) und umfahren alle Boxen.
+    // Pro Kante Fallback auf das bisherige Verhalten, falls der Avoid-Router
+    // keine Route liefert (z. B. Router-Fehler): ELK-Punkte bzw. routeLive.
+    const avoidBoxes: AvoidBox[] = [...allBoxes.entries()].map(([id, b]) => ({
+      id, x: b.x1, y: b.y1, w: b.x2 - b.x1, h: b.y2 - b.y1,
+      dockable: true,
+      inCount: inCountOf[id] ?? 1,
+      outCount: outCountOf[id] ?? 1,
+    }));
+    const avoidEdges: AvoidEdge[] = mapped.map((e) => ({
+      id: e.id,
+      source: e.source,
+      target: e.target,
+      sourceHandle: Number(String(e.sourceHandle).replace('out-', '')),
+      targetHandle: Number(String(e.targetHandle).replace('in-', '')),
+    }));
+    // Phase-3-Guard: obstacle-router skaliert problematisch — Messungen:
+    // Stern mit 40 Kanten aus einer Quelle ~10,9 s, K5,5 (25 Kanten) ~2,4 s
+    // (blockiert den Main-Thread); Ketten/dichte Grids sind mit ~120 ms
+    // (100 Nodes/180 Kanten) unkritisch. Phase 3 routet deshalb nur kleine
+    // Graphen (<=16 Kanten, Grad <=12). Breiterer Rollout nach Phase 2
+    // (Web Worker / libavoid-js); groessere Graphen behalten das alte Routing.
+    const maxDegree = avoidBoxes.reduce((m, b) => Math.max(m, b.inCount ?? 1, b.outCount ?? 1), 0);
+    const avoidEnabled = avoidEdges.length <= 16 && maxDegree <= 12;
+    let avoidRoutes = new Map<string, FlowPoint[]>();
+    if (avoidEnabled) {
+      try {
+        const routes = routeAllAvoid(avoidBoxes, avoidEdges);
+        // Ueberlappungs-Validierung: kollineare Ueberlappungen zwischen
+        // Avoid-Routen sind Regelverstoesse (S2). Bei Verstoess komplett
+        // auf das bisherige Routing fallen (pro Kante waere inkonsistent).
+        const all = [...routes.values()];
+        let overlap = false;
+        outer: for (let i = 0; i < all.length; i++) {
+          for (let j = i + 1; j < all.length; j++) {
+            const A = all[i], B = all[j];
+            for (let a = 0; a < A.length - 1; a++) {
+              for (let b = 0; b < B.length - 1; b++) {
+                if (collinearOverlap(A[a], A[a + 1], B[b], B[b + 1]) > 2) {
+                  overlap = true;
+                  break outer;
+                }
+              }
+            }
+          }
+        }
+        if (!overlap) avoidRoutes = routes;
+      } catch (err) {
+        console.error('Avoid-Routing fehlgeschlagen, Fallback auf ELK/routeLive', err);
+      }
+    }
+    // Validierung pro Kante: Der Avoid-Router fallbackt bei "Path not found"
+    // auf Center-to-Center (verstoesst gegen Docking-Regel). Deshalb Endpunkte
+    // gegen die exakten Handle-Positionen pruefen; bei Abweichung gilt das
+    // bisherige Verhalten (ELK-Punkte bzw. routeLive) fuer diese Kante.
+    const handlePts = new Map<string, { s: FlowPoint; t: FlowPoint }>();
+    for (const e of mapped) {
+      const oi = Number(String(e.sourceHandle).replace('out-', ''));
+      const ii = Number(String(e.targetHandle).replace('in-', ''));
+      const sp = posOf(e.source);
+      const tp = posOf(e.target);
+      handlePts.set(e.id, {
+        s: { x: sp.x + NODE_WIDTH, y: sp.y + ((oi + 1) / ((outCountOf[e.source] ?? 1) + 1)) * NODE_HEIGHT },
+        t: { x: tp.x, y: tp.y + ((ii + 1) / ((inCountOf[e.target] ?? 1) + 1)) * NODE_HEIGHT },
+      });
+    }
+    const eqPt = (a: FlowPoint, b: FlowPoint) => Math.abs(a.x - b.x) < 0.5 && Math.abs(a.y - b.y) < 0.5;
+    const validAvoid = (e: (typeof mapped)[number]): FlowPoint[] | undefined => {
+      const pts = avoidRoutes.get(e.id);
+      const h = handlePts.get(e.id);
+      if (!pts || pts.length < 2 || !h) return undefined;
+      return eqPt(pts[0], h.s) && eqPt(pts[pts.length - 1], h.t) ? pts : undefined;
+    };
+
     // Pass 1: nicht betroffene Kanten behalten ihre ELK-Punkte (Taken-Basis
-    // fuer die Ueberlappungsvermeidung der Live-Routen).
+    // fuer die Ueberlappungsvermeidung der Live-Routen). Hat der
+    // Avoid-Router geroutet, haben diese Kanten jetzt Avoid-Punkte.
     for (const e of mapped) {
       if (liveIds.has(e.id)) continue;
-      const pts = (e.data as TodoEdgeData).points as FlowPoint[];
+      const pts = validAvoid(e) ?? (e.data as TodoEdgeData).points as FlowPoint[];
       edgePts.set(e.id, { pts, cyclic: Boolean((e.data as TodoEdgeData).cyclic) });
       taken.push(pts);
     }
     // Pass 2: betroffene Kanten obstacle-aware routen (in mapped-Reihenfolge,
-    // damit die Taken-Liste deterministisch waechst).
+    // damit die Taken-Liste deterministisch waechst). Avoid-Route hat Vorrang.
     for (const e of liveEdges) {
+      const avoid = validAvoid(e);
+      if (avoid) {
+        edgePts.set(e.id, { pts: avoid, cyclic: Boolean((e.data as TodoEdgeData).cyclic) });
+        taken.push(avoid);
+        continue;
+      }
       const oi = Number(String(e.sourceHandle).replace('out-', ''));
       const ii = Number(String(e.targetHandle).replace('in-', ''));
       const sp = posOf(e.source);

@@ -64,7 +64,7 @@ export function pathHitsObstacles(pts: FlowPoint[], obstacles: RouteBox[]): bool
 }
 
 // Laenge der kollinearen Ueberlappung zweier Segmente (0, wenn nicht kollinear).
-function collinearOverlap(a: FlowPoint, b: FlowPoint, c: FlowPoint, d: FlowPoint): number {
+export function collinearOverlap(a: FlowPoint, b: FlowPoint, c: FlowPoint, d: FlowPoint): number {
   const horizA = Math.abs(a.y - b.y) < EPS, horizB = Math.abs(c.y - d.y) < EPS;
   const vertA = Math.abs(a.x - b.x) < EPS, vertB = Math.abs(c.x - d.x) < EPS;
   if (horizA && horizB && Math.abs(a.y - c.y) < EPS) {

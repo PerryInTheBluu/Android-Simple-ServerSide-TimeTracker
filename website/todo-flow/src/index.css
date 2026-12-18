@@ -404,6 +404,9 @@ body,
   fill: none;
   stroke: var(--edge);
   stroke-width: 2;
+  /* Klicks laufen ueber .todo-edge-hit; der sichtbare Pfad darf Handles
+     nicht abfangen (Edges liegen ueber den Nodes, z-index 5). */
+  pointer-events: none;
 }
 
 .todo-edge.selected .todo-edge-path {

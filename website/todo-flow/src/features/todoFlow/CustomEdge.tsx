@@ -127,16 +127,37 @@ function arrowPoints(x: number, y: number, angle: number): string {
 // react-flow__edge-path und marker-end als Attribut; alle Farben laufen ueber
 // CSS-Klassen (Variablen + :hover auf der <g>-Klasse) — kein Re-Render bei
 // Hover. Zyklische Kanten gestrichelt (dasharray im style-Attribut).
+//
+// Hit-Pfad: Endpunkte um HIT_TRIM zurueckgestuft. Avoid-Routen docken exakt
+// auf der Handle-Mitte; ohne Trimmen liegt der 24px-Hit-Stroke ueber dem
+// Handle und faengt den Pointer-Down ab (Connection-Drag geht nicht).
+// Der sichtbare Pfad ist pointer-events: none (index.css).
+const HIT_TRIM = 14;
+function hitPathD(pts: FlowPoint[]): string {
+  if (pts.length < 2) return '';
+  const out = pts.map((p) => ({ x: p.x, y: p.y }));
+  const trim = (a: FlowPoint, b: FlowPoint, reverse: boolean) => {
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    const t = Math.min(HIT_TRIM, len / 2) / (len || 1);
+    const p = reverse ? b : a;
+    const q = reverse ? a : b;
+    return { x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t };
+  };
+  out[0] = trim(out[0], out[1], false);
+  out[out.length - 1] = trim(out[out.length - 1], out[out.length - 2], true);
+  return out.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x},${p.y}`).join(' ');
+}
 function CustomEdge(props: EdgeProps<TodoEdge>) {
   const { sourceX, sourceY, targetX, targetY, data, selected } = props;
   const cyclic = data?.cyclic ?? false;
   const { d, endX, endY, angle } = buildPath(sourceX, sourceY, targetX, targetY, data?.pts as FlowPoint[] | undefined, data?.hops);
   const cls = `todo-edge${selected ? ' selected' : ''}${cyclic ? ' cyclic' : ''}`;
+  const pts = (data?.pts as FlowPoint[] | undefined) ?? [];
 
   return (
     <>
       <g className={cls}>
-        <path className="todo-edge-hit" d={d} />
+        <path className="todo-edge-hit" d={pts.length >= 2 ? hitPathD(pts) : d} />
         <path
           className="react-flow__edge-path todo-edge-path"
           d={d}
