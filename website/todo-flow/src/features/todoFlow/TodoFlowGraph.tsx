@@ -261,6 +261,15 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
   }, [addedDeps, removedDeps, deletedIds, manualPos, collapsedIds, selectedIds, movedIds, historyIndex]);
   // Ref nach pushHistory-Definition initialisieren.
   useEffect(() => { historyPushRef.current = pushHistory; }, [pushHistory]);
+  // UX (B-Fix): Initialen History-Snapshot pushen, damit undo() nach der
+  // ERSTEN Aktion zum Zustand VOR der Aktion zurueckkehren kann
+  // (ohne initialen Snapshot bricht undo bei historyIndex<=0 ab).
+  const initialHistoryRef = useRef(false);
+  useEffect(() => {
+    if (initialHistoryRef.current) return;
+    initialHistoryRef.current = true;
+    historyPushRef.current?.();
+  }, []);
   // Aufgabe 6: Undo/Redo-Funktionen.
   const undo = useCallback(() => {
     if (historyIndex <= 0) return;
@@ -334,8 +343,12 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
   // (inkl. aller SVG-Kanten) re-rendern -> Flackern. React Flow bewegt den
   // Node intern ohnehin sichtbar; erst onNodeDragStop schreibt die finale
   // Position einmalig in den State (ein einzelnes Re-Render nach Drag-Ende).
+  // UX (B-Fix): Drag-Start-Position in Ref merken — node.position ist im
+  // Drag-Stop bereits die NEUE Position und waere fuer Snap-back falsch.
+  const dragStartPosRef = useRef<{ x: number; y: number } | null>(null);
   const onNodeDragStart = (_e?: unknown, node?: Node) => {
     onDraggingChange?.(true);
+    if (node) dragStartPosRef.current = { x: node.position.x, y: node.position.y };
     logAction('drag-start', { id: node?.id, at: node ? { x: node.position.x, y: node.position.y } : undefined });
   };
   const onNodeDragStop = (_event: MouseEvent | TouchEvent, node: Node) => {
@@ -357,8 +370,8 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
     });
     
     if (wouldOverlap) {
-      // Überlappung erkannt: Node auf alte Position zurücksetzen + Toast.
-      const oldPos = effectiveManual[node.id] ?? node.position;
+      // Überlappung erkannt: Node auf Position VOR dem Drag zurücksetzen + Toast.
+      const oldPos = dragStartPosRef.current ?? effectiveManual[node.id] ?? { x: node.position.x, y: node.position.y };
       setManualPos((m) => ({ ...m, [node.id]: oldPos }));
       showToast('Überlappung verhindert');
       logAction('drag-rejected-overlap', { id: node.id, attempted: newPos, reverted: oldPos });
@@ -368,6 +381,7 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
       // Aufgabe 6: History nach dem Drag aufzeichnen.
       setTimeout(() => historyPushRef.current?.(), 0);
     }
+    dragStartPosRef.current = null;
     onDraggingChange?.(false);
   };
 
@@ -568,13 +582,13 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
       if (!e.ctrlKey && !e.metaKey) return;
-      if (e.key === 'z' && !e.shiftKey) {
+      if (e.key.toLowerCase() === 'z' && !e.shiftKey) {
         e.preventDefault();
         undo();
-      } else if (e.key === 'z' && e.shiftKey) {
+      } else if (e.key.toLowerCase() === 'z' && e.shiftKey) {
         e.preventDefault();
         redo();
-      } else if (e.key === 'y') {
+      } else if (e.key.toLowerCase() === 'y') {
         e.preventDefault();
         redo();
       }
@@ -621,12 +635,17 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
   }, [movedIds, layoutNodes]);
 
   // Aufgabe 1: Globaler Click-Handler leert movedIds beim nächsten Click/Button-Press.
+  // UX (B-Fix): Registrierung per setTimeout verzögert, damit das click-Event
+  // des Drops SELBST (mouseup nach onConnectEnd) movedIds nicht sofort leert.
   useEffect(() => {
     if (movedIds.size === 0) return;
     const clearMoved = () => setMovedIds(new Set());
-    window.addEventListener('click', clearMoved, { once: true });
-    window.addEventListener('pointerdown', clearMoved, { once: true });
+    const t = setTimeout(() => {
+      window.addEventListener('click', clearMoved, { once: true });
+      window.addEventListener('pointerdown', clearMoved, { once: true });
+    }, 100);
     return () => {
+      clearTimeout(t);
       window.removeEventListener('click', clearMoved);
       window.removeEventListener('pointerdown', clearMoved);
     };
