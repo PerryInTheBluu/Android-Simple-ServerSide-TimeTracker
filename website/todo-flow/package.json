@@ -10,7 +10,9 @@
     "test": "npm run build && node test/run.mjs all",
     "test:chromium": "node test/run.mjs chromium",
     "test:firefox": "node test/run.mjs firefox",
-    "test:repro": "node test/repro.mjs"
+    "test:repro": "node test/repro.mjs",
+    "stand": "curl -s http://127.0.0.1:5173/__stand.json",
+    "test:ux": "npm run build && node test/verify-ab.mjs && node test/verify-b.mjs && node test/verify-fixes.mjs && node test/verify-arrows.mjs"
   },
   "dependencies": {
     "@xyflow/react": "^12.12.1",
@@ -19,6 +21,7 @@
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
+    "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",

@@ -779,3 +779,19 @@ body,
 .react-flow__controls-button:hover {
   background: var(--surface-hover);
 }
+
+/* Stand-Badge: welcher Commit wird vom Dev-Server geliefert
+   (/__stand.json). Unauffaellig unten links, nur informativ. */
+.todo-stand-badge {
+  position: fixed;
+  left: 8px;
+  bottom: 8px;
+  z-index: 200;
+  font: 11px/1.4 monospace;
+  color: var(--border, #888);
+  background: color-mix(in srgb, var(--node-bg, #222) 85%, transparent);
+  border: 1px solid var(--border, #444);
+  border-radius: 6px;
+  padding: 2px 6px;
+  pointer-events: none;
+}

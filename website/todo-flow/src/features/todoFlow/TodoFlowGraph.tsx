@@ -237,6 +237,11 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [menuTagInput, setMenuTagInput] = useState('');
   const [selTagInput, setSelTagInput] = useState('');
+  // Stand-Badge: welcher Commit wird vom Dev-Server geliefert
+  // (Endpoint /__stand.json, live aus git). Nur bei vite dev/preview
+  // verfuegbar — Tests (static-server) liefern keinen Endpoint,
+  // Fetch-Fehler werden still ignoriert (kein Badge, kein Idle-Loop).
+  const [stand, setStand] = useState<{ branch: string; commit: string; dirty: boolean; cwd: string } | null>(null);
 
   // Aufgabe 1: movedIds — nach Whole-Node-Drop-Verbindung markierte Nodes.
   const [movedIds, setMovedIds] = useState<ReadonlySet<string>>(new Set());
@@ -594,6 +599,14 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
   // Refs fuer die RF-cached Drag-Handler aktuell halten (siehe oben).
   useEffect(() => { layoutNodesRef.current = layoutNodes; }, [layoutNodes]);
   useEffect(() => { effectiveManualRef.current = effectiveManual; }, [effectiveManual]);
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/__stand.json')
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+      .then((d) => { if (!cancelled) setStand(d); })
+      .catch(() => { /* static-server: kein Stand-Endpoint */ });
+    return () => { cancelled = true; };
+  }, []);
 
   // Aufgabe 2: Selektions-Checkbox-Logik — onToggleSelect toggelt selectedIds.
   const onToggleSelect = useCallback((id: string) => {
@@ -1088,6 +1101,14 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
 
   return (
     <div className="todo-flow-graph" ref={graphRootRef}>
+      {stand && (
+        <div
+          className="todo-stand-badge"
+          title={`${stand.branch} @ ${stand.commit}${stand.dirty ? ' (uncommitted!)' : ''} — Server: ${stand.cwd}`}
+        >
+          {stand.commit}{stand.dirty ? ' ●' : ''}
+        </div>
+      )}
       <div className="todo-group-bar">
         <button
           className={`todo-group-btn${activeGroup === null ? ' active' : ''}`}
