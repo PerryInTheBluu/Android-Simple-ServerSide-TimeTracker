@@ -5,10 +5,9 @@
 // Usage:
 //   node test/run-optimized.mjs <anzahlSzenarien> [--json] [--failures-only]
 //   z.B. node test/run-optimized.mjs 10 --json
-import { spawn } from 'node:child_process';
-import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { startStaticServer } from './static-server.mjs';
 import { SET_AND_WAIT_SRC } from './wait-helper.mjs';
 import { CHECK_SRC } from './checker.mjs';
 import { generateTestData } from './generators.mjs';
@@ -20,20 +19,6 @@ const BASE = `http://127.0.0.1:${PORT}/`;
 const cleanEnv = { ...process.env };
 delete cleanEnv.LD_LIBRARY_PATH;
 
-async function waitPort(port, timeoutMs = 30000) {
-  const t0 = Date.now();
-  while (Date.now() - t0 < timeoutMs) {
-    const ok = await new Promise((res) => {
-      const s = net.connect(port, '127.0.0.1');
-      s.once('connect', () => { s.end(); res(true); });
-      s.once('error', () => res(false));
-    });
-    if (ok) return;
-    await new Promise((r) => setTimeout(r, 250));
-  }
-  throw new Error(`port ${port} nicht erreichbar`);
-}
-
 async function main() {
   const args = process.argv.slice(2);
   const N = parseInt(args.find((a) => !a.startsWith('--')) || '10', 10);
@@ -43,10 +28,7 @@ async function main() {
   const report = new TestReport();
   console.log(`=== Optimierter Runner (Phase 3c+d): ${N} Szenarien ===\n`);
 
-  const preview = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort', '--bypass-lock'], {
-    cwd: ROOT, env: cleanEnv, stdio: 'ignore',
-  });
-  await waitPort(PORT);
+  const preview = await startStaticServer(PORT, path.join(ROOT, 'dist'));
 
   const puppeteer = (await import('puppeteer-core')).default;
   const browser = await puppeteer.launch({
@@ -132,7 +114,7 @@ async function main() {
     if (s.failed > 0) process.exitCode = 1;
   } finally {
     await browser.close();
-    preview.kill('SIGTERM');
+    await preview.close();
   }
 }
 

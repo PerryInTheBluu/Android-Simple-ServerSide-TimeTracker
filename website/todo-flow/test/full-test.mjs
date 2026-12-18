@@ -9,12 +9,11 @@
 //
 // Usage:
 //   node test/full-test.mjs [workerCount] [seedsPerWorker] [--json]
-import { spawn } from 'node:child_process';
-import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SET_AND_WAIT_SRC } from './wait-helper.mjs';
 import { CHECK_SRC } from './checker.mjs';
+import { startStaticServer } from './static-server.mjs';
 import { generateTestData, validateTestData } from './generators.mjs';
 import { addTodo, addTodos, removeTodo, compressBand, expandBand, groupSingles, validateMutation } from './mutations.mjs';
 import { TestReport } from './report.mjs';
@@ -24,20 +23,6 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BASE_PORT = 5430;
 const cleanEnv = { ...process.env };
 delete cleanEnv.LD_LIBRARY_PATH;
-
-async function waitPort(port, timeoutMs = 30000) {
-  const t0 = Date.now();
-  while (Date.now() - t0 < timeoutMs) {
-    const ok = await new Promise((res) => {
-      const s = net.connect(port, '127.0.0.1');
-      s.once('connect', () => { s.end(); res(true); });
-      s.once('error', () => res(false));
-    });
-    if (ok) return;
-    await new Promise((r) => setTimeout(r, 250));
-  }
-  throw new Error(`port ${port} nicht erreichbar`);
-}
 
 // Findet ein Band (Komponente >= 2)
 function findBand(todos) {
@@ -73,10 +58,7 @@ async function runWorker(workerId, port, seeds, jsonOutput) {
   const base = `http://127.0.0.1:${port}/`;
   const report = new TestReport();
 
-  const preview = spawn('npx', ['vite', 'preview', '--port', String(port), '--strictPort', '--bypass-lock'], {
-    cwd: ROOT, env: cleanEnv, stdio: 'ignore',
-  });
-  await waitPort(port);
+  const preview = await startStaticServer(port, path.join(ROOT, 'dist'));
 
   const puppeteer = (await import('puppeteer-core')).default;
   const browser = await puppeteer.launch({
@@ -175,7 +157,7 @@ async function runWorker(workerId, port, seeds, jsonOutput) {
     return { workerId, port, report };
   } finally {
     await browser.close();
-    preview.kill('SIGTERM');
+    await preview.close();
   }
 }
 
@@ -240,7 +222,10 @@ async function main() {
   } else {
     console.log(combinedReport.toConsole());
     console.log(`\n  Wall-Clock: ${elapsed}s`);
-    console.log(`  Speedup: ~${(elapsed * workerCount / elapsed).toFixed(1)}x`);
+    // Echter Speedup: summierte Test-Dauern (gemessen) / Wall-Clock.
+    const workSeconds = combinedReport.results.reduce((s, r) => s + r.durationMs, 0) / 1000;
+    console.log(`  Gemessene Test-Arbeit (Summe): ~${workSeconds.toFixed(0)}s`);
+    console.log(`  Speedup (gemessen): ~${(workSeconds / Number(elapsed)).toFixed(1)}x`);
     console.log(`  System nach Test: ${formatStats(statsAfter)}`);
   }
 

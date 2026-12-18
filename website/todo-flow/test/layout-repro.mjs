@@ -7,10 +7,9 @@
 // Usage:
 //   node test/layout-repro.mjs [category]
 //   Kategorien: dag, star, bipartite, convergence, chain, extreme, all (Default: all)
-import { spawn } from 'node:child_process';
-import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { startStaticServer } from './static-server.mjs';
 import { SET_AND_WAIT_SRC } from './wait-helper.mjs';
 import { CHECK_SRC } from './checker.mjs';
 import { TestReport } from './report.mjs';
@@ -25,20 +24,6 @@ const PORT = 5440;
 const BASE = `http://127.0.0.1:${PORT}/`;
 const cleanEnv = { ...process.env };
 delete cleanEnv.LD_LIBRARY_PATH;
-
-async function waitPort(port, timeoutMs = 30000) {
-  const t0 = Date.now();
-  while (Date.now() - t0 < timeoutMs) {
-    const ok = await new Promise((res) => {
-      const s = net.connect(port, '127.0.0.1');
-      s.once('connect', () => { s.end(); res(true); });
-      s.once('error', () => res(false));
-    });
-    if (ok) return;
-    await new Promise((r) => setTimeout(r, 250));
-  }
-  throw new Error(`port ${port} nicht erreichbar`);
-}
 
 // --- TestCase-Definitionen ---
 
@@ -110,10 +95,7 @@ async function main() {
   console.log(`=== Layout-Repro-Test ===`);
   console.log(`  Kategorien: ${categories.join(', ')}\n`);
 
-  const preview = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort', '--bypass-lock'], {
-    cwd: ROOT, env: cleanEnv, stdio: 'ignore',
-  });
-  await waitPort(PORT);
+  const preview = await startStaticServer(PORT, path.join(ROOT, 'dist'));
 
   const puppeteer = (await import('puppeteer-core')).default;
   const browser = await puppeteer.launch({
@@ -217,7 +199,7 @@ async function main() {
     if (report.summary().failed > 0) process.exitCode = 1;
   } finally {
     await browser.close();
-    preview.kill('SIGTERM');
+    await preview.close();
   }
 }
 

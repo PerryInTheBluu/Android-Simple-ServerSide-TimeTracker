@@ -7,10 +7,9 @@
 //   3. Nach jeder Mutation: validateMutation (Daten) + App-Load + __violations (Rules)
 //
 // Usage: node test/integration.e2e.mjs [anzahlSeeds]
-import { spawn } from 'node:child_process';
-import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { startStaticServer } from './static-server.mjs';
 import { SET_AND_WAIT_SRC } from './shared.mjs';
 import { generateTestData } from './generators.mjs';
 import {
@@ -24,20 +23,6 @@ const PORT = 5405; // eigener Port
 const BASE = `http://127.0.0.1:${PORT}/`;
 const cleanEnv = { ...process.env };
 delete cleanEnv.LD_LIBRARY_PATH;
-
-async function waitPort(port, timeoutMs = 30000) {
-  const t0 = Date.now();
-  while (Date.now() - t0 < timeoutMs) {
-    const ok = await new Promise((res) => {
-      const s = net.connect(port, '127.0.0.1');
-      s.once('connect', () => { s.end(); res(true); });
-      s.once('error', () => res(false));
-    });
-    if (ok) return;
-    await new Promise((r) => setTimeout(r, 250));
-  }
-  throw new Error(`port ${port} nicht erreichbar`);
-}
 
 // Findet ein Band (Komponente >= 2) in todos
 function findBand(todos) {
@@ -71,10 +56,7 @@ async function main() {
   const N = parseInt(process.argv[2] || '3', 10);
   console.log(`=== Integrationstest: Generator + Mutationen (${N} Seeds) ===\n`);
 
-  const preview = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort'], {
-    cwd: ROOT, env: cleanEnv, stdio: 'ignore',
-  });
-  await waitPort(PORT);
+  const preview = await startStaticServer(PORT, path.join(ROOT, 'dist'));
 
   const puppeteer = (await import('puppeteer-core')).default;
   const browser = await puppeteer.launch({
@@ -173,7 +155,7 @@ async function main() {
     }
   } finally {
     await browser.close();
-    preview.kill('SIGTERM');
+    await preview.close();
   }
 }
 

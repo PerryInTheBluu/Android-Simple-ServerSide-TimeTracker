@@ -1,17 +1,17 @@
 // Paralleler Fuzz-Runner (Phase 3a).
-// Startet N Chromium-Instanzen parallel, jede mit eigenem vite preview auf
-// eigenem Port (--bypass-lock). Fuzz-Seeds werden auf die Instanzen verteilt.
+// Startet N Chromium-Instanzen parallel, jede mit eigenem statischem Server
+// (static-server.mjs) auf eigenem Port. Fuzz-Seeds werden auf die Instanzen
+// verteilt.
 //
 // Usage:
 //   node test/parallel.mjs <workerCount> <seedsPerWorker>
 //   z.B. node test/parallel.mjs 4 50  → 4 Worker × 50 Seeds = 200 Seeds total
 //
 // Ports: 5410, 5411, 5412, ... (eigener Bereich, kein Konflikt mit 5399/5401)
-import { spawn } from 'node:child_process';
-import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CHECK_SRC, SET_AND_WAIT_SRC } from './shared.mjs';
+import { startStaticServer } from './static-server.mjs';
 import { generateTestData } from './generators.mjs';
 import { getSystemStats, recommendWorkers, formatStats } from './resources.mjs';
 
@@ -20,30 +20,12 @@ const BASE_PORT = 5410;
 const cleanEnv = { ...process.env };
 delete cleanEnv.LD_LIBRARY_PATH;
 
-async function waitPort(port, timeoutMs = 30000) {
-  const t0 = Date.now();
-  while (Date.now() - t0 < timeoutMs) {
-    const ok = await new Promise((res) => {
-      const s = net.connect(port, '127.0.0.1');
-      s.once('connect', () => { s.end(); res(true); });
-      s.once('error', () => res(false));
-    });
-    if (ok) return;
-    await new Promise((r) => setTimeout(r, 250));
-  }
-  throw new Error(`port ${port} nicht erreichbar`);
-}
-
-// Ein Worker: eigener vite preview + Chromium-Instanz
+// Ein Worker: eigener statischer Server + Chromium-Instanz
 async function runWorker(workerId, port, seeds) {
   const label = `W${workerId}`;
   const base = `http://127.0.0.1:${port}/`;
 
-  // Eigener vite preview mit --bypass-lock
-  const preview = spawn('npx', ['vite', 'preview', '--port', String(port), '--strictPort', '--bypass-lock'], {
-    cwd: ROOT, env: cleanEnv, stdio: 'ignore',
-  });
-  await waitPort(port);
+  const preview = await startStaticServer(port, path.join(ROOT, 'dist'));
 
   const puppeteer = (await import('puppeteer-core')).default;
   const browser = await puppeteer.launch({
@@ -106,10 +88,10 @@ async function runWorker(workerId, port, seeds) {
         console.log(`    seed=${f.seed}: ${f.error || [...(f.geo || []), ...(f.rules || [])].join('; ')}`);
       });
     }
-    return { workerId, passed, failed, failures };
+    return { workerId, passed, failed, failures, elapsedSeconds: Number(elapsed) };
   } finally {
     await browser.close();
-    preview.kill('SIGTERM');
+    await preview.close();
   }
 }
 
@@ -166,8 +148,11 @@ async function main() {
   const statsAfter = getSystemStats();
 
   console.log(`\n==== GESAMTERGEBNIS: ${totalPassed}/${totalPassed + totalFailed} PASS (${elapsed}s) ====`);
-  console.log(`  Sequentialer Vergleich: ~${(elapsed * workerCount).toFixed(0)}s wäre sequentiell gewesen`);
-  console.log(`  Speedup: ~${(elapsed * workerCount / elapsed).toFixed(1)}x`);
+  // Echter Speedup: summierte Worker-Arbeitszeit / Wall-Clock (beides gemessen,
+  // kein teorischer Faktor). Entpricht dem sequentiellen Lauf der Worker.
+  const workSeconds = results.reduce((s, r) => s + (r.elapsedSeconds ?? 0), 0);
+  console.log(`  Gemessene Worker-Arbeit (Summe): ~${workSeconds.toFixed(0)}s`);
+  console.log(`  Speedup (gemessen): ~${(workSeconds / Number(elapsed)).toFixed(1)}x`);
   console.log(`\n  System nach Test: ${formatStats(statsAfter)}`);
 
   if (totalFailed > 0) process.exitCode = 1;

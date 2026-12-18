@@ -122,3 +122,14 @@ node test/repro.mjs fuzzdrag 40     # 40 Seeds mit Maus-Drags
 - Marionette laeuft nativ ueber TCP (Frames "<laenge>:<json>"), Responses als
   `[1,id,null,{value}]`; Port 2828, Profil `/tmp/ff-robustness-profile`.
 - Status: firefox 32/32, all 81/81 PASS (Chromium 49 + Firefox 32).
+
+## 10. Test-Runner harmonisiert (Roadmap Punkt 6, erledigt)
+
+- Alle Runner nutzen static-server.mjs — kein vite preview mehr:
+  run.mjs, repro.mjs, parallel.mjs, full-test.mjs, phase3-complete.mjs,
+  run-optimized.mjs, layout-repro.mjs, generators/integration/mutations.e2e.mjs.
+  startStaticServer wartet aufs Listening; close() ersetzt preview.kill().
+- Fake-Speedup (elapsed * workerCount / elapsed = workerCount) ersetzt durch
+  gemessene Werte: summierte Worker-Arbeitszeit bzw. summierte Test-Dauern
+  geteilt durch Wall-Clock (parallel.mjs, full-test.mjs, phase3-complete.mjs).
+- B2g ist auf feat/test-optimization in beiden Browsern gruen (run.mjs all).
