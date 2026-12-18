@@ -58,13 +58,17 @@ dateidisjunkte Aufträge mit sauberem Branch-/Commit-Workflow.
   4. Rechtsclick: Contextmenü bleibt UNVERÄNDERT (kein Selection-Reset über
      Rechtsclick). Selektion erfolgt ausschließlich über Selectwindow-Ziehen
      oder den Selektions-Button auf der Box.
-  5. Grenzfälle Verschieben (Snap-back): Notes dürfen sich nicht überlagern —
-     ein Drop der eine Überlappung erzeugen würde wird ABGELEHNT und die Note
-     snappt zurück auf ihre Position vor dem Drag. Gilt für:
+  5. Grenzfälle Verschieben (Snap-back MIT TOAST): Notes dürfen sich nicht
+     überlagern — ein Drop der eine Überlappung erzeugen würde wird ABGELEHNT,
+     die Note snappt zurück auf ihre Position vor dem Drag und es erscheint ein
+     Toast ("Überlappung verhindert"). Gilt für:
      - Single Note in Band-Bereich (kein automatischer Band-Beitritt)
      - Note überlagert andere Note
      - Band-Drag überlagert anderes Band-Umriss
      - Mehrere gleichzeitige Überlagerungen: alle betroffenen Kanten live routen
+  6. Undo/Redo: Button + Shortcuts Strg+Z (Undo) und Strg+Shift+Z (Redo) für
+     Zustandsänderungen (Todos, Overlays, Selection, moved). History im State
+     halten; Button near den Graph-Controls.
 - Tests: `npm run build`; `node test/run.mjs chromium`; `node test/repro.mjs fuzzdrag 6`
 - Feste Test-Parameter: Note-Löschen über ×-Button und Regelverstoß-Beobachtung
   (`window.__violations`) müssen in den Tests abgedeckt sein.
@@ -72,9 +76,12 @@ dateidisjunkte Aufträge mit sauberem Branch-/Commit-Workflow.
 ## Merge-Reihenfolge (HAUPTAGENT)
 1. `feat/ux-graph-logic` mergen (liefert `data.onToggleSelect` + moved-Logik)
 2. `feat/ux-node-ui` mergen (nutzt diese Daten)
-3. Gesamt-Test: Chromium 52/52 + `fuzzdrag`
+3. API-Review des Gesamt-Diffs (mistral-bridge `mistral_review_diff`).
+   HINWEIS: MCP-Server `mistral-bridge` muss in Vibe konfiguriert sein — in
+   aktuellen Sessions nicht verfügbar. Vor Merge einrichten oder Review
+   überspringen.
+4. Gesamt-Test: Chromium 52/52 + `fuzzdrag`
 
 ## Offene Entscheidungen (vor Beauftragung durch Hauptagent treffen)
-- Snap-back vs. Violationmelden bei Überlappung: Die Datei nimmt Snap-back an
-  (Drop abgelehnt, Note springt zurück). Alternative: Überlappung erlauben und
-  als Regelverstoß markieren — BITTE BESTÄTIGEN.
+- Snap-back mit Toast ist BESCHLOSSEN (Drop abgelehnt + Toast)
+- Undo/Redo (Strg+Z / Strg+Shift+Z) als Button + Shortcut ist BESCHLOSSEN
