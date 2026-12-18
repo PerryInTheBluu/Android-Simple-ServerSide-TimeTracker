@@ -1,5 +1,6 @@
 import { memo } from 'react';
 import type { NodeProps } from '@xyflow/react';
+import { BAND_PALETTE, type Theme } from './theme';
 
 // Band-Box — umschließende Region für eine Zusammenhangskomponente von
 // >= 2 abhängigen Todos (aus den deps abgeleitet, siehe computeBands).
@@ -7,7 +8,7 @@ import type { NodeProps } from '@xyflow/react';
 // Kinder (Todo-Nodes) sitzen als React-Flow-Children mit parentId im Band.
 // Der Header zeigt die Band-Tags (Union der Notiz-Tags) + Mitgliederzahl.
 // Die Farbe wird aus der Band-ID gehasht, damit ein Band konsistent
-// dieselbe Farbe hat.
+// dieselbe Farbe hat — pro Theme aus der eigenen Palette (theme.ts).
 
 export interface BandNodeData {
   name: string;
@@ -17,13 +18,12 @@ export interface BandNodeData {
   onToggleCollapse?: () => void;
 }
 
-// Stabile Farbcodierung: einfacher String-Hash -> Palette.
-const PALETTE = ['#5a8fc4', '#c44d7a', '#8ab661', '#c49a4d', '#9a6fc4', '#4dc4b0', '#c4744d', '#7a8fc4'];
-
-export function bandColor(name: string): string {
+// Stabile Farbcodierung: einfacher String-Hash -> Theme-Palette.
+export function bandColor(name: string, theme: Theme = 'dark'): string {
   let h = 0;
   for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) | 0;
-  return PALETTE[Math.abs(h) % PALETTE.length];
+  const palette = BAND_PALETTE[theme];
+  return palette[Math.abs(h) % palette.length];
 }
 
 function BandNode({ data }: NodeProps) {

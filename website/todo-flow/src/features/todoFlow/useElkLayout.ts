@@ -6,6 +6,7 @@ import type { FlowPoint, TodoItem } from './types';
 import { NODE_HEIGHT, NODE_WIDTH } from './types';
 import { useDependencyGraph } from './useDependencyGraph';
 import { computeBands } from './bands';
+import { getTheme, markerColor } from './theme';
 
 // Eine ELK-Instanz wiederverwenden (teuer zu erzeugen).
 const elk = new ELK();
@@ -293,9 +294,15 @@ export function useElkLayout(todos: TodoItem[], collapsedIds: ReadonlySet<string
             points: pointsByEdge.get(edgeIdOf.get(e.id)!) ?? [],
             cyclic: depEdges.find((d) => d.id === e.id)?.cyclic ?? false,
           },
-          markerEnd: depEdges.find((d) => d.id === e.id)?.cyclic
-            ? { type: MarkerType.ArrowClosed, color: '#e5484d', width: 18, height: 18 }
-            : { type: MarkerType.ArrowClosed, color: '#9a9a9a', width: 20, height: 20 },
+          markerEnd: (() => {
+            const cyclic = depEdges.find((d) => d.id === e.id)?.cyclic ?? false;
+            return {
+              type: MarkerType.ArrowClosed,
+              color: markerColor(getTheme(), cyclic),
+              width: cyclic ? 18 : 20,
+              height: cyclic ? 18 : 20,
+            };
+          })(),
         }));
 
         const collapsed: CollapsedInfo[] = bands

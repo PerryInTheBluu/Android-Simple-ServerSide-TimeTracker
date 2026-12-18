@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Background, Controls, ReactFlow, useReactFlow, type Connection, type Node } from '@xyflow/react';
+import { Background, Controls, ReactFlow, useReactFlow, MarkerType, type Connection, type Node } from '@xyflow/react';
 import type { FlowPoint, TodoEdgeData, TodoItem } from './types';
 import { NODE_HEIGHT, NODE_WIDTH } from './types';
 import { useElkLayout } from './useElkLayout';
@@ -12,6 +12,7 @@ import BlackboxNode from './BlackboxNode';
 import { computeBands } from './bands';
 import { routeLive, pathHitsObstacles, type RouteBox } from './liveRoute';
 import { layoutTags, desiredTagAnchors } from './tagLayout';
+import { useTheme, markerColor } from './theme';
 
 // nodeTypes/edgeTypes gehören bewusst auf Modulebene, damit React Flow sie
 // nicht bei jedem Rendern als "neu" interpretiert.
@@ -83,6 +84,7 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
   // Fit-View-Hotkey 'f'. Ausgewertet über window.__actions / window.__debugState.
   const debug = /debug/.test(window.location.hash);
   const debugIds = debug;
+  const theme = useTheme();
   const [actionTick, setActionTick] = useState(0);
   const logAction = useCallback((action: string, detail?: Record<string, unknown>) => {
     if (!debug) return;
@@ -337,7 +339,7 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
       zIndex: 0,
       draggable: false,
       selectable: false,
-      data: { name: b.name, color: bandColor(b.id), count: b.members.length, tags: b.tags, onToggleCollapse: () => toggleCollapse(b.id) },
+      data: { name: b.name, color: bandColor(b.id, theme), count: b.members.length, tags: b.tags, onToggleCollapse: () => toggleCollapse(b.id) },
     }));
     const todoNodes: Node[] = layoutNodes.map((n) => ({
       ...n,
@@ -373,7 +375,7 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
       },
     }));
     return [...bandNodes, ...blackboxNodes, ...todoNodes];
-  }, [layoutNodes, layoutBands, blackboxes, effectiveManual, livePos, draggable, layoutEdges, deleteTodos, debugIds, toggleCollapse, activeGroup, singles, allBandsInfo]);
+  }, [layoutNodes, layoutBands, blackboxes, effectiveManual, livePos, draggable, layoutEdges, deleteTodos, debugIds, toggleCollapse, activeGroup, singles, allBandsInfo, theme]);
 
   // C2: Delete/Backspace löscht die selektierten Todos (B1-Rubber-Band);
   // nur im Edit-Modus und nie während der Eingabe in einem Textfeld.
@@ -492,7 +494,21 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
     const mapped = layoutEdges.map((e) => {
       const oi = outIdx[e.source] = (outIdx[e.source] ?? -1) + 1;
       const ii = inIdx[e.target] = (inIdx[e.target] ?? -1) + 1;
-      return { ...e, sourceHandle: `out-${oi}`, targetHandle: `in-${ii}` };
+      const cyclic = Boolean((e.data as TodoEdgeData).cyclic);
+      return {
+        ...e,
+        sourceHandle: `out-${oi}`,
+        targetHandle: `in-${ii}`,
+        // Marker-Farben theme-faehig: XML-Attribute vertragen kein var(),
+        // deshalb JS-Farben pro Theme. baseEdges mappt bei Theme-Wechsel neu,
+        // ohne ELK neu rechnen zu muessen.
+        markerEnd: {
+          type: MarkerType.ArrowClosed,
+          color: markerColor(theme, cyclic),
+          width: cyclic ? 18 : 20,
+          height: cyclic ? 18 : 20,
+        },
+      };
     });
 
     // Absolute Boxen aller sichtbaren Nodes (Todo + Blackbox) als Routing-,
@@ -564,7 +580,7 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
       data: { ...e.data, hops: hops.get(e.id) ?? [], pts: edgePts.get(e.id)?.pts ?? [], showId: debug },
     }));
     return withPts;
-  }, [layoutEdges, effectiveManual, layoutNodes, layoutBands, blackboxes, debug]);
+  }, [layoutEdges, effectiveManual, layoutNodes, layoutBands, blackboxes, debug, theme]);
 
   // Sichtbare Nodes der aktiven Gruppe (fuer Fit-View)
   const groupNodeIds = useMemo(() => {
@@ -769,7 +785,7 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
         minZoom={0.2}
         maxZoom={2}
       >
-        <Background gap={24} size={1} />
+        <Background gap={24} size={1} color={theme === 'light' ? '#c8c8c8' : '#eee'} />
         <Controls />
         <FitViewHotkey ready={ready} />
         <GroupFocus activeGroup={activeGroup} nodeIds={groupNodeIds} ready={ready} />

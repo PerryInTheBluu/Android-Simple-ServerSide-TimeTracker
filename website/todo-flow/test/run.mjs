@@ -568,6 +568,25 @@ async function runChromium() {
   report('chromium', 'D8 B5 Sublabel entfernt, erledigt nur via .done + line-through',
     subCount === 0 && doneInfo.hasDone && doneInfo.strike.includes('line-through'),
     `sub=${subCount}, done=${doneInfo.hasDone}, strike=${doneInfo.strike}`);
+  // D10: Theme-System — Toggle wechselt data-theme, speichert in localStorage,
+  // Light-Screenshot fuer die visuelle Pruefung.
+  const theme0 = await wrappedExec(`return document.documentElement.dataset.theme || 'dark'`);
+  const clickTheme = () => wrappedExec(`return (() => {
+    const btn = Array.from(document.querySelectorAll('.demo-btn')).find(b => b.textContent.includes('Theme:'));
+    if (btn) btn.click();
+    return 1;
+  })()`);
+  await clickTheme();
+  await new Promise((r) => setTimeout(r, 400));
+  const theme1 = await wrappedExec(`return document.documentElement.dataset.theme || 'dark'`);
+  const stored = await wrappedExec(`return localStorage.getItem('todo-flow:theme')`);
+  await page.screenshot({ path: path.join(SHOTS, `chromium-theme-${theme1}.png`) });
+  report('chromium', 'D10 Theme-Toggle: data-theme wechselt, localStorage speichert, Theme-Screenshot',
+    theme0 !== theme1 && stored === theme1,
+    `theme ${theme0} -> ${theme1}, stored=${stored}`);
+  // Zurueck auf Dark (Standard), damit der Rest der Suite unveraendert bleibt.
+  await clickTheme();
+  await new Promise((r) => setTimeout(r, 300));
   await wrappedExec(`window.__setV2(false); return 1`);
   await browser.close();
 }

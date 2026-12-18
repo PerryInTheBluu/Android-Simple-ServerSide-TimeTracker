@@ -4,6 +4,7 @@ import DemoBar from './features/todoFlow/DemoBar';
 import { testTodos } from './features/todoFlow/testData';
 import { buildDemoTodos, baseDemoTodos } from './features/todoFlow/demoScenario';
 import type { TodoItem } from './features/todoFlow/types';
+import { useTheme, setTheme } from './features/todoFlow/theme';
 
 function readHashSeed(): number | null {
   const m = /seed=(\d+)/.exec(window.location.hash);
@@ -47,6 +48,7 @@ export default function App() {
   const [seed, setSeed] = useState<number | null>(readHashSeed);
   const [v2, setV2] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const theme = useTheme();
   // Tags einer Notiz setzen (Band-Zugehörigkeit ergibt sich aus den deps).
   const setTags = (todoId: string, tags: string[]) => {
     setTodos((ts) => ts.map((t) => (t.id === todoId ? { ...t, tags } : t)));
@@ -115,6 +117,8 @@ export default function App() {
         todoCount={todos.length}
         edgeCount={edgeCount}
         v2={v2}
+        theme={theme}
+        onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
         onToggleV2={() => setV2((v) => !v)}
         onRandom={() => applySeed(Math.floor(Math.random() * 1_000_000_000))}
         onLoadSeed={applySeed}
