@@ -94,11 +94,25 @@ function GroupFocus({ activeGroup, nodeIds, ready }: { activeGroup: string | nul
 
 // Das komplette Diagramm: nimmt Todos entgegen, berechnet das Layout
 // (useElkLayout) und rendert alles mit React Flow (Zoom + Pan inklusive).
-// draggable=true (Demo v2): Todos lassen sich per Click+Drag verschieben.
+// draggable=true (dauerhaft): Todos lassen sich per Click+Drag verschieben.
 // Manuell verschobene Positionen werden gemerkt und überleben Re-Layouts;
 // Kanten an verschobenen Todos routen live über die Handle-Positionen.
 // "Auto-Layout" löscht alle manuellen Positionen.
-export default function TodoFlowGraph({ todos, draggable = false, onDraggingChange, onSetTags }: { todos: TodoItem[]; draggable?: boolean; onDraggingChange?: (d: boolean) => void; onSetTags?: (todoId: string, tags: string[]) => void }) {
+export default function TodoFlowGraph({
+  todos,
+  draggable = true,
+  onDraggingChange,
+  onSetTags,
+  controlsRef,
+  onHistoryChange,
+}: {
+  todos: TodoItem[];
+  draggable?: boolean;
+  onDraggingChange?: (d: boolean) => void;
+  onSetTags?: (todoId: string, tags: string[]) => void;
+  controlsRef?: { current: { undo: () => void; redo: () => void } | null };
+  onHistoryChange?: (state: { canUndo: boolean; canRedo: boolean }) => void;
+}) {
   // Debug-Modus (`#debug` im Hash): ID-Tags an jeder Box und Kante, Action-Log,
   // Fit-View-Hotkey 'f'. Ausgewertet über window.__actions / window.__debugState.
   const debug = /debug/.test(window.location.hash);
@@ -335,6 +349,18 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
     setTimeout(() => { isUndoRedoRef.current = false; }, 0);
     logAction('redo', { index: historyIndex + 1 });
   }, [history, historyIndex, logAction]);
+
+  // Titelleisten-Buttons: Undo/Redo per Ref, Disabled-State per Callback.
+  useEffect(() => {
+    if (controlsRef) controlsRef.current = { undo, redo };
+    return () => { if (controlsRef) controlsRef.current = null; };
+  }, [controlsRef, undo, redo]);
+  useEffect(() => {
+    onHistoryChange?.({
+      canUndo: historyIndex > 0,
+      canRedo: historyIndex >= 0 && historyIndex < history.length - 1,
+    });
+  }, [historyIndex, history.length, onHistoryChange]);
 
   // Roadmap Punkt 8: Overlays bei jeder Aenderung persistieren (Reload-safet).
   // Das Speichern läuft auch nach __resetOverlays und schreibt den leeren Stand.
@@ -1373,27 +1399,6 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
             onClick={() => setSelectedIds(new Set())}
           >
             Selektion aufheben ({selectedActive.size})
-          </button>
-        </div>
-      )}
-      {/* Aufgabe 6: Undo/Redo-Buttons near Graph-Controls. */}
-      {draggable && (
-        <div style={{ position: 'absolute', top: 120, right: 16, zIndex: 100, display: 'flex', gap: 4 }}>
-          <button
-            className="demo-btn"
-            onClick={undo}
-            disabled={historyIndex <= 0}
-            title="Undo (Strg+Z)"
-          >
-            ↶ Undo
-          </button>
-          <button
-            className="demo-btn"
-            onClick={redo}
-            disabled={historyIndex >= history.length - 1}
-            title="Redo (Strg+Shift+Z)"
-          >
-            ↷ Redo
           </button>
         </div>
       )}

@@ -83,7 +83,8 @@ testet man den alten Stand (eine weitere Falsch-Stand-Quelle). `npm test` und
 - Live-Ist-Zustand serverseitig: `curl -s http://127.0.0.1:5173/__debug/state`
   (App postet debounced per `POST /__debug/state`; Endpoint in `vite.config.ts`).
 - In-Page: `window.__debugState()`, `window.__actions`, `window.__violations`,
-  Test-Hooks `window.__setTodos(todos)`, `window.__setV2(true)` (Drag-Modus!).
+  Test-Hook `window.__setTodos(todos)`. `window.__setV2(...)` ist nur noch ein
+  Kompatibilitäts-No-op, weil Ziehen dauerhaft aktiv ist.
 
 ## 7. Domänen-Regeln (Rules-Engine `src/features/todoFlow/rules.ts`)
 
