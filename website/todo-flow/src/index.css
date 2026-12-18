@@ -33,6 +33,12 @@
   --edge-selected: var(--accent);
   --edge-cyclic: var(--danger);
   --edge-cyclic-hover: var(--danger-hover);
+  /* Tags (Notiz + Band): referenzieren die Theme-Variablen, damit Dark und
+     Light automatisch konsistente, lesbare Tag-Farben bekommen (frueher
+     harte Hell-Werte #f2f2f2/#444 — grell im Dark-Theme). */
+  --tag-bg: var(--surface-3);
+  --tag-text: var(--text-strong);
+  --tag-border: var(--text-muted);
 }
 
 [data-theme='light'] {
@@ -101,6 +107,16 @@ body,
   position: relative;
   width: 100%;
   height: 100%;
+  /* Flex-Column: Die Gruppen-Leiste (wrappt auf schmalen Viewports und wird
+     hoeher) nimmt ihren Platz im Fluss, ReactFlow fuellt den Rest — nichts
+     wird ueberdeckt oder unten abgeschnitten. */
+  display: flex;
+  flex-direction: column;
+}
+
+.todo-flow-graph > .react-flow {
+  flex: 1;
+  min-height: 0;
 }
 
 .todo-flow-loading {
@@ -235,15 +251,23 @@ body,
   pointer-events: none;
 }
 
+/* Band-Label als Pill auf der Band-Linie: angehobener Surface-Hintergrund
+   (besserer Kontrast zur gestrichelten Linie als --bg), und lange Band-Namen
+   (Tag-Union) werden mit Ellipsis gekuerzt statt ueber den Rand zu laufen. */
 .todo-band-label {
   position: absolute;
-  top: -12px;
+  top: -13px;
   left: 14px;
-  background: var(--bg);
-  padding: 0 8px;
+  background: var(--surface);
+  border-radius: 6px;
+  padding: 2px 8px;
   font-size: 12px;
   font-weight: 700;
   user-select: none;
+  max-width: calc(100% - 28px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* B2: Kontextmenü (Rechtsklick auf Todo/Pane) */
@@ -539,9 +563,13 @@ body,
   font-size: 10px;
   padding: 1px 6px;
   border-radius: 8px;
-  background: rgba(255, 255, 255, 0.75);
+  background: var(--tag-bg);
   border: 1px solid currentColor;
-  color: #444;
+  color: var(--tag-text);
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Notiz-Tags auf der Todo-Box */
@@ -555,10 +583,15 @@ body,
   font-size: 10px;
   padding: 0 6px;
   border-radius: 8px;
-  border: 1px solid var(--text-muted);
-  background: #f2f2f2;
-  color: #444;
+  border: 1px solid var(--tag-border);
+  background: var(--tag-bg);
+  color: var(--tag-text);
   cursor: pointer;
+  /* Lange Tags kuerzen innerhalb der Box statt ueber den Rand zu laufen. */
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .todo-flow-menu-tags {
   display: flex;
@@ -604,8 +637,13 @@ body,
   padding: 6px 10px;
 }
 .todo-blackbox-title {
-  font-weight: 700;
+  font-weight: 600;
   font-size: 13px;
+  /* Langer Band-Titel kuerzen, der Expand-Button oben rechts braucht Platz. */
+  max-width: calc(100% - 26px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .todo-blackbox-count {
   font-size: 11px;
@@ -641,6 +679,12 @@ body,
   padding: 3px 10px;
   font-size: 12px;
   cursor: pointer;
+  /* Lange Band-Namen (Tag-Union) kuerzen statt die Leiste zu sprengen —
+     zusammen mit flex-wrap: wrap auf schmalen Viewports. */
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .todo-group-btn:hover {
   border-color: var(--purple);

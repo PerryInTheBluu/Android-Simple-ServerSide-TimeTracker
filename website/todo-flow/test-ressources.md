@@ -183,3 +183,23 @@ node test/repro.mjs fuzzdrag 40     # 40 Seeds mit Maus-Drags
   reliably in React an).
 - repro.mjs fuzz: WAIT-TIMEOUT wird jetzt mit Diagnose (nodes/edges/Nonces/
   Overlays) als Failure vermerkt statt den ganzen Lauf abzubrechen.
+
+## 14. UX-Polish & Drag-Präzision (Roadmap Punkt 9, erledigt)
+
+- Tags: --tag-bg/--tag-text/--tag-border in index.css :root referenzieren die
+  Theme-Variablen (Light braucht keine Overrides). Lange Tags, Band-/Blackbox-
+  Titel und Gruppen-Buttons: max-width + ellipsis.
+- .todo-flow-graph ist Flex-Column; ReactFlow (direktes Kind) flex:1 +
+  min-height:0 — wichtig bei Gruppen-Leisten-Wrap auf schmalen Viewports.
+- Band-Label: Pill mit var(--surface), Ellipsis bei langen Tag-Unionen.
+- Blackbox: Plural „1 Karte“/„N Karten gebündelt“.
+- onNodeDrag schreibt NICHT mehr in React-State (livePos entfernt): A1-Regel
+  „Während des Drags nicht in den State schreiben“ — RF dragged intern
+  flüssig, Kanten folgen erst beim Drag-Stop (effectiveManual).
+- fuzzdrag (repro.mjs): flowBoxes werden ABSOLUT via getBoundingClientRect +
+  Viewport + RF-Container-Offset gelesen (style.transform ist bei Band-
+  kindern child-relativ → blocked()-Check sonst inkonsistent). Zusaetzlich
+  Dummy-Move (+1px) direkt nach mouse.down, damit RF nicht das erste
+  Move-Delta verliert (~5/6-Distanz → Drop auf fremde Box → unloesbarer Fall).
+- Visuelle Verifikation: /tmp/ux-shots.mjs (Scratch) erzeugt Screenshots
+  Dark/Light/schmal (500px) mit langem Tag-Union-Szenario.

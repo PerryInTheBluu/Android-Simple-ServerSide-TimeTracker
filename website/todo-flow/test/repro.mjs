@@ -79,11 +79,17 @@ async function main() {
           // Ein Drag AUF EINE ANDERE BOX waere ein unloesbarer Szenario-Fall
           // (Handle liegt dann in der fremden Box, jede Kante muss sie kreuzen).
           // Band-Container zaehlen nicht (umschliessen ihre Kinder absichtlich).
-          const flowBoxes = await page.$$eval('.react-flow__node:not(.react-flow__node-band)', (els) =>
-            els.map((el) => {
-              const m = /translate\(([-\d.]+)px,\s*([-\d.]+)px\)/.exec(el.style.transform || '');
-              return { id: el.dataset.id, x: m ? parseFloat(m[1]) : 0, y: m ? parseFloat(m[2]) : 0, w: el.offsetWidth, h: el.offsetHeight };
-            }));
+          // ABSOLUTE Flow-Koordinaten via getBoundingClientRect + Viewport +
+          // RF-Container-Offset: style.transform ist bei Band-Kindern
+          // child-relativ und waere fuer den blocked()-Check inkonsistent.
+          const flowBoxes = await exec(`return (() => {
+            const vp = window.__getViewport();
+            const rf = document.querySelector('.react-flow').getBoundingClientRect();
+            return [...document.querySelectorAll('.react-flow__node:not(.react-flow__node-band)')].map((el) => {
+              const r = el.getBoundingClientRect();
+              return { id: el.dataset.id, x: (r.left - rf.left - vp.x) / vp.zoom, y: (r.top - rf.top - vp.y) / vp.zoom, w: r.width / vp.zoom, h: r.height / vp.zoom };
+            });
+          })()`);
           const vp = await exec('return (window.__getViewport ? window.__getViewport() : { zoom: 1 })');
           const zoom = vp && vp.zoom ? vp.zoom : 1;
           const me = flowBoxes.find((b) => b.id === id);
@@ -95,8 +101,13 @@ async function main() {
           if (blocked(me.x + fx / zoom, me.y + fy / zoom)) continue;
           await page.mouse.move(bb.x + bb.width / 2, bb.y + bb.height / 2);
           await page.mouse.down();
+          // Dummy-Move: React Flow verliert sonst das erste Move-Delta
+          // (Drag kommt nur ~5/6 der Distanz an) — der blocked()-Check
+          // prueft das Ziel, die Node muss dort auch landen.
+          await page.mouse.move(bb.x + bb.width / 2 + 1, bb.y + bb.height / 2 + 1);
           for (let i = 1; i <= 6; i++) await page.mouse.move(bb.x + bb.width / 2 + (fx * i) / 6, bb.y + bb.height / 2 + (fy * i) / 6);
           await page.mouse.up();
+          await new Promise((r) => setTimeout(r, 250));
         }
         await new Promise((r) => setTimeout(r, 350));
         const c = await exec(`return (${CHECK_SRC})(${JSON.stringify({ expectNodes: DEMO_TODO_COUNT, expectEdges: edges, skipNodeOverlap: true, skipIsolated: true })})`);

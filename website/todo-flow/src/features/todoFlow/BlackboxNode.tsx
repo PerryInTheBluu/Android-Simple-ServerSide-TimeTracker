@@ -37,7 +37,9 @@ function BlackboxNode({ id, data }: NodeProps) {
         />
       ))}
       <div className="todo-blackbox-title">{d.title}</div>
-      <div className="todo-blackbox-count">{d.count} Karte(n) gebündelt</div>
+      <div className="todo-blackbox-count">
+        {d.count === 1 ? '1 Karte' : `${d.count} Karten`} gebündelt
+      </div>
       {(d.tags ?? []).length > 0 && (
         <div className="todo-node-tags">
           {(d.tags ?? []).map((t) => (
