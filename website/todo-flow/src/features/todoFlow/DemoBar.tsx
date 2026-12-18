@@ -6,10 +6,8 @@ interface DemoBarProps {
   seed: number | null;
   todoCount: number;
   edgeCount: number;
-  v2: boolean;
   theme: Theme;
   onToggleTheme: () => void;
-  onToggleV2: () => void;
   onRandom: () => void;
   onLoadSeed: (seed: number) => void;
   onReset: () => void;
@@ -18,15 +16,15 @@ interface DemoBarProps {
 // Demo-Steuerung: Zufalls-Szenarien erzeugen, Seed (Szenario-Key) laden/anzeigen.
 // Der Seed steht auch in der URL (#seed=...), damit ein Szenario per Link
 // oder Key exakt reproduzierbar ist.
-export default function DemoBar({ dragging = false, seed, todoCount, edgeCount, v2, theme, onToggleTheme, onToggleV2, onRandom, onLoadSeed, onReset }: DemoBarProps) {
+export default function DemoBar({ dragging = false, seed, todoCount, edgeCount, theme, onToggleTheme, onRandom, onLoadSeed, onReset }: DemoBarProps) {
   const [seedInput, setSeedInput] = useState('');
   const [fps, setFps] = useState<number | null>(null);
   const rafRef = useRef<number | null>(null);
 
   // A1-Messung: FPS via rAF zaehlen — nur waehrend eines Drags (Akku:
-  // kein permanenter rAF-Loop im Idle). Anzeige in v2 waehrend Drag sichtbar.
+  // kein permanenter rAF-Loop im Idle). Anzeige waehrend Drag sichtbar.
   useEffect(() => {
-    if (!v2 || !dragging) {
+    if (!dragging) {
       setFps(null);
       if (rafRef.current != null) cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
@@ -48,13 +46,13 @@ export default function DemoBar({ dragging = false, seed, todoCount, edgeCount, 
       if (rafRef.current != null) cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
     };
-  }, [v2, dragging]);
+  }, [dragging]);
 
   return (
     <div className="demo-bar">
       <span className="demo-bar-title">Demo v1</span>
       <span className="demo-bar-stat">{todoCount} Todos · {edgeCount} Abhängigkeiten</span>
-      {v2 && dragging && fps != null && (
+      {dragging && fps != null && (
         <span className="demo-bar-stat" title="Frames pro Sekunde (rAF) — während Drag ablesen">FPS: {fps}</span>
       )}
       <span className="demo-bar-seed" title="Szenario-Key — damit kann das exakte Szenario reproduziert werden">
@@ -86,9 +84,6 @@ export default function DemoBar({ dragging = false, seed, todoCount, edgeCount, 
       </button>
       <button className="demo-btn" onClick={onReset}>
         Zurücksetzen
-      </button>
-      <button className={`demo-btn${v2 ? ' primary' : ''}`} onClick={onToggleV2} title="Demo v2: Todos per Click+Drag verschieben">
-        {v2 ? 'v2: Ziehen an' : 'v2: Ziehen aus'}
       </button>
       <button className="demo-btn" onClick={onToggleTheme} title="Farbschema wechseln (wird gespeichert)">
         Theme: {theme === 'dark' ? 'Dark' : 'Light'}

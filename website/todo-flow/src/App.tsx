@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import TodoFlowGraph from './features/todoFlow/TodoFlowGraph';
 import DemoBar from './features/todoFlow/DemoBar';
 import { testTodos } from './features/todoFlow/testData';
@@ -47,8 +47,9 @@ export default function App() {
   // Roadmap Punkt 8: Todos (inkl. deps/Tags) bei jeder Änderung persistieren.
   useEffect(() => { saveTodos(todos); }, [todos]);
   const [seed, setSeed] = useState<number | null>(readHashSeed);
-  const [v2, setV2] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const graphControlsRef = useRef<{ undo: () => void; redo: () => void } | null>(null);
+  const [historyState, setHistoryState] = useState({ canUndo: false, canRedo: false });
   const theme = useTheme();
   // Tags einer Notiz setzen (Band-Zugehörigkeit ergibt sich aus den deps).
   const setTags = (todoId: string, tags: string[]) => {
@@ -65,7 +66,6 @@ export default function App() {
       __lastTodos?: TodoItem[];
       __setNonce?: number;
       __setV2: (v: boolean) => void;
-      __v2Pending?: boolean;
       __resetOverlays?: () => void;
     };
     // Akku: Polling-Intervall erst starten, wenn ein Test-Hook wirklich
@@ -84,11 +84,6 @@ export default function App() {
           w.__resetOverlays?.();
           setTodos(t);
         }
-        if (w.__v2Pending !== undefined) {
-          const v = w.__v2Pending;
-          w.__v2Pending = undefined;
-          setV2(v);
-        }
       }, 100);
     };
     w.__setTodos = (t: TodoItem[]) => {
@@ -98,10 +93,8 @@ export default function App() {
       // zusammen mit setTodos, damit die Updates gebatcht werden.
       ensureIv();
     };
-    w.__setV2 = (v: boolean) => {
-      w.__v2Pending = v;
-      ensureIv();
-    };
+    // Ziehen ist dauerhaft aktiv; der Hook bleibt nur fuer alte Tests.
+    w.__setV2 = () => {};
     return () => { if (iv != null) clearInterval(iv); };
   }, []);
 
@@ -116,18 +109,38 @@ export default function App() {
   return (
     <div className="app">
       <header className="app-header">
-        <h1>Todo Flow — Flowchart-Logik</h1>
-        <p>Kette A→B→C, Verzweigung A→D, isoliert: E</p>
+        <div className="app-header-title">
+          <h1>Todo Flow — Flowchart-Logik</h1>
+          <p>Kette A→B→C, Verzweigung A→D, isoliert: E</p>
+        </div>
+        <div className="app-header-actions">
+          <button
+            className="icon-btn"
+            onClick={() => graphControlsRef.current?.undo()}
+            disabled={!historyState.canUndo}
+            title="Undo (Strg+Z)"
+            aria-label="Undo"
+          >
+            ↶
+          </button>
+          <button
+            className="icon-btn"
+            onClick={() => graphControlsRef.current?.redo()}
+            disabled={!historyState.canRedo}
+            title="Redo (Strg+Shift+Z)"
+            aria-label="Redo"
+          >
+            ↷
+          </button>
+        </div>
       </header>
       <DemoBar
         dragging={dragging}
         seed={seed}
         todoCount={todos.length}
         edgeCount={edgeCount}
-        v2={v2}
         theme={theme}
         onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-        onToggleV2={() => setV2((v) => !v)}
         onRandom={() => applySeed(Math.floor(Math.random() * 1_000_000_000))}
         onLoadSeed={applySeed}
         onReset={() => {
@@ -140,7 +153,14 @@ export default function App() {
         }}
       />
       <main className="app-main">
-        <TodoFlowGraph todos={todos} draggable={v2} onDraggingChange={setDragging} onSetTags={setTags} />
+        <TodoFlowGraph
+          todos={todos}
+          draggable
+          onDraggingChange={setDragging}
+          onSetTags={setTags}
+          controlsRef={graphControlsRef}
+          onHistoryChange={setHistoryState}
+        />
       </main>
     </div>
   );
