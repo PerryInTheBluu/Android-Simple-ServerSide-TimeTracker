@@ -353,6 +353,44 @@ body,
   font-size: 13px;
 }
 
+/* C6: Deadline-Anzeige in der Box */
+.todo-node-deadline {
+  font-size: 11px;
+  color: var(--danger);
+  margin-top: 2px;
+}
+
+/* C7: Tag-Chips in der Box */
+.todo-node-tags {
+  margin-top: 3px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.todo-node-tag {
+  font-size: 10px;
+  background: var(--chip-bg, var(--surface));
+  border-radius: 7px;
+  padding: 1px 6px;
+  color: var(--muted);
+}
+
+/* B4: Start/Single-Markierung — blauer Rand für Start, pinker für Single */
+.todo-node.kind-start {
+  border-left: 4px solid var(--info, #5a8fc4);
+}
+
+.todo-node.kind-single {
+  border-left: 4px solid var(--pink, #c44d7a);
+}
+
+/* B6: Such-Treffer Highlight */
+.react-flow__node.search-hit .todo-node {
+  border-color: var(--warning, #e5a50a);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--warning, #e5a50a) 40%, transparent);
+}
+
 /* --- B2: Band-Box (umschließende Region pro Band) --- */
 .todo-band {
   width: 100%;

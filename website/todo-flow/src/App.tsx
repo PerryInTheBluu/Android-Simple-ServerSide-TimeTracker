@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import TodoFlowGraph from './features/todoFlow/TodoFlowGraph';
 import DemoBar from './features/todoFlow/DemoBar';
+import SeriesModal, { type SeriesConfig } from './features/todoFlow/SeriesModal';
 import { testTodos } from './features/todoFlow/testData';
 import { buildDemoTodos, baseDemoTodos } from './features/todoFlow/demoScenario';
 import type { TodoItem } from './features/todoFlow/types';
@@ -48,12 +49,37 @@ export default function App() {
   useEffect(() => { saveTodos(todos); }, [todos]);
   const [seed, setSeed] = useState<number | null>(readHashSeed);
   const [dragging, setDragging] = useState(false);
+  const [seriesOpen, setSeriesOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
   const graphControlsRef = useRef<{ undo: () => void; redo: () => void } | null>(null);
   const [historyState, setHistoryState] = useState({ canUndo: false, canRedo: false });
   const theme = useTheme();
   // Tags einer Notiz setzen (Band-Zugehörigkeit ergibt sich aus den deps).
   const setTags = (todoId: string, tags: string[]) => {
     setTodos((ts) => ts.map((t) => (t.id === todoId ? { ...t, tags } : t)));
+  };
+
+  // B3: Serie anlegen (Bulk-Create). Erzeugt n Todos aus einer Vorlage,
+  // optional als Kette (jedes hängt vom vorherigen ab) oder unabhängig.
+  const createSeries = (config: SeriesConfig) => {
+    const newTodos: TodoItem[] = [];
+    const count = Math.floor((config.to - config.from) / config.step) + 1;
+    let prevId: string | null = null;
+    for (let i = 0; i < count; i++) {
+      const n = config.from + i * config.step;
+      const id = `series-${Date.now()}-${i}`;
+      const deps = config.chain && prevId ? [prevId] : [];
+      newTodos.push({
+        id,
+        title: config.titleTemplate.replace('{n}', String(n)),
+        done: false,
+        deps,
+        tags: config.tags && config.tags.length > 0 ? [...config.tags] : undefined,
+        deadline: config.deadline,
+      });
+      prevId = id;
+    }
+    setTodos((ts) => [...ts, ...newTodos]);
   };
 
   // Test-Hook: erlaubt Headless-Tests, die Todo-Liste zur Laufzeit zu wechseln.
@@ -106,6 +132,15 @@ export default function App() {
 
   const edgeCount = todos.reduce((s, t) => s + t.deps.length, 0);
 
+  // B6: Suche — filtert/highlightet Todos nach Titel.
+  const handleSearch = (query: string) => {
+    setSearchQuery(query);
+  };
+  // Treffer-Anzahl für DemoBar-Anzeige.
+  const searchResultCount = searchQuery.trim()
+    ? todos.filter((t) => t.title.toLowerCase().includes(searchQuery.trim().toLowerCase())).length
+    : null;
+
   return (
     <div className="app">
       <header className="app-header">
@@ -151,6 +186,9 @@ export default function App() {
           (window as unknown as { __resetOverlays?: () => void }).__resetOverlays?.();
           window.location.hash = '';
         }}
+        onAddSeries={() => setSeriesOpen(true)}
+        onSearch={handleSearch}
+        searchResultCount={searchResultCount}
       />
       <main className="app-main">
         <TodoFlowGraph
@@ -160,8 +198,14 @@ export default function App() {
           onSetTags={setTags}
           controlsRef={graphControlsRef}
           onHistoryChange={setHistoryState}
+          searchQuery={searchQuery}
         />
       </main>
+      <SeriesModal
+        open={seriesOpen}
+        onClose={() => setSeriesOpen(false)}
+        onCreate={createSeries}
+      />
     </div>
   );
 }
