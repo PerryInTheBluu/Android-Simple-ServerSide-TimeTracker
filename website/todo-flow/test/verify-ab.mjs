@@ -157,6 +157,43 @@ try {
   const n3 = await nodeCount();
   check('X2: Loeschen (A) + Strg+Z Undo + Redo-Button (B)', n0 === 5 && n1 === 4 && n2 === 5 && n3 === 4,
     `nodes: ${n0} -> loeschen ${n1} -> undo ${n2} -> redo ${n3}`);
+
+  // ---- X6: Tag ueber Mehrfachselektion auf alle selektierten Notes ----
+  await loadBase();
+  const nodeTags = async (id) => JSON.parse(await exec(`return JSON.stringify((() => {
+    const n = document.querySelector('.react-flow__node[data-id="${id}"] .todo-node');
+    return n ? [...n.querySelectorAll('.todo-node-tag')].map((t) => t.textContent) : [];
+  })())`));
+  // a und b per Kreis-Button selektieren
+  for (const id of ['a', 'b']) {
+    await exec(`return (() => { document.querySelector('.react-flow__node[data-id="${id}"] .todo-node-select')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); return 1; })()`);
+    await sleep(250);
+  }
+  const selX6 = await selectedIds();
+  // Tag per Button hinzufuegen
+  await page.type('.todo-sel-tag-input', 'Übung');
+  await exec(`return (() => { document.querySelector('.todo-sel-tag-add-btn')?.click(); return 1; })()`);
+  await sleep(500);
+  const tagsA = await nodeTags('a');
+  const tagsB = await nodeTags('b');
+  const tagsC = await nodeTags('c');
+  const inputCleared = await exec(`return document.querySelector('.todo-sel-tag-input')?.value === ''`);
+  // Zweiter Tag per Enter-Taste
+  await page.type('.todo-sel-tag-input', 'Klausur');
+  await page.keyboard.press('Enter');
+  await sleep(500);
+  const tagsA2 = await nodeTags('a');
+  const tagsB2 = await nodeTags('b');
+  check('X6: Tag via Mehrfachselektion auf a+b (Button + Enter), nicht auf c',
+    selX6.includes('a') && selX6.includes('b') && selX6.length === 2
+    && tagsA.includes('Übung') && tagsB.includes('Übung') && !tagsC.includes('Übung')
+    && inputCleared && tagsA2.includes('Klausur') && tagsB2.includes('Klausur'),
+    `sel=${JSON.stringify(selX6)}, a=[${tagsA2}], b=[${tagsB2}], c=[${tagsC}], cleared=${inputCleared}`);
+  // Selektion aufheben -> Tag-Leiste verschwindet
+  await exec(`return (() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.includes('Selektion aufheben')); if (b) { b.click(); return 'clicked'; } return 'not-found'; })()`);
+  await sleep(300);
+  const barGone = await exec(`return !document.querySelector('.todo-sel-tag-input')`);
+  check('X6b: Tag-Leiste nur bei aktiver Selektion sichtbar', barGone, `gone=${barGone}`);
 } finally {
   await browser.close();
   srv.close();

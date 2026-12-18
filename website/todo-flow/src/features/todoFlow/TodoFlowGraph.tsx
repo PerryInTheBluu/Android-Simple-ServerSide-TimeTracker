@@ -210,6 +210,7 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
   const [manualPos, setManualPos] = useState<ManualPos>(() => loadOverlays()?.manualPos ?? {});
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [menuTagInput, setMenuTagInput] = useState('');
+  const [selTagInput, setSelTagInput] = useState('');
 
   // Aufgabe 1: movedIds — nach Whole-Node-Drop-Verbindung markierte Nodes.
   const [movedIds, setMovedIds] = useState<ReadonlySet<string>>(new Set());
@@ -946,6 +947,19 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
     logAction('tag-remove', { id: menu.todoId, tag });
     onSetTags?.(menu.todoId, menuTodoTags.filter((t) => t !== tag));
   };
+  // Tag fuer alle selektierten Notes hinzufuegen (Mehrfachselektion).
+  const addTagToSelection = () => {
+    const tag = selTagInput.trim();
+    if (!tag || selectedActive.size === 0) return;
+    for (const id of selectedActive) {
+      const tags = todos.find((t) => t.id === id)?.tags ?? [];
+      if (!tags.includes(tag)) {
+        logAction('tag-add', { id, tag });
+        onSetTags?.(id, [...tags, tag]);
+      }
+    }
+    setSelTagInput('');
+  };
 
   return (
     <div className="todo-flow-graph" ref={graphRootRef}>
@@ -1009,15 +1023,27 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
           Auto-Layout ({Object.keys(effectiveManual).length} manuell verschoben)
         </button>
       )}
-      {/* Aufgabe 3: Selektion-abbrechen-Button — nur sichtbar bei aktiver Selektion. */}
+      {/* Auswahl-Aktionen: Tag fuer alle selektierten Notes + Selektion aufheben.
+          Nur sichtbar bei aktiver Selektion. */}
       {draggable && selectedActive.size > 0 && (
-        <button
-          className="demo-btn todo-clear-selection-btn"
-          onClick={() => setSelectedIds(new Set())}
-          style={{ position: 'absolute', top: 80, right: 16, zIndex: 100 }}
-        >
-          Selektion aufheben ({selectedActive.size})
-        </button>
+        <div style={{ position: 'absolute', top: 80, right: 16, zIndex: 100, display: 'flex', gap: 4, alignItems: 'center' }}>
+          <input
+            className="todo-flow-menu-input todo-sel-tag-input"
+            placeholder="Tag für Auswahl hinzufügen"
+            value={selTagInput}
+            onChange={(e) => setSelTagInput(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') addTagToSelection(); }}
+          />
+          <button className="demo-btn todo-sel-tag-add-btn" onClick={addTagToSelection}>
+            Tag hinzufügen
+          </button>
+          <button
+            className="demo-btn todo-clear-selection-btn"
+            onClick={() => setSelectedIds(new Set())}
+          >
+            Selektion aufheben ({selectedActive.size})
+          </button>
+        </div>
       )}
       {/* Aufgabe 6: Undo/Redo-Buttons near Graph-Controls. */}
       {draggable && (
