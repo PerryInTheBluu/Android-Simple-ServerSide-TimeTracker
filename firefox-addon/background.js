@@ -734,12 +734,16 @@ browser.runtime.onMessage.addListener((msg, sender) => {
   }
   if (msg.type === "dashboard.closeTab") {
     return enqueue(async () => {
-      const tab = sender && sender.tab;
-      if (!tab || tab.id == null) return { ok: false };
       const cfg = await getConfig();
-      if (!isDashboardUrl(tab.url, cfg.baseUrl)) return { ok: false };
-      await browser.tabs.remove(tab.id);
-      return { ok: true };
+      const tabs = await browser.tabs.query({});
+      const targets = tabs.filter((tab) => {
+        if (!tab.url || !isDashboardUrl(tab.url, cfg.baseUrl)) return false;
+        try {
+          return new URL(tab.url).searchParams.get("stt_autoclose") === "1";
+        } catch { return false; }
+      });
+      await Promise.all(targets.map((tab) => browser.tabs.remove(tab.id).catch(() => {})));
+      return { ok: true, closed: targets.length };
     });
   }
   if (msg.type === "yt.getTabState") {

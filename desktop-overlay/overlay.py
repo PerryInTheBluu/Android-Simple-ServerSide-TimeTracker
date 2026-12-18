@@ -24,6 +24,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.request import Request, urlopen
 from urllib.error import URLError
+from urllib.parse import quote
 
 try:
     import tkinter as tk
@@ -75,13 +76,14 @@ DEFAULT_CONFIG = {
     "show_pomodoro": False,     # show pomodoro remaining time as an extra overlay row (blink works without it)
     "countdown_minutes": 0,    # extra countdown from activity start (0 = off); blinks on expiry too
     "alarm_sound": False,      # audible bell when pomodoro/countdown expires (blinking is always on)
+    "pomodoro_paused": False,  # pause pomodoro/countdown without stopping the activity
     "dashboard_autoclose": True,  # dashboard opened from the overlay closes when another activity starts
 }
 
 # Server-Prefs (app_settings), die das Web-Dashboard steuert. Wenn der Server
 # einen Wert liefert, hat er Vorrang vor der lokalen Config (Umzug der
 # Pomodoro-Steuerung vom Overlay-Zusatzfenster ins Dashboard).
-POMODORO_PREF_KEYS = ("pomodoro_minutes", "show_pomodoro", "countdown_minutes", "alarm_sound")
+POMODORO_PREF_KEYS = ("pomodoro_minutes", "show_pomodoro", "countdown_minutes", "alarm_sound", "pomodoro_paused")
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -426,7 +428,8 @@ def compute_display(timer, stats, base_ts, base_dur, cfg, theme_bg, mono, now, k
     # deterministic).
     alarm = None
     pomodoro_label = ""
-    if running:
+    pomodoro_paused = bool(cfg.get("pomodoro_paused", False))
+    if running and not pomodoro_paused:
         st = _parse_iso(entry.get("started_at") or "")
         if st is not None:
             elapsed = (_now_in_tz(now, st.tzinfo) - st).total_seconds()
@@ -449,6 +452,10 @@ def compute_display(timer, stats, base_ts, base_dur, cfg, theme_bg, mono, now, k
             # the show_pomodoro toggle is on; blinking works without it)
             if pom > 0 and cfg.get("show_pomodoro", False):
                 pomodoro_label = f"P {fmt_remaining(max(0, pom * 60 - int(elapsed)))}"
+    elif running and pomodoro_paused:
+        # Paused: zeigen "Pausiert" statt Countdown
+        if cfg.get("show_pomodoro", False):
+            pomodoro_label = "P ⏸"
     if alarm and alarm_ack:
         # user clicked the blinking overlay once -> quittieren, bis die
         # naechste Aktivitaet startet (kein Blinken mehr, Weckton aus)
@@ -611,14 +618,21 @@ ALARM_BG = "#d40000"
 
 
 def dashboard_url(cfg):
-    """Dashboard URL to open on click. With dashboard_autoclose enabled the
-    stt_autoclose=1 param is appended; website/index.html reads it and closes
-    the tab itself once a different activity gets tracked."""
+    """Dashboard URL to open on click. Appends api_token (so the dashboard
+    can poll the timer state without manual token entry) and, with
+    dashboard_autoclose enabled, stt_autoclose=1; website/index.html reads
+    both and closes the tab itself once a different activity gets tracked."""
     url = cfg.get("dashboard_url") or ""
-    if not cfg.get("dashboard_autoclose", True):
+    token = cfg.get("api_token") or ""
+    params = []
+    if token:
+        params.append(f"token={quote(token, safe='')}")
+    if cfg.get("dashboard_autoclose", True):
+        params.append("stt_autoclose=1")
+    if not params:
         return url
     sep = "&" if "?" in url else "?"
-    return f"{url}{sep}stt_autoclose=1"
+    return f"{url}{sep}{'&'.join(params)}"
 
 
 def set_resize_cursor(widget):

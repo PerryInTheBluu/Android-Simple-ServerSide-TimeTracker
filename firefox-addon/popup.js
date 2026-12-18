@@ -1167,10 +1167,13 @@ async function saveManualToken() {
 
 async function openDashboardTab() {
   let url = normalizeBaseUrl(state.serverUrl);
+  const params = [];
+  if (state.apiToken) params.push(`token=${encodeURIComponent(state.apiToken)}`);
   if (state.dashboardAutoclose) {
     const graceMs = Math.round(state.dashboardAutocloseGraceSec * 1000);
-    url += `${url.includes("?") ? "&" : "?"}stt_autoclose=1&stt_autoclose_grace_ms=${graceMs}`;
+    params.push("stt_autoclose=1", `stt_autoclose_grace_ms=${graceMs}`);
   }
+  if (params.length) url += `${url.includes("?") ? "&" : "?"}${params.join("&")}`;
   try {
     await browser.tabs.create({ url });
     window.close();
@@ -1386,6 +1389,21 @@ async function loadVersionFooter() {
   } catch {}
   const baseLabel = manifestVer ? `Add-on v${manifestVer}` : "Add-on";
   footer.textContent = baseLabel;
+  footer.title = "Klicken zum Kopieren";
+  footer.style.cursor = "pointer";
+  footer.onclick = async () => {
+    const text = footer.textContent;
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+    }
+  };
   try {
     const res = await fetch(`${normalizeBaseUrl(state.serverUrl)}/dashboard-meta.json`, { cache: "no-store" });
     if (!res.ok) return;
