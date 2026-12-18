@@ -1,6 +1,7 @@
 import { memo } from 'react';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import type { TodoNode } from './types';
+import { formatDeadline } from './inheritance';
 
 // Die Todo-Box. Sie hat pro Kante einen eigenen Handle (Anschlusspunkt),
 // verteilt entlang der linken (eingehend) bzw. rechten (ausgehend) Seite:
@@ -20,8 +21,11 @@ function CustomNode({ id, data, selected, positionAbsoluteX, positionAbsoluteY }
   const onToggleSelect = data.onToggleSelect as ((todoId: string) => void) | undefined;
   const isSelected = Boolean(data.selected);
   const isMoved = Boolean(data.moved);
+  const kind = data.kind ?? 'graph';
+  const effectiveTags = data.effective_tags ?? data.tags ?? [];
+  const effectiveDeadline = data.effective_deadline;
   return (
-    <div className={`todo-node${data.done ? ' done' : ''}${selected ? ' selected' : ''}${isMoved ? ' moved' : ''}`}>
+    <div className={`todo-node kind-${kind}${data.done ? ' done' : ''}${selected ? ' selected' : ''}${isMoved ? ' moved' : ''}`}>
       <div className="todo-node-actions">
         {onToggleSelect && (
           <button
@@ -58,9 +62,12 @@ function CustomNode({ id, data, selected, positionAbsoluteX, positionAbsoluteY }
         />
       ))}
       <div className="todo-node-title">{data.title}</div>
-      {(data.tags ?? []).length > 0 && (
+      {effectiveDeadline && (
+        <div className="todo-node-deadline">{formatDeadline(effectiveDeadline)}</div>
+      )}
+      {effectiveTags.length > 0 && (
         <div className="todo-node-tags">
-          {(data.tags ?? []).map((t) => (
+          {effectiveTags.map((t) => (
             <span key={t} className="todo-node-tag">{t}</span>
           ))}
         </div>

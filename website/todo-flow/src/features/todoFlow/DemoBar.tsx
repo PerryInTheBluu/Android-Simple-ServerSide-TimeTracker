@@ -11,13 +11,17 @@ interface DemoBarProps {
   onRandom: () => void;
   onLoadSeed: (seed: number) => void;
   onReset: () => void;
+  onAddSeries?: () => void;
+  onSearch?: (query: string) => void;
+  searchResultCount?: number | null;
 }
 
 // Demo-Steuerung: Zufalls-Szenarien erzeugen, Seed (Szenario-Key) laden/anzeigen.
 // Der Seed steht auch in der URL (#seed=...), damit ein Szenario per Link
 // oder Key exakt reproduzierbar ist.
-export default function DemoBar({ dragging = false, seed, todoCount, edgeCount, theme, onToggleTheme, onRandom, onLoadSeed, onReset }: DemoBarProps) {
+export default function DemoBar({ dragging = false, seed, todoCount, edgeCount, theme, onToggleTheme, onRandom, onLoadSeed, onReset, onAddSeries, onSearch, searchResultCount }: DemoBarProps) {
   const [seedInput, setSeedInput] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
   const [fps, setFps] = useState<number | null>(null);
   const rafRef = useRef<number | null>(null);
 
@@ -61,6 +65,36 @@ export default function DemoBar({ dragging = false, seed, todoCount, edgeCount, 
       <button className="demo-btn primary" onClick={onRandom}>
         Zufällig verbinden
       </button>
+      {onAddSeries && (
+        <button className="demo-btn" onClick={onAddSeries} title="Serie anlegen (Bulk-Create)">
+          + Serie
+        </button>
+      )}
+      {onSearch && (
+        <>
+          <input
+            className="demo-seed-input"
+            type="text"
+            placeholder="Suche…"
+            value={searchQuery}
+            onChange={(e) => {
+              setSearchQuery(e.target.value);
+              onSearch(e.target.value);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && searchQuery.trim() !== '') {
+                onSearch(searchQuery);
+              }
+            }}
+            style={{ width: '120px' }}
+          />
+          {searchResultCount != null && searchQuery && (
+            <span className="demo-bar-stat" title="Treffer-Anzahl">
+              {searchResultCount} Treffer
+            </span>
+          )}
+        </>
+      )}
       <input
         className="demo-seed-input"
         type="number"

@@ -15,6 +15,7 @@ import { AvoidRouterEngine, isAvoidLoaded, type AvoidBox, type AvoidEdge } from 
 import { layoutTags, desiredTagAnchors } from './tagLayout';
 import { useTheme, markerColor } from './theme';
 import { loadOverlays, saveOverlays } from './persistence';
+import { effectiveTags, effectiveDeadline, kindOf } from './inheritance';
 
 // nodeTypes/edgeTypes gehören bewusst auf Modulebene, damit React Flow sie
 // nicht bei jedem Rendern als "neu" interpretiert.
@@ -105,6 +106,7 @@ export default function TodoFlowGraph({
   onSetTags,
   controlsRef,
   onHistoryChange,
+  searchQuery = '',
 }: {
   todos: TodoItem[];
   draggable?: boolean;
@@ -112,6 +114,7 @@ export default function TodoFlowGraph({
   onSetTags?: (todoId: string, tags: string[]) => void;
   controlsRef?: { current: { undo: () => void; redo: () => void } | null };
   onHistoryChange?: (state: { canUndo: boolean; canRedo: boolean }) => void;
+  searchQuery?: string;
 }) {
   // Debug-Modus (`#debug` im Hash): ID-Tags an jeder Box und Kante, Action-Log,
   // Fit-View-Hotkey 'f'. Ausgewertet über window.__actions / window.__debugState.
@@ -653,6 +656,8 @@ export default function TodoFlowGraph({
       outCount[e.source] = (outCount[e.source] ?? 0) + 1;
       inCount[e.target] = (inCount[e.target] ?? 0) + 1;
     }
+    // C6/C7/B4: Todo-Lookup für Vererbungslogik und Kind-Berechnung.
+    const todosById = new Map(todosForLayout.map((t) => [t.id, t]));
     // B2: Band-Nodes zuerst in den Array (niedriger zIndex), damit die
     // Todo-Child-Nodes darüber gerendert werden.
     const inGroup = (id: string): boolean => {
@@ -676,25 +681,35 @@ export default function TodoFlowGraph({
       selectable: false,
       data: { name: b.name, color: bandColor(b.id, theme), count: b.members.length, tags: b.tags, onToggleCollapse: collapsibleBandIds.has(b.id) ? () => toggleCollapse(b.id) : undefined },
     }));
-    const todoNodes: Node[] = layoutNodes.map((n) => ({
-      ...n,
-      className: inGroup(n.id) ? 'group-focus' : undefined,
-      position: posWithLive[n.id] ?? n.position,
-      zIndex: 1,
-      draggable,
-      // RF-native Selektion: ermoeglicht Multi-Drag (RF dragged alle
-      // selektierten Nodes mit) und Selektions-Anzeige im Store.
-      selected: selectedActive.has(n.id),
-      data: {
-        ...n.data,
-        inCount: inCount[n.id] ?? 0,
-        outCount: outCount[n.id] ?? 0,
-        onRequestDelete: draggable ? deleteTodos : undefined,
-        showId: debugIds,
-        // Aufgabe 2: Selektions-Checkbox-Logik (stabile Callback, keine neuen Dependencies).
-        onToggleSelect: draggable ? onToggleSelect : undefined,
-      },
-    }));
+    const todoNodes: Node[] = layoutNodes.map((n) => {
+      const todo = todosById.get(n.id);
+      const et = todo ? effectiveTags(todo, todosById) : [];
+      const ed = todo ? effectiveDeadline(todo, todosById) : null;
+      const kind = todo ? kindOf(todo, todosForLayout) : 'graph';
+      return {
+        ...n,
+        className: inGroup(n.id) ? 'group-focus' : undefined,
+        position: posWithLive[n.id] ?? n.position,
+        zIndex: 1,
+        draggable,
+        // RF-native Selektion: ermoeglicht Multi-Drag (RF dragged alle
+        // selektierten Nodes mit) und Selektions-Anzeige im Store.
+        selected: selectedActive.has(n.id),
+        data: {
+          ...n.data,
+          inCount: inCount[n.id] ?? 0,
+          outCount: outCount[n.id] ?? 0,
+          onRequestDelete: draggable ? deleteTodos : undefined,
+          showId: debugIds,
+          // Aufgabe 2: Selektions-Checkbox-Logik (stabile Callback, keine neuen Dependencies).
+          onToggleSelect: draggable ? onToggleSelect : undefined,
+          // C6/C7/B4: Effektive Werte + Kind für Anzeige.
+          effective_tags: et,
+          effective_deadline: ed,
+          kind,
+        },
+      };
+    });
     const blackboxNodes: Node[] = blackboxes.map((b) => ({
       id: b.id,
       type: 'blackbox',
@@ -719,7 +734,7 @@ export default function TodoFlowGraph({
       },
     }));
     return [...bandNodes, ...blackboxNodes, ...todoNodes];
-  }, [layoutNodes, layoutBands, blackboxes, posWithLive, draggable, layoutEdges, deleteTodos, debugIds, toggleCollapse, activeGroup, singles, allBandsInfo, theme, onToggleSelect, collapsibleBandIds, selectedActive]);
+  }, [layoutNodes, layoutBands, blackboxes, posWithLive, draggable, layoutEdges, deleteTodos, debugIds, toggleCollapse, activeGroup, singles, allBandsInfo, theme, onToggleSelect, collapsibleBandIds, selectedActive, todosForLayout]);
 
   // C2: Delete/Backspace löscht die selektierten Todos (B1-Rubber-Band);
   // nur im Edit-Modus und nie während der Eingabe in einem Textfeld.
@@ -775,6 +790,33 @@ export default function TodoFlowGraph({
       else if (dependentIds.has(id)) el.classList.add('hl-dependent');
     }
   }, [hoveredId, prereqIds, dependentIds, layoutNodes]);
+
+  // B6: Suche — highlightet Todos, die zum Suchbegriff passen.
+  // Per DOM-Klassen (kein Re-Render, dragged nicht beeinträchtigt).
+  useEffect(() => {
+    const root = graphRootRef.current;
+    if (!root) return;
+    const q = searchQuery.trim().toLowerCase();
+    const els = root.querySelectorAll('.react-flow__node');
+    let matchCount = 0;
+    for (const el of els) {
+      el.classList.remove('search-hit');
+      const id = el.getAttribute('data-id');
+      if (!q || id === null) continue;
+      const todo = todosForLayout.find((t) => t.id === id);
+      if (todo && todo.title.toLowerCase().includes(q)) {
+        el.classList.add('search-hit');
+        matchCount++;
+      }
+    }
+    // Hook für App/DemoBar: Treffer-Anzahl zurückgeben.
+    const w = window as unknown as { __searchTodos?: (q: string) => number };
+    w.__searchTodos = (query: string) => {
+      const queryLower = query.trim().toLowerCase();
+      if (!queryLower) return 0;
+      return todosForLayout.filter((t) => t.title.toLowerCase().includes(queryLower)).length;
+    };
+  }, [searchQuery, todosForLayout]);
 
   // B1: .selected-Klasse per DOM applizieren (kein nodes-Re-Render, siehe A1/A3).
   useEffect(() => {

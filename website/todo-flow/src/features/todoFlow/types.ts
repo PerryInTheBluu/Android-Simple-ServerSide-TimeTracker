@@ -11,6 +11,11 @@ export interface TodoItem {
   // das Band zeigt die Union der Tags seiner Notizen. Eine einzelne Notiz
   // ohne Abhängigkeiten ist kein Band — Tags darauf sind ein Regelverstoß.
   tags?: string[];
+  // C6: Deadline als ISO-String "jjjj-mm-tt". Leer = erbt von Prerequisite.
+  deadline?: string | null;
+  // C6/C7: Vom Backend/Vererbungslogik berechnete effektive Werte.
+  effective_deadline?: string | null;
+  effective_tags?: string[];
 }
 
 // Eine gerichtete Abhängigkeit: source muss vor target erledigt sein.
@@ -33,6 +38,13 @@ export interface TodoNodeData {
   title: string;
   done: boolean;
   tags?: string[];
+  // C6/C7: Effektive (vererbte) Werte zur Anzeige.
+  effective_deadline?: string | null;
+  effective_tags?: string[];
+  // C6: Eigene Deadline (für Edit-Modal).
+  deadline?: string | null;
+  // B4: Kind-Typ für Start/Single-Markierung.
+  kind?: 'single' | 'start' | 'graph';
   // Anzahl Handles links/rechts — je eine pro Kante, damit sich Kanten
   // auch an den Boxrändern nicht denselben Punkt teilen müssen.
   inCount?: number;
