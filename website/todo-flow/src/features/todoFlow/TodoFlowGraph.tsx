@@ -11,7 +11,7 @@ import BandNode, { bandColor } from './BandNode';
 import BlackboxNode from './BlackboxNode';
 import { computeBands } from './bands';
 import { routeLive, pathHitsObstacles, collinearOverlap, type RouteBox } from './liveRoute';
-import { routeAllAvoid, type AvoidBox, type AvoidEdge } from './avoidRouter';
+import { AvoidRouterEngine, isAvoidLoaded, type AvoidBox, type AvoidEdge } from './avoidRouter';
 import { layoutTags, desiredTagAnchors } from './tagLayout';
 import { useTheme, markerColor } from './theme';
 import { loadOverlays, saveOverlays } from './persistence';
@@ -848,6 +848,10 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
     return () => root.removeEventListener('pointerdown', onDown);
   }, [logAction]);
 
+  // libavoid-WASM wird in main.tsx VOR dem React-Render geladen; isAvoidLoaded()
+  // ist damit fuer die App-Lebenszeit stabil (kein spaetes State-Update).
+  const [avoidEngine] = useState(() => new AvoidRouterEngine());
+
   const baseEdges = useMemo(() => {
     // Absolute Position eines Nodes. WICHTIG: Band-Kinder haben
     // State-Positionen relativ zum Band-Container (React Flow addiert den
@@ -945,11 +949,12 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
     const edgePts = new Map<string, { pts: FlowPoint[]; cyclic: boolean }>();
     const taken: FlowPoint[][] = [];
 
-    // Phase 3: Avoid-Routing (obstacle-router, libavoid-Port) fuer ALLE Kanten.
-    // Die Routen docken exakt an den Handles (out-i rechts / in-i links,
-    // Fraktion (i+1)/(count+1) wie in CustomNode) und umfahren alle Boxen.
-    // Pro Kante Fallback auf das bisherige Verhalten, falls der Avoid-Router
-    // keine Route liefert (z. B. Router-Fehler): ELK-Punkte bzw. routeLive.
+    // Phase 3/Switch: Avoid-Routing (libavoid-js, echte libavoid als WASM)
+    // fuer ALLE Kanten. Die Routen docken exakt an den Handles (out-i rechts
+    // / in-i links, Fraktion (i+1)/(count+1) wie in CustomNode) und umfahren
+    // alle Boxen. Pro Kante Fallback auf das bisherige Verhalten, falls der
+    // Avoid-Router keine Route liefert (z. B. Router-Fehler): ELK-Punkte
+    // bzw. routeLive.
     const avoidBoxes: AvoidBox[] = [...allBoxes.entries()].map(([id, b]) => ({
       id, x: b.x1, y: b.y1, w: b.x2 - b.x1, h: b.y2 - b.y1,
       dockable: true,
@@ -963,18 +968,19 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
       sourceHandle: Number(String(e.sourceHandle).replace('out-', '')),
       targetHandle: Number(String(e.targetHandle).replace('in-', '')),
     }));
-    // Phase-3-Guard: obstacle-router skaliert problematisch — Messungen:
-    // Stern mit 40 Kanten aus einer Quelle ~10,9 s, K5,5 (25 Kanten) ~2,4 s
-    // (blockiert den Main-Thread); Ketten/dichte Grids sind mit ~120 ms
-    // (100 Nodes/180 Kanten) unkritisch. Phase 3 routet deshalb nur kleine
-    // Graphen (<=16 Kanten, Grad <=12). Breiterer Rollout nach Phase 2
-    // (Web Worker / libavoid-js); groessere Graphen behalten das alte Routing.
+    // Phase 3/Switch: Avoid-Routing (libavoid-js, echte libavoid als WASM)
+    // fuer ALLE Kanten. Der Engine routet inkrementell per moveShape, wenn
+    // nur Positionen wechseln; Struktur-Aenderungen bauen neu auf.
+    // Guard-Messungen (libavoid-js): K4,4 (16 Kanten) 76 ms, Stern n=10
+    // 38 ms — Enabled-Faelle bleiben schnell. K5,5 (25 Kanten) ~2,1 s und
+    // Stern n=20 ~2,3 s / n=40 >45 s sind ausgeschlossen; groessere Graphen
+    // behalten das bisherige Routing (Worker-Rollout ist Phase 2/4).
     const maxDegree = avoidBoxes.reduce((m, b) => Math.max(m, b.inCount ?? 1, b.outCount ?? 1), 0);
     const avoidEnabled = avoidEdges.length <= 16 && maxDegree <= 12;
     let avoidRoutes = new Map<string, FlowPoint[]>();
-    if (avoidEnabled) {
+    if (avoidEnabled && isAvoidLoaded()) {
       try {
-        const routes = routeAllAvoid(avoidBoxes, avoidEdges);
+        const routes = avoidEngine.setGraph(avoidBoxes, avoidEdges);
         // Ueberlappungs-Validierung: kollineare Ueberlappungen zwischen
         // Avoid-Routen sind Regelverstoesse (S2). Bei Verstoess komplett
         // auf das bisherige Routing fallen (pro Kante waere inkonsistent).
@@ -1067,7 +1073,7 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
       data: { ...e.data, hops: hops.get(e.id) ?? [], pts: edgePts.get(e.id)?.pts ?? [], showId: debug },
     }));
     return withPts;
-  }, [layoutEdges, posWithLive, layoutNodes, layoutBands, blackboxes, debug, theme]);
+  }, [layoutEdges, posWithLive, layoutNodes, layoutBands, blackboxes, debug, theme, avoidEngine]);
 
   // Sichtbare Nodes der aktiven Gruppe (fuer Fit-View)
   const groupNodeIds = useMemo(() => {

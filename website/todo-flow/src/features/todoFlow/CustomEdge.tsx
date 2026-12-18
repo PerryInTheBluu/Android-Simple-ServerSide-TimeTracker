@@ -128,24 +128,40 @@ function arrowPoints(x: number, y: number, angle: number): string {
 // CSS-Klassen (Variablen + :hover auf der <g>-Klasse) — kein Re-Render bei
 // Hover. Zyklische Kanten gestrichelt (dasharray im style-Attribut).
 //
-// Hit-Pfad: Endpunkte um HIT_TRIM zurueckgestuft. Avoid-Routen docken exakt
-// auf der Handle-Mitte; ohne Trimmen liegt der 24px-Hit-Stroke ueber dem
-// Handle und faengt den Pointer-Down ab (Connection-Drag geht nicht).
-// Der sichtbare Pfad ist pointer-events: none (index.css).
+// Hit-Pfad: Endpunkte um HIT_TRIM (entlang der Polyline, segmentuebergreifend)
+// zurueckgestuft. Avoid-Routen docken am Boxrand, Handle-Mittelpunkte sitzen
+// ~5px ausserhalb; bei kurzen ersten Segmenten waere ein Trimmen pro Segment
+// unzureichend und der 24px-Hit-Stroke wuerde den Handle abfangen
+// (Connection-Drag geht nicht). Der sichtbare Pfad ist pointer-events: none.
 const HIT_TRIM = 14;
 function hitPathD(pts: FlowPoint[]): string {
   if (pts.length < 2) return '';
-  const out = pts.map((p) => ({ x: p.x, y: p.y }));
-  const trim = (a: FlowPoint, b: FlowPoint, reverse: boolean) => {
-    const len = Math.hypot(b.x - a.x, b.y - a.y);
-    const t = Math.min(HIT_TRIM, len / 2) / (len || 1);
-    const p = reverse ? b : a;
-    const q = reverse ? a : b;
-    return { x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t };
+  const segLens: number[] = [];
+  const cum: number[] = [0];
+  for (let i = 0; i < pts.length - 1; i++) {
+    const l = Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
+    segLens.push(l);
+    cum.push(cum[i] + l);
+  }
+  const total = cum[cum.length - 1];
+  if (total <= 0) return '';
+  const trim = Math.min(HIT_TRIM, total * 0.3);
+  // Punkt im Abstand d entlang der Polyline + Segmentindex
+  const pointAt = (d: number): { p: FlowPoint; seg: number } => {
+    let i = 0;
+    while (i < segLens.length - 1 && cum[i + 1] < d) i++;
+    const l = segLens[i] || 1;
+    const t = Math.min(1, Math.max(0, (d - cum[i]) / l));
+    return {
+      p: { x: pts[i].x + (pts[i + 1].x - pts[i].x) * t, y: pts[i].y + (pts[i + 1].y - pts[i].y) * t },
+      seg: i,
+    };
   };
-  out[0] = trim(out[0], out[1], false);
-  out[out.length - 1] = trim(out[out.length - 1], out[out.length - 2], true);
-  return out.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x},${p.y}`).join(' ');
+  const s = pointAt(trim);
+  const e = pointAt(total - trim);
+  const middle = pts.slice(s.seg + 1, e.seg + 1);
+  const hitPts = [s.p, ...middle, e.p];
+  return hitPts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x},${p.y}`).join(' ');
 }
 function CustomEdge(props: EdgeProps<TodoEdge>) {
   const { sourceX, sourceY, targetX, targetY, data, selected } = props;

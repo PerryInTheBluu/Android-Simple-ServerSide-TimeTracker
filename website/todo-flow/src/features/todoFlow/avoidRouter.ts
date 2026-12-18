@@ -1,35 +1,27 @@
-// Adapter von obstacle-router (TypeScript-Portierung von libavoid) auf den
-// pts-Vertrag des Todo-Flow: liefert pro Kante eine orthogonale Polyline
-// (FlowPoint[]), deren erster/letzter Punkt exakt auf den Handle-Positionen
-// liegt — wie bisher routeLive. Rules-Engine, Hops, Tag-Layout und Debug
-// lesen dieselben Punkte und koennen den Router daher austauschen.
+// Adapter auf libavoid-js (echte libavoid, C++ -> WebAssembly, LGPL-2.1).
+// Loest obstacle-router ab: moveShape ist dort unzuverlaessig, Stern-Graphen
+// skalieren exponentiell und enge Spalten caused Center-Fallback.
 //
 // Mapping:
-// - Jede Box (Todo, Blackbox, Band-Umriss) wird libavoid-Shape (Obstacle).
-// - Dockbare Boxen (Todo/Blackbox) bekommen PRO Connector-Ende einen eigenen
-//   Pin mit eigener classId: out-i -> rechter Pin (ConnDirRight), in-i ->
-//   linker Pin (ConnDirLeft). Eigene classId erzwingt das Docking am exakten
-//   Handle — geteilte Pin-Klassen verhindern das Docking (Phase-2-Befund).
-// - Parallele Kanten werden durch Nudging automatisch auseinandergezogen
-//   (idealNudgingDistance + segmentPenalty > 0), der taken-Mechanismus von
-//   routeLive entfaellt.
+// - Jede Box (Todo, Blackbox) wird libavoid-Shape (Obstacle).
+// - Dockbare Boxen bekommen PRO Connector-Ende einen eigenen Pin mit
+//   eigener classId: out-i -> rechter Pin (ConnDirRight), in-i -> linker Pin
+//   (ConnDirLeft). Eigene classId erzwingt das Docking am exakten Handle —
+//   geteilte Pin-Klassen verhindern das Docking (Befund bei beiden Engines).
+// - Die Handle-Fraktion (i+1)/(count+1) ist deckungsgleich mit CustomNode.
+// - Parallele Kanten werden durch Nudging auseinandergezogen
+//   (idealNudgingDistance + segmentPenalty > 0).
 //
-// AvoidRouterEngine haelt Graph und Optionen über Aufrufe hinweg:
-// - setGraph(): strukturelle Aenderungen (neue/geloeschte Boxen/Kanten).
-// - updatePositions(): Positionsaenderungen (Drag).
+// Laden: ensureAvoidLoaded() muss vor der ersten Route aufgerufen werden
+// (WASM ist asynchron). In Node laedt load() die wasm-Datei selbst,
+// im Browser wird die URL uebergeben (public/libavoid.wasm).
 //
-// BEIDE Methoden bauen den Router komplett neu auf (Full-Rebuild).
-// Grund (Phase-2-Befund): moveShape von obstacle-router ist unzuverlaessig —
-// die Shape bleibt stehen und die Route wird Center-to-Center geroutet.
-// Full-Rebuild ist fuer typische Todo-Flow-Graphen (<50 Nodes) mit
-// ~30 ms ausreichend flüssig; inkrementelles Routing ist Phase 2.
-import {
-  Router, Rectangle, ShapeRef, ConnRef, ConnEnd, ShapeConnectionPin, Point,
-  OrthogonalRouting, ConnDirRight, ConnDirLeft,
-  shapeBufferDistance, idealNudgingDistance, segmentPenalty,
-  AStarPath, ConnectorCrossings, generateStaticOrthogonalVisGraph,
-  improveOrthogonalRoutes, vertexVisibility,
-} from 'obstacle-router';
+// AvoidRouterEngine haelt den Router am Leben:
+// - setGraph(): Struktur Gleich -> inkrementelles moveShape nur fuer geaenderte
+//   Boxen; Struktur geaendert -> kompletter Neuaufbau (alter Router delete()).
+// - updatePositions(): inkrementelles Re-Routing per moveShape (Drag).
+import { AvoidLib } from 'libavoid-js';
+import type { Avoid, Router, ShapeRef, ConnRef } from 'libavoid-js';
 import type { FlowPoint } from './types';
 
 export interface AvoidBox {
@@ -56,81 +48,91 @@ export interface AvoidRouterOptions {
   nudging?: number;
 }
 
-let nextClassId = 1;
+let avoid: Avoid | undefined;
+let loadPromise: Promise<void> | null = null;
+
+export function isAvoidLoaded(): boolean {
+  return avoid !== undefined;
+}
+
+/** Laedt das WASM-Modul (einmalig). url nur noetig im Browser. */
+export function ensureAvoidLoaded(url?: string): Promise<void> {
+  if (avoid) return Promise.resolve();
+  if (!loadPromise) {
+    loadPromise = AvoidLib.load(url).then(() => {
+      avoid = AvoidLib.getInstance();
+    });
+  }
+  return loadPromise;
+}
+
+function graphSignature(boxes: AvoidBox[], edges: AvoidEdge[]): string {
+  // Nur Struktur, NICHT Positionen — Positionsaenderungen (Drag) duerfen
+  // den Router nicht neu aufbauen.
+  return JSON.stringify({
+    boxes: boxes.map((b) => [b.id, b.dockable, b.inCount ?? 1, b.outCount ?? 1]),
+    edges: edges.map((e) => [e.id, e.source, e.target, e.sourceHandle, e.targetHandle]),
+  });
+}
 
 interface BuiltGraph {
   router: Router;
-  conns: Map<string, { edge: AvoidEdge; conn: ConnRef }>;
+  shapeById: Map<string, ShapeRef>;
+  conns: Map<string, ConnRef>;
+  signature: string;
 }
 
 function buildGraph(boxes: AvoidBox[], edges: AvoidEdge[], options: AvoidRouterOptions): BuiltGraph {
-  const router = new Router(OrthogonalRouting);
-  // Late-bound Orthogonal-Helper muessen auf den Router verdrahtet werden
-  // (README von obstacle-router; tree-shakeable, vermeidet Zirkelabhaengigkeiten).
-  const r = router as any;
-  r._generateStaticOrthogonalVisGraph = generateStaticOrthogonalVisGraph;
-  r._improveOrthogonalRoutes = improveOrthogonalRoutes;
-  r._ConnectorCrossings = ConnectorCrossings;
-  r._AStarPath = AStarPath;
-  r._vertexVisibility = vertexVisibility;
-  // Buffer 4 statt libavoid-Default 10: ELK-Compound-Layouts (Bänder) erzeugen
-  // Spaltenabstaende von ~20px; bei Buffer 10 ist der Korridor zugeklemmt,
-  // der Router findet keinen Pfad und fallbackt Center-to-Center.
-  router.setRoutingParameter(shapeBufferDistance, options.buffer ?? 4);
-  router.setRoutingParameter(idealNudgingDistance, options.nudging ?? 10);
-  router.setRoutingParameter(segmentPenalty, 10); // muss > 0 sein für Nudging
+  const A = avoid;
+  if (!A) throw new Error('avoidRouter: libavoid-js nicht geladen (ensureAvoidLoaded() abwarten)');
+  const router = new A.Router(A.RouterFlag.OrthogonalRouting);
+  // Buffer 4: ELK-Compound-Layouts (Baender) erzeugen Spaltenabstaende von
+  // ~20px; groesserer Buffer klemmt den Korridor zu.
+  router.setRoutingParameter(A.RoutingParameter.shapeBufferDistance, options.buffer ?? 4);
+  router.setRoutingParameter(A.RoutingParameter.idealNudgingDistance, options.nudging ?? 10);
+  router.setRoutingParameter(A.RoutingParameter.segmentPenalty, 10);
 
   const shapeById = new Map<string, ShapeRef>();
   for (const b of boxes) {
-    const rect = new Rectangle(new Point(b.x, b.y), new Point(b.x + b.w, b.y + b.h));
-    shapeById.set(b.id, new ShapeRef(router as any, rect));
+    shapeById.set(b.id, router.addShape({ x: b.x, y: b.y, width: b.w, height: b.h }));
   }
 
   const boxById = new Map(boxes.map((b) => [b.id, b]));
-  const conns = new Map<string, { edge: AvoidEdge; conn: ConnRef }>();
+  const conns = new Map<string, ConnRef>();
+  let nextClass = 1;
   for (const e of edges) {
     const sBox = boxById.get(e.source);
     const tBox = boxById.get(e.target);
     if (!sBox?.dockable || !tBox?.dockable) continue;
     const sShape = shapeById.get(e.source)!;
     const tShape = shapeById.get(e.target)!;
-    // Eigene Pin-classId PRO Connector-Ende: geteilte Klassen verhindern
-    // das Docking (Phase-2-Befund, ebenso bei libavoid-js: "Path not found",
-    // Center-to-Center-Route). Die Handle-Fraktion (i+1)/(count+1) ist
-    // deckungsgleich mit CustomNode.
-    const sClass = nextClassId++;
-    ShapeConnectionPin.createForShape(
-      sShape as any, sClass, 1,
-      (e.sourceHandle + 1) / (Math.max(1, sBox.outCount ?? 1) + 1),
-      true, 0, ConnDirRight,
-    );
-    const tClass = nextClassId++;
-    ShapeConnectionPin.createForShape(
-      tShape as any, tClass, 0,
-      (e.targetHandle + 1) / (Math.max(1, tBox.inCount ?? 1) + 1),
-      true, 0, ConnDirLeft,
-    );
-    const conn = new ConnRef(
-      router,
-      ConnEnd.fromShapePin(sShape as any, sClass),
-      ConnEnd.fromShapePin(tShape as any, tClass),
-    );
-    conns.set(e.id, { edge: e, conn });
+    const sClass = nextClass++;
+    sShape.addPin({
+      classId: sClass,
+      x: 1,
+      y: (e.sourceHandle + 1) / (Math.max(1, sBox.outCount ?? 1) + 1),
+      directions: A.ConnDirFlag.ConnDirRight,
+    });
+    const tClass = nextClass++;
+    tShape.addPin({
+      classId: tClass,
+      x: 0,
+      y: (e.targetHandle + 1) / (Math.max(1, tBox.inCount ?? 1) + 1),
+      directions: A.ConnDirFlag.ConnDirLeft,
+    });
+    conns.set(e.id, router.addConnector(
+      { shape: sShape, pin: sClass },
+      { shape: tShape, pin: tClass },
+    ));
   }
-
-  return { router, conns };
+  router.processTransaction();
+  return { router, shapeById, conns, signature: graphSignature(boxes, edges) };
 }
 
-function readRoutes(conns: Map<string, { edge: AvoidEdge; conn: ConnRef }>): Map<string, FlowPoint[]> {
+function readRoutes(conns: Map<string, ConnRef>): Map<string, FlowPoint[]> {
   const result = new Map<string, FlowPoint[]>();
-  for (const [id, { conn }] of conns) {
-    const route = conn.displayRoute();
-    const pts: FlowPoint[] = [];
-    for (let i = 0; i < route.size(); i++) {
-      const p = route.at(i);
-      pts.push({ x: p.x, y: p.y });
-    }
-    result.set(id, pts);
+  for (const [id, conn] of conns) {
+    result.set(id, conn.displayRoute().map((p) => ({ x: p.x, y: p.y })));
   }
   return result;
 }
@@ -141,27 +143,57 @@ export function routeAllAvoid(
   options: AvoidRouterOptions = {},
 ): Map<string, FlowPoint[]> {
   const built = buildGraph(boxes, edges, options);
-  built.router.processTransaction();
-  return readRoutes(built.conns);
+  const routes = readRoutes(built.conns);
+  built.router.delete();
+  return routes;
 }
 
 /**
- * Zustandbehafteter Router für die Integration: haelt Graph und Optionen
- * über Aufrufe hinweg. Beide Methoden routten per Full-Rebuild (siehe
- * Header-Kommentar: moveShape von obstacle-router ist unzuverlaessig).
+ * Zustandbehafteter Router fuer die Integration: haelt Router, Shapes und
+ * Connectoren ueber Aufrufe hinweg. Struktur-Aenderungen bauen neu auf,
+ * reine Positionsaenderungen (Drag) laufen inkrementell ueber moveShape.
  */
 export class AvoidRouterEngine {
-  private edges: AvoidEdge[] = [];
+  private options: AvoidRouterOptions;
+  private built: BuiltGraph | null = null;
+  private boxes: AvoidBox[] = [];
 
-  constructor(private options: AvoidRouterOptions = {}) {}
-
-  setGraph(boxes: AvoidBox[], edges: AvoidEdge[]): Map<string, FlowPoint[]> {
-    this.edges = edges;
-    return routeAllAvoid(boxes, edges, this.options);
+  constructor(options: AvoidRouterOptions = {}) {
+    this.options = options;
   }
 
-  /** Positionsaenderung (Drag): Full-Rebuild mit den neuen Box-Positionen. */
+  setGraph(boxes: AvoidBox[], edges: AvoidEdge[]): Map<string, FlowPoint[]> {
+    const signature = graphSignature(boxes, edges);
+    if (!this.built || this.built.signature !== signature) {
+      if (this.built) this.built.router.delete();
+      this.built = buildGraph(boxes, edges, this.options);
+    } else {
+      this.applyPositions(boxes);
+      this.built.router.processTransaction();
+    }
+    this.boxes = boxes;
+    return readRoutes(this.built.conns);
+  }
+
+  /** Nur Positionsaenderungen (Drag): inkrementelles Re-Routing per moveShape. */
   updatePositions(boxes: AvoidBox[]): Map<string, FlowPoint[]> {
-    return routeAllAvoid(boxes, this.edges, this.options);
+    if (!this.built) throw new Error('AvoidRouterEngine: setGraph() muss zuerst aufgerufen werden');
+    this.applyPositions(boxes);
+    this.built.router.processTransaction();
+    this.boxes = boxes;
+    return readRoutes(this.built.conns);
+  }
+
+  private applyPositions(boxes: AvoidBox[]): void {
+    if (!this.built) return;
+    const prev = new Map(this.boxes.map((b) => [b.id, b]));
+    for (const b of boxes) {
+      const p = prev.get(b.id);
+      if (!p) continue;
+      if (p.x === b.x && p.y === b.y && p.w === b.w && p.h === b.h) continue;
+      const shape = this.built.shapeById.get(b.id);
+      if (!shape) continue;
+      this.built.router.moveShape(shape, { x: b.x, y: b.y, width: b.w, height: b.h });
+    }
   }
 }

@@ -113,7 +113,10 @@ async function runScenarios(browser, exec, load, screenshot) {
 async function runEdgeCases(browser, exec, load, screenshot, liveSupported) {
   console.log(`\n=== ${browser} GRENZFÄLLE ===`);
   for (const ec of EDGE_CASES) {
-    const layoutMs = Math.round(await load(ec.todos, ec.expectNodes));
+    // expectEdges mitgeben: Firefox rendert Edges einen Pass nach den Nodes
+    // (z. B. durch WASM-Compile beim Reload verzoegert) — ohne Edge-Wait
+    // waere der Checker ein Race (edge count 0).
+    const layoutMs = Math.round(await load(ec.todos, ec.expectNodes, ec.expectEdges));
     const c = await exec(`return (${CHECK_SRC})(${JSON.stringify({ expectNodes: ec.expectNodes, expectEdges: ec.expectEdges, isolatedIds: ec.isolatedIds })})`);
     let failures = c.failures;
     if (ec.cyclicEdgeIds) failures = failures.filter((f) => !ec.cyclicEdgeIds.some((id) => f.startsWith('edge ' + id + ':')));

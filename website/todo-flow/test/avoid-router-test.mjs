@@ -1,7 +1,9 @@
-// Phase 1: avoidRouter-Adapter — pts-Vertrag und Docking-Regeln verifizieren.
-// Ausfuehren via: npm run test:avoid (rolldown-Bundle + Node, weil obstacle-router
-// extensionlose Imports nutzt).
-import { routeAllAvoid, AvoidRouterEngine } from '../src/features/todoFlow/avoidRouter';
+// Phase 1/3/Switch: avoidRouter-Adapter (libavoid-js) — pts-Vertrag und
+// Docking-Regeln verifizieren. Laeuft direkt in Node (Type-Stripping,
+// libavoid-js laedt die wasm-Datei selbst); kein Bundling noetig.
+import { routeAllAvoid, AvoidRouterEngine, ensureAvoidLoaded } from '../src/features/todoFlow/avoidRouter.ts';
+
+await ensureAvoidLoaded();
 
 const results = [];
 const check = (name, pass, detail = '') => {
@@ -36,6 +38,28 @@ function crosses(pts, b) {
 const handleOut = (b, i, count) => ({ x: b.x + b.w, y: b.y + ((i + 1) / (count + 1)) * b.h });
 const handleIn = (b, i, count) => ({ x: b.x, y: b.y + ((i + 1) / (count + 1)) * b.h });
 const eq = (a, b) => Math.abs(a.x - b.x) < 0.01 && Math.abs(a.y - b.y) < 0.01;
+
+// Dichter Graph (6 Boxen, 8 Kanten) mit EXCLUSIVEN Handles pro Kante — so
+// vergibt es die App auch (jede Kante own out-/in-Index). Co-located Pins
+// (gleicher Index + Count auf derselben Box) verhindert libavoid das Docking.
+function denseGraph() {
+  const positions = [[0, 0], [300, 0], [600, 0], [0, 200], [300, 200], [600, 200]];
+  const pairs = [[0, 1], [1, 2], [0, 3], [1, 4], [2, 5], [3, 4], [4, 5], [0, 4]];
+  const outC = {}, inC = {};
+  const edges = pairs.map(([i, j]) => {
+    const s = `n${i}`, t = `n${j}`;
+    return {
+      id: `n${i}->n${j}`, source: s, target: t,
+      sourceHandle: outC[s] = (outC[s] ?? -1) + 1,
+      targetHandle: inC[t] = (inC[t] ?? -1) + 1,
+    };
+  });
+  const boxes = positions.map((p, i) => box(`n${i}`, p[0], p[1], {
+    outCount: Math.max(1, (outC[`n${i}`] ?? -1) + 1),
+    inCount: Math.max(1, (inC[`n${i}`] ?? -1) + 1),
+  }));
+  return { boxes, edges };
+}
 
 // T1: einfach + Docking exakt + Richtungen
 {
@@ -74,10 +98,7 @@ const eq = (a, b) => Math.abs(a.x - b.x) < 0.01 && Math.abs(a.y - b.y) < 0.01;
 }
 // T4: dichter Graph (6 Boxen, 8 Kanten)
 {
-  const positions = [[0, 0], [300, 0], [600, 0], [0, 200], [300, 200], [600, 200]];
-  const boxes = positions.map((p, i) => box(`n${i}`, p[0], p[1]));
-  const pairs = [[0, 1], [1, 2], [0, 3], [1, 4], [2, 5], [3, 4], [4, 5], [0, 4]];
-  const edges = pairs.map(([i, j]) => edge(`n${i}->n${j}`, `n${i}`, `n${j}`));
+  const { boxes, edges } = denseGraph();
   const routes = routeAllAvoid(boxes, edges);
   let allClear = true;
   const bad = [];
@@ -120,10 +141,7 @@ const eq = (a, b) => Math.abs(a.x - b.x) < 0.01 && Math.abs(a.y - b.y) < 0.01;
 
 // T7: Engine setGraph liefert identische Routen wie routeAllAvoid
 {
-  const positions = [[0, 0], [300, 0], [600, 0], [0, 200], [300, 200], [600, 200]];
-  const boxes = positions.map((p, i) => box(`n${i}`, p[0], p[1]));
-  const pairs = [[0, 1], [1, 2], [0, 3], [1, 4], [2, 5], [3, 4], [4, 5], [0, 4]];
-  const edges = pairs.map(([i, j]) => edge(`n${i}->n${j}`, `n${i}`, `n${j}`));
+  const { boxes, edges } = denseGraph();
   const direct = routeAllAvoid(boxes, edges);
   const engine = new AvoidRouterEngine();
   const viaEngine = engine.setGraph(boxes, edges);
@@ -137,10 +155,7 @@ const eq = (a, b) => Math.abs(a.x - b.x) < 0.01 && Math.abs(a.y - b.y) < 0.01;
 }
 // T8: updatePositions (Drag) — inkrementell, Docking am neuen Handle, kreuzungsfrei
 {
-  const positions = [[0, 0], [300, 0], [600, 0], [0, 200], [300, 200], [600, 200]];
-  let boxes = positions.map((p, i) => box(`n${i}`, p[0], p[1]));
-  const pairs = [[0, 1], [1, 2], [0, 3], [1, 4], [2, 5], [3, 4], [4, 5], [0, 4]];
-  const edges = pairs.map(([i, j]) => edge(`n${i}->n${j}`, `n${i}`, `n${j}`));
+  let { boxes, edges } = denseGraph();
   const engine = new AvoidRouterEngine();
   engine.setGraph(boxes, edges);
   // Box n4 dragged um (60, 40)
@@ -153,11 +168,13 @@ const eq = (a, b) => Math.abs(a.x - b.x) < 0.01 && Math.abs(a.y - b.y) < 0.01;
     if (!pts || pts.length < 2) { allClear = false; continue; }
     for (const b of boxes) if (crosses(pts, b)) allClear = false;
     if (e.source === 'n4') {
-      const s = handleOut(boxes.find((b) => b.id === 'n4'), e.sourceHandle, 1);
+      const n4box = boxes.find((b) => b.id === 'n4');
+      const s = handleOut(n4box, e.sourceHandle, n4box.outCount);
       if (!eq(pts[0], s)) dockingOk = false;
     }
     if (e.target === 'n4') {
-      const t = handleIn(boxes.find((b) => b.id === 'n4'), e.targetHandle, 1);
+      const n4box = boxes.find((b) => b.id === 'n4');
+      const t = handleIn(n4box, e.targetHandle, n4box.inCount);
       if (!eq(pts[pts.length - 1], t)) dockingOk = false;
     }
   }
