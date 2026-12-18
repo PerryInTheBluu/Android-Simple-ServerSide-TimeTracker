@@ -120,11 +120,22 @@ export const CHECK_SRC = `function checkGraph(opts) {
   const cyclicIds = new Set(edges.filter((e) => e.cyclic).map((e) => e.id));
   edges.forEach(e => { if (e.curved) return; for (let i = 0; i < e.pts.length - 1; i++) segs.push({ edge: e.id, cyclic: e.cyclic, x1: e.pts[i][0], y1: e.pts[i][1], x2: e.pts[i + 1][0], y2: e.pts[i + 1][1] }); });
   // Punkt liegt auf dem Rand irgendeiner Box (Within EPS)?
-  const onAnyBorder = (px, py) => nodes.some(n => {
-    const b = box(n);
-    return px >= b.x1 - EPS && px <= b.x2 + EPS && py >= b.y1 - EPS && py <= b.y2 + EPS &&
-      (Math.abs(px - b.x1) < EPS || Math.abs(px - b.x2) < EPS || Math.abs(py - b.y1) < EPS || Math.abs(py - b.y2) < EPS);
-  });
+  // Cache: onAnyBorder wird im Segmentpaar-Loop mit denselben Endpunkten
+  // wiederholt aufgerufen — Ergebnis pro Koordinate merken (semantisch identisch).
+  const borderCache = new Map();
+  const onAnyBorder = (px, py) => {
+    const key = px + ',' + py;
+    let v = borderCache.get(key);
+    if (v === undefined) {
+      v = nodes.some(n => {
+        const b = box(n);
+        return px >= b.x1 - EPS && px <= b.x2 + EPS && py >= b.y1 - EPS && py <= b.y2 + EPS &&
+          (Math.abs(px - b.x1) < EPS || Math.abs(px - b.x2) < EPS || Math.abs(py - b.y1) < EPS || Math.abs(py - b.y2) < EPS);
+      });
+      borderCache.set(key, v);
+    }
+    return v;
+  };
   const pointOnSeg = (px, py, s) => {
     const cross = (s.x2 - s.x1) * (py - s.y1) - (s.y2 - s.y1) * (px - s.x1);
     if (Math.abs(cross) > EPS) return false;
@@ -138,10 +149,26 @@ export const CHECK_SRC = `function checkGraph(opts) {
     if (vert) return Math.min(a.y2, b.y2) - Math.max(a.y1, b.y1);
     return 0;
   };
+  // Hop-Punkt-Koordinaten pro Kante als Map fuer O(1)-Lookups im Junction-Check
+  // (linearers edges.find() pro Punkt waere O(E) pro Segmentpaar — bei dichten
+  // Graphen der dominante Kostenfaktor).
+  const hopPtSets = new Map(edges.map((e) => [e.id, e.hopPtCoords]));
+  // Memoisation von isHopPt: jeder Segment-Endpunkt wird in allen Paaren mit
+  // anderen Segmenten abgefragt — toFixed() nur einmal pro Punkt/Kante.
+  const hopPtCache = new Map();
+  // Bounding-Box-Prefilter: bei mehr als EPS disjunkten Boxen koennen weder
+  // kollineare Ueberlappung (o > 2) noch Junction (pointOnSeg mit EPS-Toleranz)
+  // entstehen — der Rest der Paar-Behandlung waere ein No-Op.
+  const boxesNear = (a, b) =>
+    Math.max(a.x1, a.x2) >= Math.min(b.x1, b.x2) - EPS &&
+    Math.max(b.x1, b.x2) >= Math.min(a.x1, a.x2) - EPS &&
+    Math.max(a.y1, a.y2) >= Math.min(b.y1, b.y2) - EPS &&
+    Math.max(b.y1, b.y2) >= Math.min(a.y1, a.y2) - EPS;
   let maxOverlap = 0, overlapPairs = 0, junctions = 0, selfOverlaps = 0;
   for (let i = 0; i < segs.length; i++) for (let j = i + 1; j < segs.length; j++) {
     const a = segs[i], b = segs[j];
     if (a.cyclic || b.cyclic) continue; // Zyklus-Kanten ausklammern
+    if (!boxesNear(a, b)) continue; // Prefilter: sonst nur No-Op-Faelle
     const o = collinearOverlap(a, b);
     if (o > 2) {
       if (a.edge === b.edge) {
@@ -165,8 +192,16 @@ export const CHECK_SRC = `function checkGraph(opts) {
     if (a.edge !== b.edge) {
       const edgeById = {}; // Hop-Punkt-Koordinaten pro Kante
       const isHopPt = (edgeId, px, py) => {
-        const e = edges.find((ee) => ee.id === edgeId);
-        return e && e.hopPtCoords.has(px.toFixed(2) + ',' + py.toFixed(2));
+        let m = hopPtCache.get(edgeId);
+        if (!m) { m = new Map(); hopPtCache.set(edgeId, m); }
+        const key = px + ',' + py;
+        let v = m.get(key);
+        if (v === undefined) {
+          const set = hopPtSets.get(edgeId);
+          v = !!set && set.has(px.toFixed(2) + ',' + py.toFixed(2));
+          m.set(key, v);
+        }
+        return v;
       };
       for (const p of [[a.x1, a.y1], [a.x2, a.y2]]) {
         if (isHopPt(a.edge, p[0], p[1])) continue; // A2/A4: Arc-Punkt (Hop/Corner E1/E2), kein Junction
@@ -194,14 +229,42 @@ export const CHECK_SRC = `function checkGraph(opts) {
   };
   let crossings = 0, crossingsWithoutHop = 0;
   const allHops = edges.flatMap((e) => e.hops);
+  // Grid ueber Hop-Positionen fuer Nahe-Abfragen: Zellgroesse = Suchradius,
+  // deshalb deckt die 3x3-Nachbarschaft alle Hops mit Abstand < Radius ab
+  // (semantisch identisch zu allHops.some, aber O(1) statt O(Hops) pro Kreuzung).
+  const HOP_NET_R = 2 * HOP_R + 4;
+  const hopGrid = new Map();
+  for (const h of allHops) {
+    const key = Math.floor(h[0] / HOP_NET_R) + ',' + Math.floor(h[1] / HOP_NET_R);
+    const arr = hopGrid.get(key) ?? [];
+    arr.push(h);
+    hopGrid.set(key, arr);
+  }
+  const hasHopNear = (cx, cy) => {
+    const gx = Math.floor(cx / HOP_NET_R), gy = Math.floor(cy / HOP_NET_R);
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+      const arr = hopGrid.get((gx + dx) + ',' + (gy + dy));
+      if (!arr) continue;
+      for (const h of arr) if (Math.hypot(h[0] - cx, h[1] - cy) < HOP_NET_R) return true;
+    }
+    return false;
+  };
   // A2: Kreuzungen auf den rohen DOM-Segmenten (so wie gezeichnet, inkl.
   // Hop-Chords E1->E2). Ein Hop-Chord liegt genau auf der Kreuzung -> gedeckt.
   // A2/A4: Sehnen von Arcs (Hop r=8, Corner r=8 -> Laenge <= 16.5) sind
   // Artefakte und nehmen nicht an der Kreuzungserkennung teil.
   const origSegs = segs.filter((sg) => Math.hypot(sg.x2 - sg.x1, sg.y2 - sg.y1) > 2 * HOP_R + 0.5);
+  // Exakter Prefilter fuer segIntersect: disjunkte Bounding-Boxen koennen nie
+  // schneiden (segIntersect nutzt keine EPS-Toleranz).
+  const boxesOverlap = (a, b) =>
+    Math.max(a.x1, a.x2) >= Math.min(b.x1, b.x2) &&
+    Math.max(b.x1, b.x2) >= Math.min(a.x1, a.x2) &&
+    Math.max(a.y1, a.y2) >= Math.min(b.y1, b.y2) &&
+    Math.max(b.y1, b.y2) >= Math.min(a.y1, a.y2);
   for (let i = 0; i < origSegs.length; i++) for (let j = i + 1; j < origSegs.length; j++) {
     const a = origSegs[i], b = origSegs[j];
     if (a.edge === b.edge || a.cyclic || b.cyclic) continue;
+    if (!boxesOverlap(a, b)) continue;
     const c = segIntersect(a, b);
     if (!c) continue;
     crossings++;
@@ -212,7 +275,7 @@ export const CHECK_SRC = `function checkGraph(opts) {
     // Renderer hoppt nicht, wenn ein beteiligtes Segment zu kurz fuer einen Bogen ist
     if (Math.hypot(a.x2 - a.x1, a.y2 - a.y1) < 2 * HOP_R + 4) continue;
     if (Math.hypot(b.x2 - b.x1, b.y2 - b.y1) < 2 * HOP_R + 4) continue;
-    const hasHop = allHops.some((h) => Math.hypot(h[0] - c[0], h[1] - c[1]) < 2 * HOP_R + 4);
+    const hasHop = hasHopNear(c[0], c[1]);
     if (!hasHop) { crossingsWithoutHop++; if (crossingsWithoutHop <= 3) failures.push('A2 crossing without hop at ' + c.map(v => v.toFixed(0)) + ' (edges ' + a.edge + ' x ' + b.edge + ')'); }
   }
   metrics.crossings = crossings;

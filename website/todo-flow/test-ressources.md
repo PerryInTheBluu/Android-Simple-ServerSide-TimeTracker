@@ -147,3 +147,19 @@ node test/repro.mjs fuzzdrag 40     # 40 Seeds mit Maus-Drags
   (Punkt 3) fehl — Punkt 3 verschob das Timing, der Race selbst ist aelter.
   Das Edge-Flackern beim Layout-Result ist React-Flow-Verhalten und bleibt
   bestehen (kosmetisch, ~20ms); der Test ist jetzt davor gefeit.
+
+## 12. CHECK_SRC-Performance (Roadmap Punkt 7, erledigt)
+
+- Der Geometrie-Checker CHECK_SRC (shared.mjs, Re-Export via checker.mjs) war
+  bei dichten Graphen der Flaschenhals, NICHT der ELK-Layout selbst (~1 s für
+  50 Nodes/166 Kanten). Ursache: O(S²)-Segmentpaar-Schleifen mit linearem
+  edges.find() pro Segment-Endpunkt (~20 s bei dag-50-80).
+- Optimierung (semantisch identisch, per A/B-Vergleich alt/neu auf 7 Fällen
+  mit identischen failures + metrics bestätigt): Bounding-Box-Prefilter,
+  Map + Memoisation für Hop-Punkt-Lookups, Grid für Hop-Nähe-Abfragen.
+- Ergebnis: dag-50-80 von ~18–29 s auf 1,8 s (Ziel < 5 s). Verifikation:
+  layout-repro 31/31, Suite 82/82 (Chromium + Firefox), Fuzz 200/200,
+  Fuzzdrag 40/40, Unit 85/85.
+- Bei neuen Check-Regeln Prefilter-Grundlagen beachten: EPS-expanding Boxen
+  bei pointOnSeg-Toleranz (Junction-Schleife), exakte Boxen bei segIntersect
+  (Kreuzungs-Schleife) — sonst semantische Abweichungen möglich.
