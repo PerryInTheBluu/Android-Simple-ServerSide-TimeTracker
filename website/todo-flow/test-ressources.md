@@ -109,6 +109,11 @@ testet man den alten Stand (eine weitere Falsch-Stand-Quelle). `npm test` und
 - Band-Container sind `pointer-events: none !important` (Todo-Children `all !important`),
   sonst blockiert das Band Rubber-Band-Selektion und Pane-Interaktion.
 
+**Phase-4-Sonderfälle (erledigt)**: `node test/phase4-special-cases.mjs` prüft
+mit aktivem libavoid Band-Drag + Containment, Blackbox Einklappen/Drag/
+Ausklappen inkl. Edge-Remapping, RTL nach legalem Child-Drag und Zyklen
+(gestrichelte Rückkante, zyklische Geometrie ausgenommen). Ergebnis 14/14 PASS.
+
 ## 8. Offene Punkte
 
 - **fuzzdrag Routing-Debt (pre-existent)**: 120 Seeds getestet (3 Batches à 40):

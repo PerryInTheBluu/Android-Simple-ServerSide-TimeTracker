@@ -201,5 +201,7 @@ Langfristig (8-10): Persistenz, Polish, Doku.
 - **Validierung**: avoid 8/8 (T8 inkrementell == Full-Rebuild), Unit 85/85,
   Chromium 52/52, Firefox 33/33, Verify 21/21, fuzzdrag 75/120 clean
   (Baseline 73/120).
-- **Offen**: breiterer Rollout fuer grosse Graphen (Web Worker) und Phase 4
-  Sonderfälle (Bands/Blackbox/RTL/Zyklen) als eigener Test-Fokus.
+- **Phase 4 (ERLEDIGT)**: `test/phase4-special-cases.mjs` deckt Bands/Drag,
+  Blackbox Einklappen/Drag/Ausklappen, RTL und Zyklen mit aktivem libavoid ab
+  (14/14 PASS; Regression: fuzzdrag-avoid 60/60, Chromium 52/52, Firefox 33/33).
+- **Offen**: breiterer Rollout fuer grosse Graphen (Web Worker).
