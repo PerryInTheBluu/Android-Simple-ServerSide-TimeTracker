@@ -12,7 +12,8 @@
     "test:firefox": "node test/run.mjs firefox",
     "test:repro": "node test/repro.mjs",
     "stand": "curl -s http://127.0.0.1:5173/__stand.json",
-    "test:ux": "npm run build && node test/verify-ab.mjs && node test/verify-b.mjs && node test/verify-fixes.mjs && node test/verify-arrows.mjs"
+    "test:ux": "npm run build && node test/verify-ab.mjs && node test/verify-b.mjs && node test/verify-fixes.mjs && node test/verify-arrows.mjs",
+    "test:avoid": "rolldown test/avoid-router-test.mjs -o /tmp/avoid-router-test.bundle.mjs -p node -f esm && node /tmp/avoid-router-test.bundle.mjs"
   },
   "dependencies": {
     "@xyflow/react": "^12.12.1",
