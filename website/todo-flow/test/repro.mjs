@@ -60,64 +60,170 @@ async function main() {
       const seed0 = parseInt(process.argv[4] || '1', 10); // optionaler Start-Seed: fuzzdrag <N> [seed0]
       const failures = [];
       for (let seed = seed0; seed < seed0 + N; seed++) {
-        await page.goto(BASE, { waitUntil: 'networkidle0', timeout: 60000 });
+        // #debug schaltet __debugState (pts-Dump fuer Failure-Diagnose) ein;
+        // localStorage leeren damit keine Overlays aus Vorlaeufen leaken.
+        await page.evaluate('localStorage.clear()').catch(() => {});
+        await page.goto(BASE + '#debug', { waitUntil: 'networkidle0', timeout: 60000 });
         await page.waitForSelector('.react-flow__node', { timeout: 30000 });
         await exec(`window.__setV2(true); return 1`);
         await new Promise((r) => setTimeout(r, 400));
         const todos = buildDemoTodos(seed);
         const edges = todos.reduce((s, t) => s + t.deps.length, 0);
         await exec(`return (${SET_AND_WAIT_SRC})(${JSON.stringify(todos)}, ${DEMO_TODO_COUNT}, ${edges})`);
-        const ids = todos.map((t) => t.id);
-        for (let k = 0; k < 3; k++) {
-          const id = ids[(seed * 7 + k * 13) % ids.length];
-          const h = await page.$(`.react-flow__node[data-id="${id}"]`);
-          if (!h) continue;
-          const bb = await h.boundingBox();
-          const dx = (k % 2 === 0 ? -1 : 1) * (60 + ((seed * 31 + k * 17) % 120));
-          const dy = (k % 3 - 1) * (40 + ((seed * 13 + k * 29) % 100));
-          // Ziel muss frei sein (in FLOW-Koordinaten, viewport-unabhaengig):
-          // Ein Drag AUF EINE ANDERE BOX waere ein unloesbarer Szenario-Fall
-          // (Handle liegt dann in der fremden Box, jede Kante muss sie kreuzen).
-          // Band-Container zaehlen nicht (umschliessen ihre Kinder absichtlich).
-          // ABSOLUTE Flow-Koordinaten via getBoundingClientRect + Viewport +
-          // RF-Container-Offset: style.transform ist bei Band-Kindern
-          // child-relativ und waere fuer den blocked()-Check inkonsistent.
-          const flowBoxes = await exec(`return (() => {
-            const vp = window.__getViewport();
-            const rf = document.querySelector('.react-flow').getBoundingClientRect();
-            return [...document.querySelectorAll('.react-flow__node:not(.react-flow__node-band)')].map((el) => {
-              const r = el.getBoundingClientRect();
-              return { id: el.dataset.id, x: (r.left - rf.left - vp.x) / vp.zoom, y: (r.top - rf.top - vp.y) / vp.zoom, w: r.width / vp.zoom, h: r.height / vp.zoom };
+        // ---------- Hilfsfunktionen pro Seed ----------
+        const seedFailures = [];
+        // Durchgehender Regel-Check: CHECK_SRC (Geometrie) + Rules-Engine
+        // (window.__violations). Laeuft nach JEDER Aktion, nicht nur am Ende.
+        const checkRules = async (label) => {
+          await new Promise((r) => setTimeout(r, 500));
+          const c = await exec(`return (${CHECK_SRC})(${JSON.stringify({ skipNodeOverlap: true, skipIsolated: true })})`);
+          const viols = JSON.parse(await exec('return JSON.stringify(window.__violations || [])'));
+          const all = [...c.failures, ...viols.map((v) => v.rule + ': ' + v.detail)];
+          if (all.length > 0) {
+            // Diagnose-Dump: data.pts (was die Rules-Engine prueft) + Nodes.
+            const dump = JSON.parse(await exec('return JSON.stringify((window.__debugState ? window.__debugState() : { edges: [], nodes: [] }))'));
+            seedFailures.push({
+              label,
+              failures: all,
+              edges: dump.edges.map((e) => ({ id: e.id, pts: e.pts })),
+              nodes: dump.nodes,
             });
-          })()`);
-          const vp = await exec('return (window.__getViewport ? window.__getViewport() : { zoom: 1 })');
-          const zoom = vp && vp.zoom ? vp.zoom : 1;
-          const me = flowBoxes.find((b) => b.id === id);
-          if (!me) continue;
-          const blocked = (nx, ny) => flowBoxes.some((o) => o.id !== id &&
-            nx < o.x + o.w - 2 && o.x < nx + me.w - 2 && ny < o.y + o.h - 2 && o.y < ny + me.h - 2);
-          let fx = dx, fy = dy;
-          if (blocked(me.x + fx / zoom, me.y + fy / zoom)) { fx /= 2; fy /= 2; }
-          if (blocked(me.x + fx / zoom, me.y + fy / zoom)) continue;
+          }
+        };
+        // Absolute Flow-Boxen aller Nicht-Band-Nodes (fuer blocked()-Checks).
+        const flowBoxes = async () => JSON.parse(await exec(`return JSON.stringify((() => {
+          const vp = window.__getViewport();
+          const rf = document.querySelector('.react-flow').getBoundingClientRect();
+          return [...document.querySelectorAll('.react-flow__node:not(.react-flow__node-band)')].map((el) => {
+            const r = el.getBoundingClientRect();
+            return { id: el.dataset.id, x: (r.left - rf.left - vp.x) / vp.zoom, y: (r.top - rf.top - vp.y) / vp.zoom, w: r.width / vp.zoom, h: r.height / vp.zoom };
+          });
+        })())`));
+        // Maus-Drag eines Nodes (Todo, Band am Label, Blackbox am Titel).
+        const dragNode = async (id, fx, fy, handleSel) => {
+          const h = await page.$(`.react-flow__node[data-id="${id}"]`);
+          if (!h) return false;
+          const target = handleSel ? (await h.$(handleSel)) : h;
+          const bb = await (target || h).boundingBox();
+          if (!bb) return false;
           await page.mouse.move(bb.x + bb.width / 2, bb.y + bb.height / 2);
           await page.mouse.down();
-          // Dummy-Move: React Flow verliert sonst das erste Move-Delta
-          // (Drag kommt nur ~5/6 der Distanz an) — der blocked()-Check
-          // prueft das Ziel, die Node muss dort auch landen.
+          // Dummy-Move: React Flow verliert sonst das erste Move-Delta.
           await page.mouse.move(bb.x + bb.width / 2 + 1, bb.y + bb.height / 2 + 1);
           for (let i = 1; i <= 6; i++) await page.mouse.move(bb.x + bb.width / 2 + (fx * i) / 6, bb.y + bb.height / 2 + (fy * i) / 6);
           await page.mouse.up();
-          await new Promise((r) => setTimeout(r, 250));
+          return true;
+        };
+        // Todo-Drag mit Ziel-frei-Check (vermeidet unloesbare Szenarien:
+        // Handle waere dann in einer fremden Box).
+        const dragTodo = async (id, dx, dy) => {
+          const boxes = await flowBoxes();
+          const vp = await exec('return (window.__getViewport ? window.__getViewport() : { zoom: 1 })');
+          const zoom = vp && vp.zoom ? vp.zoom : 1;
+          const me = boxes.find((b) => b.id === id);
+          if (!me) return;
+          const blocked = (nx, ny) => boxes.some((o) => o.id !== id &&
+            nx < o.x + o.w - 2 && o.x < nx + me.w - 2 && ny < o.y + o.h - 2 && o.y < ny + me.h - 2);
+          let fx = dx, fy = dy;
+          if (blocked(me.x + fx / zoom, me.y + fy / zoom)) { fx /= 2; fy /= 2; }
+          if (blocked(me.x + fx / zoom, me.y + fy / zoom)) return;
+          await dragNode(id, fx, fy);
+        };
+        // Zufaelliges Band auf/zu klappen (Blackbox <-> expandierter Band).
+        const toggleRandomBand = async (phase) => {
+          const bands = JSON.parse(await exec(`return JSON.stringify([...document.querySelectorAll('.react-flow__node[data-id^="band:"]')].map((el) => ({ id: el.dataset.id, blackbox: el.classList.contains('react-flow__node-blackbox') })))`));
+          if (bands.length === 0) return;
+          const b = bands[(seed + (phase === 'nachher' ? 1 : 0)) % bands.length];
+          const sel = b.blackbox ? '.todo-blackbox-expand' : '.todo-band-collapse';
+          // dispatchEvent statt echtem Maus-Klick: der Button kann von angrenzenden
+          // Divs bedeckt sein (puppeteer click wuerde mit Coverage-Fehler abbrechen).
+          const clicked = await exec(`return (() => {
+            const btn = document.querySelector('.react-flow__node[data-id="${b.id}"] ${sel}');
+            if (!btn) return 'no-btn';
+            btn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+            return 'ok';
+          })()`);
+          if (clicked !== 'ok') return;
+          await checkRules(`band-${b.blackbox ? 'expand' : 'collapse'}:${b.id} ${phase}`);
+        };
+
+        // Phase 1: zufaelliges Band auf/zu klappen (vor dem Verschieben).
+        await toggleRandomBand('vorher');
+
+        // Phase 2: Verschieben — der Seed waehlt den Modus.
+        const mode = seed % 3;
+        if (mode === 0) {
+          // Einzelne Todos dragged (3 zufaellige).
+          const ids = todos.map((t) => t.id);
+          for (let k = 0; k < 3; k++) {
+            const id = ids[(seed * 7 + k * 13) % ids.length];
+            const dx = (k % 2 === 0 ? -1 : 1) * (60 + ((seed * 31 + k * 17) % 120));
+            const dy = (k % 3 - 1) * (40 + ((seed * 13 + k * 29) % 100));
+            await dragTodo(id, dx, dy);
+            await new Promise((r) => setTimeout(r, 250));
+          }
+          await checkRules('todo-drags');
+        } else if (mode === 1) {
+          // Baender dragged: expandierter Band am Label ODER Blackbox am Titel.
+          const bands = JSON.parse(await exec(`return JSON.stringify([...document.querySelectorAll('.react-flow__node[data-id^="band:"]')].map((el) => ({ id: el.dataset.id, blackbox: el.classList.contains('react-flow__node-blackbox') })))`));
+          if (bands.length > 0) {
+            const b = bands[seed % bands.length];
+            const dx = (seed % 2 === 0 ? 1 : -1) * (60 + (seed * 17) % 100);
+            const dy = ((seed % 3) - 1) * (40 + (seed * 13) % 80);
+            const ok = await dragNode(b.id, dx, dy, b.blackbox ? '.todo-blackbox-title' : '.todo-band-label');
+            if (!ok) seedFailures.push({ label: `band-drag:${b.id}`, failures: ['Drag-Start nicht gefunden'] });
+            await checkRules(`band-drag:${b.id}`);
+          }
+        } else {
+          // Selektions-Rechteck (Shift+Drag) an zufaelligem Ort mit
+          // zufaelliger Groesse, dann alle ausgewahlten Boxen an einen
+          // zufaelligen Ort dragged (gleiches Delta = Selektion als Ganzes).
+          const pane = JSON.parse(await exec(`return JSON.stringify((() => { const r = document.querySelector('.react-flow__pane').getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; })())`));
+          const boxes = await flowBoxes();
+          const vp = await exec('return (window.__getViewport ? window.__getViewport() : { zoom: 1, x: 0, y: 0 })');
+          const zoom = vp && vp.zoom ? vp.zoom : 1;
+          const rfBox = JSON.parse(await exec(`return JSON.stringify((() => { const r = document.querySelector('.react-flow').getBoundingClientRect(); return { x: r.left, y: r.top }; })())`));
+          // Startpunkt auf leerem Canvas finden (kein Node darunter).
+          let start = null;
+          for (let attempt = 0; attempt < 20 && !start; attempt++) {
+            const cx = pane.x + 40 + ((seed * 97 + attempt * 53) % Math.max(1, pane.w - 200));
+            const cy = pane.y + 40 + ((seed * 61 + attempt * 37) % Math.max(1, pane.h - 200));
+            const fx = (cx - rfBox.x - (vp.x || 0)) / zoom, fy = (cy - rfBox.y - (vp.y || 0)) / zoom;
+            const hit = boxes.some((b) => fx > b.x - 4 && fx < b.x + b.w + 4 && fy > b.y - 4 && fy < b.y + b.h + 4);
+            if (!hit) start = { x: cx, y: cy };
+          }
+          if (start) {
+            const rw = 120 + (seed * 29) % 280, rh = 80 + (seed * 23) % 200;
+            await page.keyboard.down('Shift');
+            await page.mouse.move(start.x, start.y);
+            await page.mouse.down();
+            for (let i = 1; i <= 6; i++) await page.mouse.move(start.x + (rw * i) / 6, start.y + (rh * i) / 6);
+            await page.mouse.up();
+            await page.keyboard.up('Shift');
+            await new Promise((r) => setTimeout(r, 300));
+            const selected = JSON.parse(await exec(`return JSON.stringify([...document.querySelectorAll('.react-flow__node.selected')].map((el) => el.dataset.id).filter((id) => id && !id.startsWith('band:')))`));
+            if (selected.length >= 1) {
+              const dx = (seed % 2 === 0 ? 1 : -1) * (50 + (seed * 19) % 90);
+              const dy = ((seed % 3) - 1) * (30 + (seed * 11) % 70);
+              for (const id of selected) await dragTodo(id, dx, dy);
+              await checkRules(`selection-drag:${selected.length}`);
+            } else {
+              await checkRules('selection-rect-empty');
+            }
+          }
         }
-        await new Promise((r) => setTimeout(r, 350));
-        const c = await exec(`return (${CHECK_SRC})(${JSON.stringify({ expectNodes: DEMO_TODO_COUNT, expectEdges: edges, skipNodeOverlap: true, skipIsolated: true })})`);
-        if (c.failures.length > 0) {
-          failures.push({ seed, failures: c.failures });
-          console.log(`  seed=${seed} FEHLER: ${c.failures.slice(0, 2).join('; ')}`);
+
+        // Phase 3: zufaelliges Band auf/zu klappen (nach dem Verschieben).
+        await toggleRandomBand('nachher');
+        await checkRules('final');
+
+        if (seedFailures.length > 0) {
+          failures.push({ seed, failures: seedFailures });
+          console.log(`  seed=${seed} FEHLER: ${JSON.stringify(seedFailures.map((f) => ({ label: f.label, failures: f.failures })))}`);
         }
       }
       console.log(`\nFUZZ-DRAG ERGEBNIS: ${N - failures.length}/${N} Seeds clean`);
-      if (failures.length) { console.log('Verstoßende Keys:'); failures.forEach((f) => console.log(`  #seed=${f.seed} — ${f.failures[0]}`)); process.exitCode = 1; }
+      if (failures.length) { console.log('Verstoßende Keys:'); failures.forEach((f) => console.log(`  #seed=${f.seed} — ${JSON.stringify(f.failures)}`)); process.exitCode = 1; }
     } else if (arg === 'fuzz') {
       const N = parseInt(arg2 || '200', 10);
       await page.goto(BASE, { waitUntil: 'networkidle0', timeout: 60000 });

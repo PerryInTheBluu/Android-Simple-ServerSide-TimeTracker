@@ -37,7 +37,7 @@ function BandNode({ data }: NodeProps) {
         {d.name} · {d.count}
         {d.onToggleCollapse && (
           <button
-            className="todo-band-collapse"
+            className="nodrag todo-band-collapse"
             title="Band einklappen (Start/End-Karten + Blackbox)"
             onClick={(e) => {
               e.stopPropagation();

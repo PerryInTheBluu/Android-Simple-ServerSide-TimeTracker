@@ -180,7 +180,16 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
       logAction(next.has(bandId) ? 'band-collapse' : 'band-expand', { id: bandId });
       return next;
     });
-  }, [logAction]);
+    // Collapse/Expand rechnet das Layout neu — manuelle Positionen des Bands
+    // und seiner Mitglieder waeren dann inkonsistent und werden verworfen.
+    setManualPos((m) => {
+      const band = computeBands(todosForLayout).find((b) => b.id === bandId);
+      const drop = new Set([bandId, ...(band?.members ?? [])]);
+      const next = { ...m };
+      for (const k of Object.keys(next)) if (drop.has(k)) delete next[k];
+      return next;
+    });
+  }, [logAction, todosForLayout]);
   // Gruppen-Leiste: Alle / Singles (grupppiert) / ein Button pro Band.
   const [activeGroup, setActiveGroup] = useState<string | null>(null);
   const allBandsInfo = useMemo(() => computeBands(todosForLayout), [todosForLayout]);
@@ -352,11 +361,14 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
       id: b.id,
       type: 'band',
       className: inGroup(b.id) ? 'group-focus' : undefined,
-      position: { x: b.x, y: b.y },
+      position: effectiveManual[b.id] ?? { x: b.x, y: b.y },
       width: b.width,
       height: b.height,
       zIndex: 0,
-      draggable: false,
+      // drag:band — Band per Drag am Titel (Label) verschieben; die
+      // Child-Todos folgen als React-Flow-Children automatisch mit.
+      draggable,
+      dragHandle: '.todo-band-label',
       selectable: false,
       data: { name: b.name, color: bandColor(b.id, theme), count: b.members.length, tags: b.tags, onToggleCollapse: () => toggleCollapse(b.id) },
     }));
@@ -378,11 +390,14 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
       id: b.id,
       type: 'blackbox',
       className: inGroup(b.id) ? 'group-focus' : undefined,
-      position: { x: b.x, y: b.y },
+      position: effectiveManual[b.id] ?? { x: b.x, y: b.y },
       width: 180,
       height: 72,
       zIndex: 1,
-      draggable: false,
+      // drag:band — eingeklappte Baender (Blackboxen) ebenfalls verschiebbar.
+      draggable,
+      dragHandle: '.todo-blackbox',
+      selectable: false,
       data: {
         title: b.title,
         tags: b.tags,
@@ -505,7 +520,11 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
       const n = layoutNodes.find((nd) => nd.id === id);
       const parent = n?.parentId ? layoutBands.find((b) => b.id === n.parentId) : undefined;
       const p = effectiveManual[id] ?? n?.position ?? blackboxes.find((b) => b.id === id) ?? { x: 0, y: 0 };
-      return { x: p.x + (parent?.x ?? 0), y: p.y + (parent?.y ?? 0) };
+      // Manuell verschobener Band-Container: der Parent-Offset muss die
+      // manuelle Position nutzen, sonst routet Live-Kanten an Band-Kindern
+      // um den alten ELK-Offset versetzt.
+      const parentPos = parent ? effectiveManual[parent.id] ?? parent : undefined;
+      return { x: p.x + (parentPos?.x ?? 0), y: p.y + (parentPos?.y ?? 0) };
     };
     // Jedem Edge einen eigenen Handle zuweisen (in-/out-Index pro Knoten)
     const outIdx: Record<string, number> = {};
@@ -539,21 +558,40 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
       allBoxes.set(n.id, { x1: p.x, y1: p.y, x2: p.x + NODE_WIDTH, y2: p.y + NODE_HEIGHT });
     }
     for (const b of blackboxes) {
-      allBoxes.set(b.id, { x1: b.x, y1: b.y, x2: b.x + NODE_WIDTH, y2: b.y + NODE_HEIGHT });
+      const p = effectiveManual[b.id] ?? b;
+      allBoxes.set(b.id, { x1: p.x, y1: p.y, x2: p.x + NODE_WIDTH, y2: p.y + NODE_HEIGHT });
     }
 
-    // Manuell verschobene Nodes sind neue Hindernisse fuer ALLE ELK-Routen.
-    // Live-Routing noetig bei: Endpoint manuell verschoben, ELK-Pfad kreuzt
-    // eine verschobene Box, oder kein ELK-Pfad vorhanden (zyklische Kanten).
-    const movedBoxes = Object.keys(effectiveManual)
-      .map((id) => allBoxes.get(id))
-      .filter((b): b is RouteBox => Boolean(b));
-    const needsLive = (e: (typeof mapped)[number]): boolean => {
-      if (effectiveManual[e.source] || effectiveManual[e.target]) return true;
+    // Live-Routing: Wenn eine Kante live ist (Endpoint moved oder ELK-Pfad
+    // kreuzt moved Box), werden ALLE Kanten mit derselben Source ODER dem
+    // selben Target mitgeroutet ("Handle-Familie"). Grund: Live- und ELK-
+    // Routen weisen Start-Handles unabhaengig zu — eine einzelne live Kante
+    // kann sonst exakt auf dem ELK-Start einer Nicht-live-Kante am selben
+    // Node landen (kollineare Ueberlappung, z. B. an Blackboxen).
+    const movedBandIds = new Set(
+      Object.keys(effectiveManual).filter((id) => id.startsWith('band:')),
+    );
+    const movedBoxes = [
+      ...Object.keys(effectiveManual).map((id) => allBoxes.get(id)),
+      ...layoutNodes
+        .filter((n) => n.parentId && movedBandIds.has(n.parentId))
+        .map((n) => allBoxes.get(n.id)),
+    ].filter((b): b is RouteBox => Boolean(b));
+    const isMovedAbs = (id: string): boolean => {
+      if (effectiveManual[id]) return true;
+      const n = layoutNodes.find((nd) => nd.id === id);
+      return Boolean(n?.parentId && movedBandIds.has(n.parentId));
+    };
+    const needsLiveInitial = (e: (typeof mapped)[number]): boolean => {
+      if (isMovedAbs(e.source) || isMovedAbs(e.target)) return true;
       const pts = (e.data as TodoEdgeData).points as FlowPoint[] | undefined;
-      if (!pts || pts.length < 2) return true;
+      if (!pts || pts.length < 2) return true; // zyklische Kanten: keine ELK-Punkte
       return movedBoxes.some((b) => pathHitsObstacles(pts, [b]));
     };
+    const liveSources = new Set(mapped.filter(needsLiveInitial).map((e) => e.source));
+    const liveTargets = new Set(mapped.filter(needsLiveInitial).map((e) => e.target));
+    const needsLive = (e: (typeof mapped)[number]): boolean =>
+      needsLiveInitial(e) || liveSources.has(e.source) || liveTargets.has(e.target);
     const liveEdges = mapped.filter(needsLive);
     const liveIds = new Set(liveEdges.map((e) => e.id));
 
@@ -585,10 +623,18 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
       const tp = posOf(e.target);
       const s = { x: sp.x + NODE_WIDTH, y: sp.y + ((oi + 1) / ((outCountOf[e.source] ?? 1) + 1)) * NODE_HEIGHT };
       const t = { x: tp.x, y: tp.y + ((ii + 1) / ((inCountOf[e.target] ?? 1) + 1)) * NODE_HEIGHT };
+      // Source/Ziel-Boxen werden separat als sBox/tBox uebergeben (exakte
+      // Geometrie mit Ausnahmen fuer Strichstart/Pfeilspitze) und sind hier
+      // ausgenommen, damit die Ausnahme nicht durch die Standardpruefung
+      // blockiert wird.
       const obstacles = [...allBoxes.entries()]
         .filter(([id]) => id !== e.source && id !== e.target)
         .map(([, b]) => b);
-      const pts = routeLive({ s, t, obstacles, taken });
+      const pts = routeLive({
+        s, t, obstacles, taken,
+        sBox: allBoxes.get(e.source),
+        tBox: allBoxes.get(e.target),
+      });
       edgePts.set(e.id, { pts, cyclic: Boolean((e.data as TodoEdgeData).cyclic) });
       taken.push(pts);
     }

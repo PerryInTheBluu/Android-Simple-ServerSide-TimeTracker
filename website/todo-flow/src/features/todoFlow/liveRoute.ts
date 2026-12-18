@@ -24,6 +24,17 @@ const TAKEN_PENALTY = 100000; // hart: Ueberlappung mit fremder Kante vermeiden
 // Liang-Barsky: Segment trifft die (um EPS verkleinerte) Box?
 export function segHitsBox(x1: number, y1: number, x2: number, y2: number, b: RouteBox): boolean {
   const r = { x1: b.x1 + EPS, y1: b.y1 + EPS, x2: b.x2 - EPS, y2: b.y2 - EPS };
+  return segHitsRect(x1, y1, x2, y2, r);
+}
+
+// Exakte Box: Randberuehrung zaehlt als Treffer (keine EPS-Verkleinerung).
+// Fuer Source/Ziel-Boxen: Randlaeufe sind verboten, nur Strichstart und
+// Pfeilspitze (horizontale Segmente) sind Ausnahmen.
+function segHitsBoxExact(x1: number, y1: number, x2: number, y2: number, b: RouteBox): boolean {
+  return segHitsRect(x1, y1, x2, y2, b);
+}
+
+function segHitsRect(x1: number, y1: number, x2: number, y2: number, r: RouteBox): boolean {
   const dx = x2 - x1, dy = y2 - y1;
   let t0 = 0, t1 = 1;
   const p = [-dx, dx, -dy, dy], q = [x1 - r.x1, r.x2 - x1, y1 - r.y1, r.y2 - y1];
@@ -76,12 +87,14 @@ export interface LiveRouteInput {
   t: FlowPoint; // absolutes Ziel (linker Handle des Targets)
   obstacles: RouteBox[]; // alle anderen Boxen (absolut), Source/Ziel ausgenommen
   taken: FlowPoint[][]; // pts bereits gerouteter Kanten (Ueberlappungsvermeidung)
+  sBox?: RouteBox; // Source-Box (exakt): Randlaeufe verboten, außer Start-Segment
+  tBox?: RouteBox; // Ziel-Box (exakt): Randlaeufe verboten, außer Ziel-Segment
 }
 
 // Richtung: 0=Start, 1=right, 2=left, 3=up, 4=down (SVG y-down)
 const DIRS: [number, number][] = [[0, 0], [1, 0], [-1, 0], [0, -1], [0, 1]];
 
-export function routeLive({ s, t, obstacles, taken }: LiveRouteInput): FlowPoint[] {
+export function routeLive({ s, t, obstacles, taken, sBox, tBox }: LiveRouteInput): FlowPoint[] {
   // Tracks: Start/Ziel sowie Luecken vor/hinter jeder Hindernis-Box.
   // zusaetzlich links vom Source und rechts vom Target (Erlaubte approaches,
   // die Source/Ziel-Box selbst duerfen Kanten kreuzen — der Checker nimmt
@@ -100,6 +113,19 @@ export function routeLive({ s, t, obstacles, taken }: LiveRouteInput): FlowPoint
   const xIndex = new Map(xs.map((v, i) => [v, i]));
   const yIndex = new Map(ys.map((v, i) => [v, i]));
 
+  const six = xIndex.get(s.x)!, siy = yIndex.get(s.y)!;
+  const tixT = xIndex.get(t.x)!; // Target-x-Track (fuer Ziel-Segment-Erkennung)
+  const tiy = yIndex.get(t.y)!;
+  // Source/Ziel-Boxen mit EXAKTER Geometrie (Rand = Treffer): Randlaeufe
+  // entlang Source/Ziel sind verboten. Einzige Ausnahmen:
+  //  - Start-Segment: horizontal von s nach rechts (Strichstart)
+  //  - Ziel-Segment: horizontal in t.x muendend (Pfeilspitze)
+  const blockedByEndBox = (x1: number, y1: number, x2: number, y2: number, ix: number, iy: number, horizontal: boolean): boolean => {
+    if (sBox && !(horizontal && ix === six && iy === siy) && segHitsBoxExact(x1, y1, x2, y2, sBox)) return true;
+    if (tBox && !(horizontal && ix + 1 === tixT && iy === tiy) && segHitsBoxExact(x1, y1, x2, y2, tBox)) return true;
+    return false;
+  };
+
   // Segment-Freigabe und Taken-Penalty pro Graph-Kante vorrechnen.
   const clearH: boolean[][] = [], penH: number[][] = [];
   const clearV: boolean[][] = [], penV: number[][] = [];
@@ -109,19 +135,28 @@ export function routeLive({ s, t, obstacles, taken }: LiveRouteInput): FlowPoint
       const a = { x: xs[ix], y: ys[iy] };
       if (ix + 1 < nx) {
         const b = { x: xs[ix + 1], y: ys[iy] };
-        clearH[ix][iy] = obstacles.every((o) => !segHitsBox(a.x, a.y, b.x, b.y, o));
+        // Exakte Geometrie für ALLE Boxen: die Regeln verbieten jeden
+        // Box-Kontakt außer punktuell am Strichstart/Pfeilspitze — auch
+        // seitliches Anliegen an normalen Boxen ist ein Verstoß.
+        clearH[ix][iy] = obstacles.every((o) => !segHitsBoxExact(a.x, a.y, b.x, b.y, o))
+          && !blockedByEndBox(a.x, a.y, b.x, b.y, ix, iy, true);
         penH[ix][iy] = overlapsTaken(a, b, taken) ? TAKEN_PENALTY : 0;
       }
       if (iy + 1 < ny) {
         const b = { x: xs[ix], y: ys[iy + 1] };
-        clearV[ix][iy] = obstacles.every((o) => !segHitsBox(a.x, a.y, b.x, b.y, o));
+        clearV[ix][iy] = obstacles.every((o) => !segHitsBoxExact(a.x, a.y, b.x, b.y, o))
+          && !blockedByEndBox(a.x, a.y, b.x, b.y, ix, iy, false);
         penV[ix][iy] = overlapsTaken(a, b, taken) ? TAKEN_PENALTY : 0;
       }
     }
   }
 
-  const six = xIndex.get(s.x)!, siy = yIndex.get(s.y)!;
-  const tix = xIndex.get(t.x)!, tiy = yIndex.get(t.y)!;
+  // Target-Approach: Der linke Handle wird horizontal VON LINKS angeflogen.
+  // Goal-Zelle ist einen GAP links vom Target (dort liegt ein Track, weil
+  // die Target-Box in obstacles ist). Sonst wuerde Dijkstra auf x=t.x
+  // vertikal ENTLANG DES BOXRANDS zum Handle-Y laufen.
+  const goalX = t.x - GAP;
+  const tix = xIndex.get(goalX) ?? tixT;
   // Zustand: ((ix * ny) + iy) * 5 + dir
   const stateId = (ix: number, iy: number, dir: number) => (ix * ny + iy) * 5 + dir;
   const dist = new Map<number, number>();
@@ -169,8 +204,17 @@ export function routeLive({ s, t, obstacles, taken }: LiveRouteInput): FlowPoint
     const cell = (id - dir) / 5;
     const iy = cell % ny;
     const ix = (cell - iy) / ny;
-    if (ix === tix && iy === tiy) { goal = id; break; }
+    // Goal nur bei horizontaler Ankunft VON LINKS akzeptieren (dir=1).
+    // Sonst darf Dijkstra auf x=t.x vertikal ENTLANG DES TARGET-RANDS
+    // laufen (für routeLive "clear" wegen EPS-Verkleinerung, aber
+    // Regelverletzung) — taken-Penalty auf dem goalX-Track verschärft das.
+    if (ix === tix && iy === tiy && dir === 1) { goal = id; break; }
     for (let nd = 1; nd <= 4; nd++) {
+      // Strichstart: nur horizontal nach RECHTS verlassen (rechter Handle).
+      // Sonst wuerde Segment 0 die Source-Box von links/oben/unten beruehren.
+      // Source/Ziel-Boxen sind beim Aufruf zusaetzlich in obstacles — damit
+      // ist auch jede Rueckkehr durch sie blockiert.
+      if (dir === 0 && nd !== 1) continue;
       const [dx, dy] = DIRS[nd];
       const nix = ix + dx, niy = iy + dy;
       if (nix < 0 || nix >= nx || niy < 0 || niy >= ny) continue;
@@ -216,6 +260,9 @@ export function routeLive({ s, t, obstacles, taken }: LiveRouteInput): FlowPoint
     cells.unshift([ix, iy]);
   }
   const raw = cells.map(([ix, iy]) => ({ x: xs[ix], y: ys[iy] }));
+  // Letztes Segment horizontal in den linken Handle (Target-Approach).
+  const lastRaw = raw[raw.length - 1];
+  if (lastRaw.x !== t.x || lastRaw.y !== t.y) raw.push({ x: t.x, y: t.y });
   const pts: FlowPoint[] = [raw[0]];
   for (let i = 1; i < raw.length - 1; i++) {
     const a = pts[pts.length - 1], b = raw[i], c = raw[i + 1];

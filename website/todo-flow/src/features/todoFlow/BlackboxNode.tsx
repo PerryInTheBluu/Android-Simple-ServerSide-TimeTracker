@@ -50,7 +50,7 @@ function BlackboxNode({ id, data }: NodeProps) {
       {d.showId && <div className="todo-node-id">#{id}</div>}
       {d.onToggleExpand && (
         <button
-          className="todo-blackbox-expand"
+          className="nodrag todo-blackbox-expand"
           title="Band ausklappen"
           onClick={(e) => {
             e.stopPropagation();
