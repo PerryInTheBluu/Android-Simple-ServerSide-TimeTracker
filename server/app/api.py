@@ -1355,6 +1355,35 @@ def get_current_timer(db: Session = Depends(get_db), user_id: str = Depends(requ
     }
 
 
+@api_router.get("/app-settings/prefs")
+def get_app_settings_prefs(
+    db: Session = Depends(get_db),
+    user_id: str = Depends(require_user),
+):
+    row = (
+        db.query(SyncAppConfig)
+        .filter(
+            SyncAppConfig.user_id == user_id,
+            SyncAppConfig.entity_type == "app_settings",
+            SyncAppConfig.id == "default",
+            SyncAppConfig.deleted_at.is_(None),
+        )
+        .first()
+    )
+    prefs: dict[str, Any] = {}
+    updated_at = None
+    if row is not None and row.data:
+        try:
+            payload = json.loads(row.data)
+            loaded = payload.get("prefs")
+            if isinstance(loaded, dict):
+                prefs = loaded
+        except Exception:
+            prefs = {}
+        updated_at = iso(row.updated_at)
+    return {"prefs": prefs, "updated_at": updated_at}
+
+
 class AppSettingsPrefsPatch(BaseModel):
     prefs: dict[str, Any] = Field(default_factory=dict)
 

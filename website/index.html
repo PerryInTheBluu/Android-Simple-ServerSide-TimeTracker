@@ -450,6 +450,27 @@ tr:last-child td { border-bottom: 0; }
         <div id="activityTiles" class="tilesGridCompact">
           <div class="muted small" style="padding:10px 0">Token eingeben und „↻“ klicken.</div>
         </div>
+
+        <!-- Pomodoro-Steuerung fuer das Desktop-Overlay (nur wenn Uni-Kacheln sichtbar) -->
+        <div id="pomodoroCard" class="hide" style="margin-top:12px;border-top:1px solid var(--line);padding-top:10px">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px">
+            <h3 style="margin:0;font-size:13px;font-weight:600">Pomodoro (Overlay)</h3>
+            <span id="pomodoroLiveStatus" class="small muted"></span>
+          </div>
+          <div style="display:flex;align-items:center;flex-wrap:wrap;gap:10px;font-size:12px">
+            <label style="display:flex;align-items:center;gap:4px">Phase (Min. ab Start, 0=aus)
+              <input type="number" id="pomodoroMinutesInput" min="0" max="240" step="1" style="width:64px;padding:4px 6px;font-size:12px">
+            </label>
+            <label style="display:flex;align-items:center;gap:4px"><input type="checkbox" id="pomodoroShowRowInput"> Restzeit als Overlay-Zeile</label>
+            <label style="display:flex;align-items:center;gap:4px">Countdown (Min., 0=aus)
+              <input type="number" id="pomodoroCountdownInput" min="0" max="240" step="1" style="width:64px;padding:4px 6px;font-size:12px">
+            </label>
+            <label style="display:flex;align-items:center;gap:4px"><input type="checkbox" id="pomodoroAlarmInput"> Weckton</label>
+            <button type="button" class="offsetBtn" onclick="savePomodoroPrefs()">Speichern</button>
+            <span id="pomodoroSaveStatus" class="small muted"></span>
+          </div>
+          <div class="small muted" style="margin-top:6px">Steuert Pomodoro/Countdown und Weckton des Desktop-Overlays (Blinken beim Ablauf ist immer an). Werte werden als Server-Prefs gespeichert.</div>
+        </div>
       </div>
     </div>
   </div>
@@ -1642,6 +1663,7 @@ function renderActivityTiles(activities) {
 
   const useSplit = shouldUseSplitTileTabs(tabInfo.hasUni);
   LAST_TILE_SPLIT_MODE = useSplit;
+  updatePomodoroSectionVisibility(tabInfo, useSplit);
 
   const tabsBar = $("tileTabsBar");
   const tabMain = $("tileTabMain");
@@ -2384,6 +2406,7 @@ function updateTimerClock() {
     const tileClock = $("tileLiveClock_" + actId);
     if (tileClock) tileClock.textContent = formatted;
   }
+  updatePomodoroLiveStatus();
 }
 
 function populateTimerActivities(activities) {
@@ -2481,6 +2504,121 @@ function getSyncedShowCommentInput() {
   const row = DATA.app_settings.find((s) => s && !s.deleted_at && s.id === "default");
   if (!row || !row.prefs || typeof row.prefs !== "object") return null;
   return typeof row.prefs.showCommentInput === "boolean" ? row.prefs.showCommentInput : null;
+}
+
+// Pomodoro/Countdown-Einstellungen des Desktop-Overlays werden als
+// Server-Prefs (app_settings) gepflegt: Dashboard ist die Steuerzentrale,
+// das Overlay laedt die Werte per GET /api/app-settings/prefs.
+const POMODORO_PREF_DEFAULTS = { pomodoro_minutes: 25, show_pomodoro: false, countdown_minutes: 0, alarm_sound: false };
+let POMODORO_SECTION_VISIBLE = false;
+
+function getPomodoroPrefs() {
+  const prefs = Object.assign({}, POMODORO_PREF_DEFAULTS);
+  if (DATA && Array.isArray(DATA.app_settings)) {
+    const row = DATA.app_settings.find((s) => s && !s.deleted_at && s.id === "default");
+    if (row && row.prefs && typeof row.prefs === "object") {
+      for (const k of Object.keys(POMODORO_PREF_DEFAULTS)) {
+        const v = row.prefs[k];
+        if (v !== undefined && v !== null) prefs[k] = v;
+      }
+    }
+  }
+  prefs.pomodoro_minutes = Math.max(0, Math.min(240, parseInt(prefs.pomodoro_minutes, 10) || 0));
+  prefs.countdown_minutes = Math.max(0, Math.min(240, parseInt(prefs.countdown_minutes, 10) || 0));
+  prefs.show_pomodoro = !!prefs.show_pomodoro;
+  prefs.alarm_sound = !!prefs.alarm_sound;
+  return prefs;
+}
+
+function fillPomodoroControls() {
+  const prefs = getPomodoroPrefs();
+  const min = $("pomodoroMinutesInput");
+  if (min) min.value = prefs.pomodoro_minutes;
+  const cd = $("pomodoroCountdownInput");
+  if (cd) cd.value = prefs.countdown_minutes;
+  const row = $("pomodoroShowRowInput");
+  if (row) row.checked = prefs.show_pomodoro;
+  const alarm = $("pomodoroAlarmInput");
+  if (alarm) alarm.checked = prefs.alarm_sound;
+}
+
+async function savePomodoroPrefs() {
+  const minEl = $("pomodoroMinutesInput");
+  const cdEl = $("pomodoroCountdownInput");
+  const rowEl = $("pomodoroShowRowInput");
+  const alarmEl = $("pomodoroAlarmInput");
+  const prefs = {
+    pomodoro_minutes: Math.max(0, Math.min(240, parseInt(minEl && minEl.value, 10) || 0)),
+    countdown_minutes: Math.max(0, Math.min(240, parseInt(cdEl && cdEl.value, 10) || 0)),
+    show_pomodoro: !!(rowEl && rowEl.checked),
+    alarm_sound: !!(alarmEl && alarmEl.checked),
+  };
+  // Lokalen DATA-Stand sofort nachfuehren (Muster wie onTrackingNotesToggleChange).
+  if (DATA) {
+    if (!Array.isArray(DATA.app_settings)) DATA.app_settings = [];
+    let row = DATA.app_settings.find((s) => s && !s.deleted_at && s.id === "default");
+    if (!row) {
+      row = { id: "default", prefs: {} };
+      DATA.app_settings.push(row);
+    }
+    if (!row.prefs || typeof row.prefs !== "object") row.prefs = {};
+    Object.assign(row.prefs, prefs);
+  }
+  const status = $("pomodoroSaveStatus");
+  const token = $("token") ? $("token").value.trim() : "";
+  if (token && typeof fetch === "function") {
+    try {
+      const resp = await fetch("/api/app-settings/prefs", {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + token,
+        },
+        body: JSON.stringify({ prefs: prefs }),
+      });
+      if (status) status.textContent = resp.ok ? "Gespeichert — das Overlay uebernimmt die Werte." : "Fehler: HTTP " + resp.status;
+    } catch (e) {
+      if (status) status.textContent = "Speichern fehlgeschlagen.";
+    }
+  } else if (status) {
+    status.textContent = "Nur lokal uebernommen (Token fehlt).";
+  }
+  updatePomodoroLiveStatus();
+}
+
+function updatePomodoroLiveStatus() {
+  const el = $("pomodoroLiveStatus");
+  if (!el) return;
+  if (!CURRENT_TIMER || !CURRENT_TIMER.running || !CURRENT_TIMER.entry) {
+    el.textContent = "";
+    return;
+  }
+  const prefs = getPomodoroPrefs();
+  const startedAt = new Date(CURRENT_TIMER.entry.started_at).getTime();
+  const elapsed = Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
+  const parts = [];
+  if (prefs.pomodoro_minutes > 0) {
+    const remaining = prefs.pomodoro_minutes * 60 - elapsed;
+    parts.push(remaining > 0 ? "Pomodoro restlich " + formatElapsedSeconds(remaining) : "Pomodoro abgelaufen");
+  }
+  if (prefs.countdown_minutes > 0) {
+    const remaining = prefs.countdown_minutes * 60 - elapsed;
+    parts.push(remaining > 0 ? "Countdown restlich " + formatElapsedSeconds(remaining) : "Countdown abgelaufen");
+  }
+  el.textContent = parts.join(" · ");
+}
+
+// Section nur zeigen, wenn die Uni-Kacheln sichtbar sind: im Uni-Tab
+// (schmale Karte) oder in der Split-Ansicht (breite Karte, Uni-Gruppe immer da).
+function updatePomodoroSectionVisibility(tabInfo, useSplit) {
+  const card = $("pomodoroCard");
+  if (!card || !card.classList) return;
+  const uniVisible = !!(tabInfo && tabInfo.hasUni) && (useSplit || tabInfo.tab === "uni");
+  if (uniVisible) card.classList.remove("hide");
+  else card.classList.add("hide");
+  if (uniVisible && !POMODORO_SECTION_VISIBLE) fillPomodoroControls();
+  POMODORO_SECTION_VISIBLE = uniVisible;
+  updatePomodoroLiveStatus();
 }
 
 function isTrackingNotesEnabled() {
