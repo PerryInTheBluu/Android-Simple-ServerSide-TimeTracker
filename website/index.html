@@ -451,26 +451,7 @@ tr:last-child td { border-bottom: 0; }
           <div class="muted small" style="padding:10px 0">Token eingeben und „↻“ klicken.</div>
         </div>
 
-        <!-- Pomodoro-Steuerung fuer das Desktop-Overlay (nur wenn Uni-Kacheln sichtbar) -->
-        <div id="pomodoroCard" class="hide" style="margin-top:12px;border-top:1px solid var(--line);padding-top:10px">
-          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px">
-            <h3 style="margin:0;font-size:13px;font-weight:600">Pomodoro (Overlay)</h3>
-            <span id="pomodoroLiveStatus" class="small muted"></span>
-          </div>
-          <div style="display:flex;align-items:center;flex-wrap:wrap;gap:10px;font-size:12px">
-            <label style="display:flex;align-items:center;gap:4px">Phase (Min. ab Start, 0=aus)
-              <input type="number" id="pomodoroMinutesInput" min="0" max="240" step="1" style="width:64px;padding:4px 6px;font-size:12px">
-            </label>
-            <label style="display:flex;align-items:center;gap:4px"><input type="checkbox" id="pomodoroShowRowInput"> Restzeit als Overlay-Zeile</label>
-            <label style="display:flex;align-items:center;gap:4px">Countdown (Min., 0=aus)
-              <input type="number" id="pomodoroCountdownInput" min="0" max="240" step="1" style="width:64px;padding:4px 6px;font-size:12px">
-            </label>
-            <label style="display:flex;align-items:center;gap:4px"><input type="checkbox" id="pomodoroAlarmInput"> Weckton</label>
-            <button type="button" class="offsetBtn" onclick="savePomodoroPrefs()">Speichern</button>
-            <span id="pomodoroSaveStatus" class="small muted"></span>
-          </div>
-          <div class="small muted" style="margin-top:6px">Steuert Pomodoro/Countdown und Weckton des Desktop-Overlays (Blinken beim Ablauf ist immer an). Werte werden als Server-Prefs gespeichert.</div>
-        </div>
+        <!-- Pomodoro-Card wird dynamisch in renderTileItems (Split-View) eingefügt -->
       </div>
     </div>
   </div>
@@ -1651,6 +1632,61 @@ function renderTileItemsHtml(sorted, currentActId, todayTracked) {
   return html;
 }
 
+function getPomodoroCardHtml() {
+  const icon = (path) => '<svg class="monoIcon" viewBox="0 0 24 24" style="width:14px;height:14px;vertical-align:middle"><path d="' + path + '"/></svg>';
+  const ICONS = {
+    timer: 'M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm0 18a8 8 0 1 1 8-8 8 8 0 0 1-8 8zm.5-13H11v6l5.25 3.15.75-1.23-4.5-2.67z',
+    pause: 'M6 19h4V5H6v14zm8-14v14h4V5h-4z',
+    play: 'M8 5v14l11-7z',
+    stop: 'M6 6h12v12H6z',
+    eye: 'M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z',
+    bell: 'M12 22c1.1 0 2-.9 2-2h-4a2 2 0 0 0 2 2zm6-6v-5c0-3.07-1.64-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z',
+    save: 'M17 3H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V7l-4-4zm-5 16c-1.66 0-3-1.34-3-3s1.34-3 3-3 3 1.34 3 3-1.34 3-3 3zm3-10H5V5h10v4z',
+    chevronDown: 'M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6 1.41-1.41z',
+    chevronRight: 'M8.59 16.59L13.17 12 8.59 7.41 10 6l6 6-6 6-1.41-1.41z',
+  };
+  const collapsed = localStorage.getItem('tt_pomodoro_collapsed') === '1';
+  const chevron = collapsed ? ICONS.chevronRight : ICONS.chevronDown;
+  return '<div id="pomodoroCard" class="hide" style="margin-top:12px;border-top:1px solid var(--line);padding-top:10px">' +
+    '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:' + (collapsed ? '0' : '8px') + '">' +
+    '<h3 style="margin:0;font-size:13px;font-weight:600;display:flex;align-items:center;gap:6px;cursor:pointer" onclick="togglePomodoroCollapse()" title="' + (collapsed ? 'Aufklappen' : 'Einklappen') + '">' +
+    '<span style="display:inline-flex;transition:transform 0.15s">' + '<svg class="monoIcon" viewBox="0 0 24 24" style="width:14px;height:14px;' + (collapsed ? '' : 'transform:rotate(90deg);') + '"><path d="' + ICONS.chevronRight + '"/></svg></span>' +
+    icon(ICONS.timer) + ' Pomodoro</h3>' +
+    '<div style="display:flex;align-items:center;gap:8px">' +
+    '<span id="pomodoroLiveStatus" class="small muted"></span>' +
+    '<button type="button" id="pomodoroPauseBtn" class="offsetBtn" onclick="togglePomodoroPause()" title="Pomodoro pausieren/fortsetzen" style="padding:4px 8px">' + icon(ICONS.pause) + '</button>' +
+    '</div>' +
+    '</div>' +
+    '<div id="pomodoroCardBody" style="display:' + (collapsed ? 'none' : 'block') + '">' +
+    '<div style="display:flex;align-items:center;flex-wrap:wrap;gap:10px;font-size:12px">' +
+    '<label style="display:flex;align-items:center;gap:4px" title="Phase-Dauer in Minuten (0=aus)">' + icon(ICONS.timer) +
+    '<input type="number" id="pomodoroMinutesInput" min="0" max="240" step="1" style="width:56px;padding:4px 6px;font-size:12px">' +
+    '</label> ' +
+    '<label style="display:flex;align-items:center;gap:4px" title="Restzeit als Overlay-Zeile anzeigen">' +
+    '<input type="checkbox" id="pomodoroShowRowInput" style="accent-color:var(--accent)"> ' + icon(ICONS.eye) +
+    '</label> ' +
+    '<label style="display:flex;align-items:center;gap:4px" title="Countdown in Minuten (0=aus)">' + icon(ICONS.timer) +
+    '<input type="number" id="pomodoroCountdownInput" min="0" max="240" step="1" style="width:56px;padding:4px 6px;font-size:12px">' +
+    '</label> ' +
+    '<label style="display:flex;align-items:center;gap:4px" title="Weckton beim Ablauf">' +
+    '<input type="checkbox" id="pomodoroAlarmInput" style="accent-color:var(--accent)"> ' + icon(ICONS.bell) +
+    '</label> ' +
+    '<button type="button" class="offsetBtn" onclick="savePomodoroPrefs()" title="Einstellungen speichern" style="padding:4px 8px">' + icon(ICONS.save) + '</button>' +
+    '<span id="pomodoroSaveStatus" class="small muted"></span>' +
+    '</div>' +
+    '</div>' +
+    '</div>';
+}
+
+function togglePomodoroCollapse() {
+  const collapsed = localStorage.getItem('tt_pomodoro_collapsed') === '1';
+  localStorage.setItem('tt_pomodoro_collapsed', collapsed ? '0' : '1');
+  // Card neu rendern durch Re-Render der Activity Tiles
+  if (typeof renderActivityTiles === 'function' && DATA) {
+    renderActivityTiles();
+  }
+}
+
 function renderActivityTiles(activities) {
   syncTileSortControls();
   const container = $("activityTiles");
@@ -1716,7 +1752,10 @@ function renderActivityTiles(activities) {
       "<div class=\"tileGroupPane\" data-tile-group=\"uni\">" +
       "<div class=\"tileGroupHeader\"><span>Uni</span>" + uniDot + "</div>" +
       "<div class=\"tilesGridCompact\">" + uniHtml + "</div>" +
+      getPomodoroCardHtml() +
       "</div>";
+    // Pomodoro-Card nach dem Einfügen initialisieren
+    updatePomodoroSectionVisibility(tabInfo, useSplit);
     return;
   }
 
@@ -2509,7 +2548,7 @@ function getSyncedShowCommentInput() {
 // Pomodoro/Countdown-Einstellungen des Desktop-Overlays werden als
 // Server-Prefs (app_settings) gepflegt: Dashboard ist die Steuerzentrale,
 // das Overlay laedt die Werte per GET /api/app-settings/prefs.
-const POMODORO_PREF_DEFAULTS = { pomodoro_minutes: 25, show_pomodoro: false, countdown_minutes: 0, alarm_sound: false };
+const POMODORO_PREF_DEFAULTS = { pomodoro_minutes: 25, show_pomodoro: false, countdown_minutes: 0, alarm_sound: false, pomodoro_paused: false };
 let POMODORO_SECTION_VISIBLE = false;
 
 function getPomodoroPrefs() {
@@ -2527,6 +2566,7 @@ function getPomodoroPrefs() {
   prefs.countdown_minutes = Math.max(0, Math.min(240, parseInt(prefs.countdown_minutes, 10) || 0));
   prefs.show_pomodoro = !!prefs.show_pomodoro;
   prefs.alarm_sound = !!prefs.alarm_sound;
+  prefs.pomodoro_paused = !!prefs.pomodoro_paused;
   return prefs;
 }
 
@@ -2540,6 +2580,15 @@ function fillPomodoroControls() {
   if (row) row.checked = prefs.show_pomodoro;
   const alarm = $("pomodoroAlarmInput");
   if (alarm) alarm.checked = prefs.alarm_sound;
+  // Pause-Button-State setzen
+  const btn = $("pomodoroPauseBtn");
+  if (btn) {
+    const icon = (path) => '<svg class="monoIcon" viewBox="0 0 24 24" style="width:14px;height:14px;vertical-align:middle"><path d="' + path + '"/></svg>';
+    btn.innerHTML = prefs.pomodoro_paused
+      ? icon('M8 5v14l11-7z')  // play
+      : icon('M6 19h4V5H6v14zm8-14v14h4V5h-4z'); // pause
+    btn.title = prefs.pomodoro_paused ? 'Pomodoro fortsetzen' : 'Pomodoro pausieren';
+  }
 }
 
 async function savePomodoroPrefs() {
@@ -2552,6 +2601,7 @@ async function savePomodoroPrefs() {
     countdown_minutes: Math.max(0, Math.min(240, parseInt(cdEl && cdEl.value, 10) || 0)),
     show_pomodoro: !!(rowEl && rowEl.checked),
     alarm_sound: !!(alarmEl && alarmEl.checked),
+    pomodoro_paused: getPomodoroPrefs().pomodoro_paused,
   };
   // Lokalen DATA-Stand sofort nachfuehren (Muster wie onTrackingNotesToggleChange).
   if (DATA) {
@@ -2586,6 +2636,40 @@ async function savePomodoroPrefs() {
   updatePomodoroLiveStatus();
 }
 
+async function togglePomodoroPause() {
+  const prefs = getPomodoroPrefs();
+  prefs.pomodoro_paused = !prefs.pomodoro_paused;
+  // Lokalen DATA-Stand aktualisieren
+  if (DATA) {
+    if (!Array.isArray(DATA.app_settings)) DATA.app_settings = [];
+    let row = DATA.app_settings.find((s) => s && !s.deleted_at && s.id === "default");
+    if (!row) { row = { id: "default", prefs: {} }; DATA.app_settings.push(row); }
+    if (!row.prefs || typeof row.prefs !== "object") row.prefs = {};
+    row.prefs.pomodoro_paused = prefs.pomodoro_paused;
+  }
+  // Server-Update
+  const token = $("token") ? $("token").value.trim() : "";
+  if (token && typeof fetch === "function") {
+    try {
+      await fetch("/api/app-settings/prefs", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+        body: JSON.stringify({ prefs: { pomodoro_paused: prefs.pomodoro_paused } }),
+      });
+    } catch (e) { /* ignore */ }
+  }
+  // Button-Icon aktualisieren
+  const btn = $("pomodoroPauseBtn");
+  if (btn) {
+    const icon = (path) => '<svg class="monoIcon" viewBox="0 0 24 24" style="width:14px;height:14px;vertical-align:middle"><path d="' + path + '"/></svg>';
+    btn.innerHTML = prefs.pomodoro_paused
+      ? icon('M8 5v14l11-7z')  // play
+      : icon('M6 19h4V5H6v14zm8-14v14h4V5h-4z'); // pause
+    btn.title = prefs.pomodoro_paused ? 'Pomodoro fortsetzen' : 'Pomodoro pausieren';
+  }
+  updatePomodoroLiveStatus();
+}
+
 function updatePomodoroLiveStatus() {
   const el = $("pomodoroLiveStatus");
   if (!el) return;
@@ -2594,6 +2678,10 @@ function updatePomodoroLiveStatus() {
     return;
   }
   const prefs = getPomodoroPrefs();
+  if (prefs.pomodoro_paused) {
+    el.textContent = "⏸ Pausiert";
+    return;
+  }
   const startedAt = new Date(CURRENT_TIMER.entry.started_at).getTime();
   const elapsed = Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
   const parts = [];
@@ -4954,7 +5042,10 @@ function startTimerPolling() {
   if (conflictPollInterval) clearInterval(conflictPollInterval);
   fetchCurrentTimer();
   fetchConflicts();
-  timerPollInterval = setInterval(fetchCurrentTimer, 5000);
+  // Autoclose-Modus: schnelleres Polling, damit Activity-Wechsel
+  // innerhalb der Grace-Period erkannt werden (~1s statt 5s).
+  const pollMs = DASHBOARD_AUTOCLOSE ? 1000 : 5000;
+  timerPollInterval = setInterval(fetchCurrentTimer, pollMs);
   conflictPollInterval = setInterval(fetchConflicts, 30000);
 }
 
@@ -6430,7 +6521,21 @@ function loadMoreHistoryDays() {
   renderHistoryAccordion();
 }
 
-$("token").value = localStorage.getItem("tt_token") || "";
+// Token aus URL-Parameter (?token=) oder localStorage laden.
+// Overlay/Addon übergeben das Token per URL, damit der Timer-Poll
+// (und damit Auto-Close) ohne manuelles Token-Eingeben funktioniert.
+(() => {
+  try {
+    const urlToken = new URLSearchParams(window.location.search).get("token");
+    if (urlToken) {
+      localStorage.setItem("tt_token", urlToken);
+      const url = new URL(window.location.href);
+      url.searchParams.delete("token");
+      window.history.replaceState({}, "", url.toString());
+    }
+  } catch (e) {}
+  $("token").value = localStorage.getItem("tt_token") || "";
+})();
 $("load").addEventListener("click", load);
 $("token").addEventListener("keydown", (event) => { if (event.key === "Enter") load(); });
 
