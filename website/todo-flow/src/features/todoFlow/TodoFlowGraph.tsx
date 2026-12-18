@@ -13,6 +13,7 @@ import { computeBands } from './bands';
 import { routeLive, pathHitsObstacles, type RouteBox } from './liveRoute';
 import { layoutTags, desiredTagAnchors } from './tagLayout';
 import { useTheme, markerColor } from './theme';
+import { loadOverlays, saveOverlays } from './persistence';
 
 // nodeTypes/edgeTypes gehören bewusst auf Modulebene, damit React Flow sie
 // nicht bei jedem Rendern als "neu" interpretiert.
@@ -144,11 +145,12 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
   // Graph (added/removed als "source->target") und werden über die Todos gelegt,
   // bevor das Layout berechnet wird. Zyklus-Kanten werden vom Layout wie
   // gehabt als cyclic markiert (rot gestrichelt + Label).
-  const [addedDeps, setAddedDeps] = useState<string[]>([]);
-  const [removedDeps, setRemovedDeps] = useState<ReadonlySet<string>>(new Set());
+  // Roadmap Punkt 8: Overlays werden bei vorhandenem Persistenz-Stand geladen.
+  const [addedDeps, setAddedDeps] = useState<string[]>(() => loadOverlays()?.addedDeps ?? []);
+  const [removedDeps, setRemovedDeps] = useState<ReadonlySet<string>>(() => new Set(loadOverlays()?.removedDeps ?? []));
   // C2: lokal gelöschte Todos — Kanten fallen automatisch weg, da das Layout
   // nur noch die sichtbaren Todos kennt.
-  const [deletedIds, setDeletedIds] = useState<ReadonlySet<string>>(new Set());
+  const [deletedIds, setDeletedIds] = useState<ReadonlySet<string>>(() => new Set(loadOverlays()?.deletedIds ?? []));
   const deleteTodos = useCallback((ids: Iterable<string>) => {
     logAction('delete', { ids: [...ids] });
     setDeletedIds((s) => {
@@ -192,7 +194,7 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
     [todosForLayout, bandOfTodoAll],
   );
   const { nodes: layoutNodes, edges: layoutEdges, bands: layoutBands, blackboxes, collapsed, ready } = useElkLayout(todosForLayout, collapsedIds);
-  const [manualPos, setManualPos] = useState<ManualPos>({});
+  const [manualPos, setManualPos] = useState<ManualPos>(() => loadOverlays()?.manualPos ?? {});
   // Live-Positionen während des Drags (onNodeDrag): getrennt von manualPos,
   // damit die Kanten-Berechnung (teuer) nicht bei jedem Mousemove neu läuft —
   // Kanten folgen erst beim Drag-Stop (effectiveManual), die Kachel selbst
@@ -200,6 +202,31 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
   const [livePos, setLivePos] = useState<ManualPos>({});
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [menuTagInput, setMenuTagInput] = useState('');
+
+  // Roadmap Punkt 8: Overlays bei jeder Aenderung persistieren (Reload-safet).
+  // Das Speichern läuft auch nach __resetOverlays und schreibt den leeren Stand.
+  useEffect(() => {
+    saveOverlays({
+      addedDeps,
+      removedDeps: [...removedDeps],
+      deletedIds: [...deletedIds],
+      manualPos,
+    });
+  }, [addedDeps, removedDeps, deletedIds, manualPos]);
+
+  // Test-Hook der App (__setTodos) und DemoBar-Reset rufen diesen Hook auf,
+  // um einen definierten Stand mit leeren Overlays zu erzwingen.
+  useEffect(() => {
+    const w = window as unknown as { __resetOverlays?: () => void };
+    w.__resetOverlays = () => {
+      setAddedDeps([]);
+      setRemovedDeps(new Set());
+      setDeletedIds(new Set());
+      setManualPos({});
+      setLivePos({});
+    };
+    return () => { delete w.__resetOverlays; };
+  }, []);
 
   // Verwaiste manuelle Positionen (Todo gelöscht) verwerfen.
   const activeIds = useMemo(() => new Set(todosForLayout.map((t) => t.id)), [todosForLayout]);

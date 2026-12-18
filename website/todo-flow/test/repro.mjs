@@ -116,7 +116,22 @@ async function main() {
       for (let seed = 1; seed <= N; seed++) {
         const todos = buildDemoTodos(seed);
         const edges = todos.reduce((s, t) => s + t.deps.length, 0);
-        await exec(`return (${SET_AND_WAIT_SRC})(${JSON.stringify(todos)}, ${DEMO_TODO_COUNT}, ${edges})`);
+        try {
+          await exec(`return (${SET_AND_WAIT_SRC})(${JSON.stringify(todos)}, ${DEMO_TODO_COUNT}, ${edges})`);
+        } catch (e) {
+          // Runner-Robustheit: ein haengender Seed bricht den Lauf nicht ab,
+          // sondern wird mit Diagnose als Failure vermerkt.
+          const diag = await exec(`return JSON.stringify({
+            nodes: document.querySelectorAll(".react-flow__node:not([data-id^='band:'])").length,
+            edges: document.querySelectorAll('.react-flow__edge').length,
+            layoutNonce: window.__layoutNonce || 0,
+            setNonce: window.__setNonce || 0,
+            overlays: localStorage.getItem('todo-flow:overlays'),
+          })`).catch(() => '{}');
+          console.log(`  seed=${seed} WAIT-TIMEOUT: ${e.message} | diag=${diag}`);
+          failures.push({ seed, failures: ['wait-timeout: ' + e.message] });
+          continue;
+        }
         const c = await exec(`return (${CHECK_SRC})(${JSON.stringify({ expectNodes: DEMO_TODO_COUNT, expectEdges: edges })})`);
         if (c.failures.length > 0) {
           failures.push({ seed, failures: c.failures, metrics: c.metrics });

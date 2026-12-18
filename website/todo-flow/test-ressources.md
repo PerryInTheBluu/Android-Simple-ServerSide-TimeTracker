@@ -163,3 +163,23 @@ node test/repro.mjs fuzzdrag 40     # 40 Seeds mit Maus-Drags
 - Bei neuen Check-Regeln Prefilter-Grundlagen beachten: EPS-expanding Boxen
   bei pointOnSeg-Toleranz (Junction-Schleife), exakte Boxen bei segIntersect
   (Kreuzungs-Schleife) — sonst semantische Abweichungen möglich.
+
+## 13. Persistenz (Roadmap Punkt 8, erledigt)
+
+- persistence.ts: Todos im Key 'todo-flow:test-todos' (etabliert, der
+  Firefox-Runner seeded Szenarien darüber), Overlays (addedDeps/removedDeps/
+  deletedIds/manualPos) neu im Key 'todo-flow:overlays'.
+- Demo-/Seed-Hash (#demo=/#seed=) sind Vorschau-Modi ohne Persistenz-Lese
+  und -Schreib; Priorität beim Start: Demo > Seed > Persistenz > Testdaten.
+- __setTodos und DemoBar-Reset rufen window.__resetOverlays (registriert von
+  TodoFlowGraph). Der Reset läuft IM Polling-Tick vor setTodos, damit React
+  batched und kein Zwischen-Layout mit altem todos + leeren Overlays entsteht
+  (verursachte einen fuzz-Wait-Timeout — behoben).
+- Firefox-Runner: load() leert 'todo-flow:overlays' vor dem Navigate, damit
+  Overlays des Vortests nicht ins neue Szenario wandern.
+- P1-Tests in run.mjs: Chromium voller Roundtrip (Edge-Klick + ×-Button +
+  echtes Drag -> Reload -> Stand inkl. manueller Position); Firefox Lade-Pfad
+  (Overlays via localStorage geseedet — Marionette-UI-Actions kommen nicht
+  reliably in React an).
+- repro.mjs fuzz: WAIT-TIMEOUT wird jetzt mit Diagnose (nodes/edges/Nonces/
+  Overlays) als Failure vermerkt statt den ganzen Lauf abzubrechen.

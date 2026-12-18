@@ -587,6 +587,75 @@ async function runChromium() {
   // Zurueck auf Dark (Standard), damit der Rest der Suite unveraendert bleibt.
   await clickTheme();
   await new Promise((r) => setTimeout(r, 300));
+  // P1 Persistenz (Roadmap Punkt 8): Reload erhält todos, dep-Entfernung,
+  // Todo-Löschung und manuelle Position. Ablauf: definierten Stand laden,
+  // drei UI-Aktionen ausführen (Edge-Klick, ×-Button, echtes Drag), Reload,
+  // und prüfen, dass der geänderte Stand wiederhergestellt wird.
+  await page.evaluate('localStorage.clear()');
+  await page.goto(BASE, { waitUntil: 'networkidle0', timeout: 60000 });
+  await page.waitForSelector('.react-flow__node', { timeout: 30000 });
+  await wrappedExec(`window.__setV2(true); return 1`);
+  await new Promise((r) => setTimeout(r, 400));
+  await load(SCENARIOS.base.todos, 5, 3);
+  // Aktion 1: dep a->b entfernen (Edge-Klick, wie D6c)
+  const p1edgeClick = await wrappedExec(`return (() => {
+    const g = document.querySelector('.react-flow__edge[data-id="a->b"]');
+    if (!g) return 'no-edge';
+    g.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    return 'ok';
+  })()`);
+  await new Promise((r) => setTimeout(r, 600));
+  // Aktion 2: Todo e löschen (×-Button, wie D7a)
+  const p1delClick = await wrappedExec(`return (() => {
+    const b = document.querySelector('.react-flow__node[data-id="e"] .todo-node-delete');
+    if (!b) return 'no-btn';
+    b.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    return 'ok';
+  })()`);
+  await new Promise((r) => setTimeout(r, 600));
+  // Aktion 3: Todo a manuell draggen (echtes Click+Drag per CDP-Maus, wie D1)
+  const p1pre = await wrappedExec(`return (${CHECK_SRC})(${JSON.stringify({ expectNodes: 4, expectEdges: 2, skipNodeOverlap: true, skipIsolated: true })})`);
+  const p1Handle = await page.$('.react-flow__node[data-id="a"]');
+  const p1bb = await p1Handle.boundingBox();
+  await page.mouse.move(p1bb.x + p1bb.width / 2, p1bb.y + p1bb.height / 2);
+  await page.mouse.down();
+  for (let i = 1; i <= 12; i++) await page.mouse.move(p1bb.x + p1bb.width / 2 + i * 11, p1bb.y + p1bb.height / 2 + i * 17);
+  await page.mouse.up();
+  await new Promise((r) => setTimeout(r, 600));
+  const p1dragged = await wrappedExec(`return (${CHECK_SRC})(${JSON.stringify({ expectNodes: 4, expectEdges: 2, skipNodeOverlap: true, skipIsolated: true })})`);
+  const nodeADragged = p1dragged.nodes.find((n) => n.id === 'a');
+  // Reload — die Persistenz muss todos + Overlays wiederherstellen.
+  await page.goto(BASE, { waitUntil: 'networkidle0', timeout: 60000 });
+  await page.waitForSelector('.react-flow__node', { timeout: 30000 });
+  // Warten auf den effektiven Stand OHNE __setTodos (der würde den
+  // wiederhergestellten Stand Überschreiben): 4 Nodes, 2 Edges, frisches Layout.
+  await wrappedExec(`return (async () => {
+    await new Promise((res, rej) => {
+      let stable = null;
+      const iv = setInterval(() => {
+        const n = document.querySelectorAll(".react-flow__node:not([data-id^='band:'])").length;
+        const e = document.querySelectorAll('.react-flow__edge').length;
+        if ((window.__layoutNonce || 0) > 0 && n === 4 && e === 2) {
+          if (stable === null) stable = performance.now();
+          else if (performance.now() - stable > 200) { clearInterval(iv); res(); }
+        } else stable = null;
+      }, 50);
+      setTimeout(() => { clearInterval(iv); rej(new Error('P1 reload timeout')); }, 30000);
+    });
+    return 1;
+  })()`);
+  const p1post = await wrappedExec(`return (${CHECK_SRC})(${JSON.stringify({ expectNodes: 4, expectEdges: 2, skipNodeOverlap: true, skipIsolated: true })})`);
+  const nodeAPost = p1post.nodes.find((n) => n.id === 'a');
+  const p1eGone = !p1post.nodes.some((n) => n.id === 'e');
+  const p1abGone = !p1post.edges.some((e) => e.id === 'a->b');
+  const p1posKept = nodeAPost && nodeADragged
+    && Math.abs(nodeAPost.x - nodeADragged.x) < 2 && Math.abs(nodeAPost.y - nodeADragged.y) < 2;
+  report('chromium', 'P1 Persistenz: Reload erhält todos, dep-Entfernung, Löschung und manuelle Position',
+    p1edgeClick === 'ok' && p1delClick === 'ok' && p1eGone && p1abGone && p1posKept && p1post.failures.length === 0,
+    `clicks=${p1edgeClick}/${p1delClick}, eGone=${p1eGone}, a->bWeg=${p1abGone}, a: (${nodeADragged && nodeADragged.x},${nodeADragged && nodeADragged.y}) -> (${nodeAPost && nodeAPost.x},${nodeAPost && nodeAPost.y}), failures=[${p1post.failures.slice(0, 3).join('; ')}]`);
+  await page.screenshot({ path: path.join(SHOTS, 'chromium-p1-persist.png') });
+  // Aufraeumen: persistenten Stand leeren, damit kein Folgelauf davon erbt.
+  await page.evaluate('localStorage.clear()');
   await wrappedExec(`window.__setV2(false); return 1`);
   await browser.close();
 }
@@ -659,7 +728,7 @@ async function runFirefox() {
     // deshalb Szenario via localStorage seeden und Seite neu laden.
     const load = async (todos, expectNodes, expectEdges) => {
       const t0 = Date.now();
-      await exec(`localStorage.setItem('todo-flow:test-todos', ${JSON.stringify(JSON.stringify(todos))}); return 1`);
+      await exec(`localStorage.setItem('todo-flow:test-todos', ${JSON.stringify(JSON.stringify(todos))}); localStorage.removeItem('todo-flow:overlays'); return 1`);
       // Cache-Buster erzwingt echtes Reload (Navigate auf identische URL kann
       // no-op sein). Band-Boxen (data-id^="band:") zaehlen NICHT mit — analog
       // zum Chromium-Hook SET_AND_WAIT_SRC, sonst timeout bei Szenarios mit
@@ -684,6 +753,28 @@ async function runFirefox() {
     await runScenarios('firefox', exec, load, screenshot);
     await runEdgeCases('firefox', exec, load, screenshot, false);
     await runBandTests('firefox', exec, load, screenshot); // firefox load() lädt ohnehin frisch
+
+    // P1 Persistenz (Roadmap Punkt 8), Firefox: UI-Actions kommen via
+    // Marionette nicht reliably in React an (Runner-Prinzip: seeden via
+    // localStorage + Reload). Daher den Overlays-Stand direkt seeden und per
+    // Navigate laden — das prueft den Lade-Pfad; der Schreib-Pfad
+    // (Actions -> Persist -> Reload -> Laden) deckt Chromium P1 ab.
+    const p1overlays = { addedDeps: [], removedDeps: ['a->b'], deletedIds: ['e'], manualPos: {} };
+    await exec(`localStorage.setItem('todo-flow:test-todos', ${JSON.stringify(JSON.stringify(SCENARIOS.base.todos))}); localStorage.setItem('todo-flow:overlays', ${JSON.stringify(JSON.stringify(p1overlays))}); return 1`);
+    await m.send('WebDriver:Navigate', { url: BASE + '?ff=' + Date.now() });
+    let p1stand = false;
+    for (let i = 0; i < 120; i++) {
+      const r = await exec(`return (document.querySelector(".react-flow") ? 1 : 0) + ":" + document.querySelectorAll(".react-flow__node:not([data-id^='band:'])").length + ":" + document.querySelectorAll(".react-flow__edge").length`);
+      const [loaded, count, edges] = String(r).split(':').map(Number);
+      if (loaded === 1 && count === 4 && edges === 2) { p1stand = true; break; }
+      await new Promise((r2) => setTimeout(r2, 250));
+    }
+    const p1c = JSON.parse(await exec(`return JSON.stringify((${CHECK_SRC})({ expectNodes: 4, expectEdges: 2, skipNodeOverlap: true, skipIsolated: true }))`));
+    const p1nodes = p1c.nodes.map((n) => n.id);
+    const p1abGone = !p1c.edges.some((e) => e.id === 'a->b');
+    report('firefox', 'P1 Persistenz: Reload lädt todos + Overlays (Löschung e, dep-Entfernung a->b)',
+      p1stand && !p1nodes.includes('e') && p1abGone && p1c.failures.length === 0,
+      `stand=${p1stand}, nodes=[${p1nodes}], a->bWeg=${p1abGone}, failures=[${p1c.failures.slice(0, 3).join('; ')}]`);
     await m.send('WebDriver:DeleteSession', {});
     socket.end();
   } finally {

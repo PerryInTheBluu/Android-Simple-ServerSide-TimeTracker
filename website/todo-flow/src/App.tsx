@@ -5,6 +5,7 @@ import { testTodos } from './features/todoFlow/testData';
 import { buildDemoTodos, baseDemoTodos } from './features/todoFlow/demoScenario';
 import type { TodoItem } from './features/todoFlow/types';
 import { useTheme, setTheme } from './features/todoFlow/theme';
+import { loadTodos, saveTodos } from './features/todoFlow/persistence';
 
 function readHashSeed(): number | null {
   const m = /seed=(\d+)/.exec(window.location.hash);
@@ -32,19 +33,19 @@ export function isDebugHash(): boolean {
 
 export default function App() {
   const [todos, setTodos] = useState<TodoItem[]>(() => {
-    // Priorität: Demo-Hash (#demo=...) > Test-Szenario (localStorage) > Seed-Hash > Testdaten
+    // Priorität: Demo-Hash (#demo=...) > Seed-Hash (#seed=...) > Persistenz
+    // (localStorage) > Testdaten. Demo-/Seed-Modi sind Vorschau und laden
+    // bewusst nicht den persistenten Stand.
     const demo = readHashDemo();
     if (demo) return demo;
-    try {
-      const raw = window.localStorage.getItem('todo-flow:test-todos');
-      if (raw) return JSON.parse(raw) as TodoItem[];
-    } catch {
-      // ignorieren
-    }
     const seed = readHashSeed();
     if (seed != null) return buildDemoTodos(seed);
+    const stored = loadTodos();
+    if (stored) return stored;
     return testTodos;
   });
+  // Roadmap Punkt 8: Todos (inkl. deps/Tags) bei jeder Änderung persistieren.
+  useEffect(() => { saveTodos(todos); }, [todos]);
   const [seed, setSeed] = useState<number | null>(readHashSeed);
   const [v2, setV2] = useState(false);
   const [dragging, setDragging] = useState(false);
@@ -65,6 +66,7 @@ export default function App() {
       __setNonce?: number;
       __setV2: (v: boolean) => void;
       __v2Pending?: boolean;
+      __resetOverlays?: () => void;
     };
     // Akku: Polling-Intervall erst starten, wenn ein Test-Hook wirklich
     // aufgerufen wurde (lazy) — im Idle-Betrieb laeuft kein Timer.
@@ -76,6 +78,10 @@ export default function App() {
           const t = w.__pendingTodos;
           w.__pendingTodos = undefined;
           w.__lastTodos = t;
+          // Overlays-Reset im selben Tick wie setTodos: React batched beide
+          // Updates, es entsteht nur EIN Layout mit dem definierten Stand —
+          // kein Zwischen-Layout mit altem todos-Stand + geleerten Overlays.
+          w.__resetOverlays?.();
           setTodos(t);
         }
         if (w.__v2Pending !== undefined) {
@@ -88,6 +94,8 @@ export default function App() {
     w.__setTodos = (t: TodoItem[]) => {
       w.__setNonce = (w.__setNonce ?? 0) + 1;
       w.__pendingTodos = t;
+      // Overlays-Reset (definierter Test-Stand) erfolgt im Polling-Tick
+      // zusammen mit setTodos, damit die Updates gebatcht werden.
       ensureIv();
     };
     w.__setV2 = (v: boolean) => {
@@ -125,6 +133,9 @@ export default function App() {
         onReset={() => {
           setSeed(null);
           setTodos(baseDemoTodos());
+          // Reset setzt auch die Graph-Overlays zurueck (Löschungen,
+          // dep-Aenderungen, manuelle Positionen).
+          (window as unknown as { __resetOverlays?: () => void }).__resetOverlays?.();
           window.location.hash = '';
         }}
       />
