@@ -100,10 +100,15 @@ const DIRS: [number, number][] = [[0, 0], [1, 0], [-1, 0], [0, -1], [0, 1]];
 
 export function routeLive({ s, t, obstacles, taken, sBox, tBox }: LiveRouteInput): FlowPoint[] {
   // Tracks: Start/Ziel sowie Luecken vor/hinter jeder Hindernis-Box.
-  // zusaetzlich links vom Source und rechts vom Target (Erlaubte approaches,
-  // die Source/Ziel-Box selbst duerfen Kanten kreuzen — der Checker nimmt
-  // Source/Ziel von den Kreuzungspruefungen aus).
-  const xsSet = new Set<number>([s.x, t.x, s.x - GAP, t.x + NODE_WIDTH + GAP]);
+  // zusaetzlich links UND rechts vom Source und links/rights vom Target:
+  // - s.x + GAP: Escape-Track RECHTS vom Source — noetig fuer Right-to-Left,
+  //   weil der Strichstart nur horizontal nach rechts erlaubt ist und ohne
+  //   diesen Track Dijkstra sofort stirbt (kein Track rechts des Starts).
+  // - t.x - GAP: Ziel-Approach-Track (goalX).
+  // - t.x - NODE_WIDTH - GAP: Anflug-Track LINKS vom Target — noetig, wenn
+  //   das Target die leftmost-Box ist: ohne Track links davon kann Dijkstra
+  //   den Goal (horizontal von links, dir=1) nie erreichen.
+  const xsSet = new Set<number>([s.x, t.x, s.x - GAP, s.x + GAP, t.x - GAP, t.x - NODE_WIDTH - GAP, t.x + NODE_WIDTH + GAP]);
   const ysSet = new Set<number>([s.y, t.y]);
   for (const b of obstacles) {
     xsSet.add(b.x1 - GAP);
@@ -250,7 +255,9 @@ export function routeLive({ s, t, obstacles, taken, sBox, tBox }: LiveRouteInput
       const naive: FlowPoint[] = [s, { x: mx, y: s.y }, { x: mx, y: t.y }, t];
       if (!pathHitsObstacles(naive, obstacles)) return naive;
     }
-    const minY = Math.min(s.y, t.y, ...obstacles.map((b) => b.y1));
+    // Fallback ueber ALLEN Hindernissen hinweg routten — Source/Ziel-Boxen
+    // mit einbeziehen, sonst kreuzt die Ober-Kante genau diese Boxen.
+    const minY = Math.min(s.y, t.y, sBox?.y1 ?? Infinity, tBox?.y1 ?? Infinity, ...obstacles.map((b) => b.y1));
     return [s, { x: s.x + 20, y: s.y }, { x: s.x + 20, y: minY - 24 }, { x: t.x - 20, y: minY - 24 }, { x: t.x - 20, y: t.y }, t];
   }
 

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Background, Controls, ReactFlow, useReactFlow, MarkerType, type Connection, type Node } from '@xyflow/react';
+import { Background, Controls, ReactFlow, useReactFlow, MarkerType, type Connection, type Node, type NodeChange, type NodePositionChange } from '@xyflow/react';
 import type { FlowPoint, TodoEdgeData, TodoItem } from './types';
 import { NODE_HEIGHT, NODE_WIDTH } from './types';
 import { useElkLayout } from './useElkLayout';
@@ -22,6 +22,23 @@ const edgeTypes = { todoEdge: CustomEdge };
 
 interface ManualPos {
   [id: string]: { x: number; y: number };
+}
+
+// Ein Band ist nur ein/ausklappbar, wenn es mindestens einen Middle-Node
+// hat (Pfeile rein UND raus). Bands nur mit Start/End-Karten (z. B. genau
+// zwei verbundene Notes) sind nicht ein/ausklappbar.
+function computeCollapsibleBandIds(todos: TodoItem[]): Set<string> {
+  const byId = new Map(todos.map((t) => [t.id, t]));
+  const out = new Set<string>();
+  for (const b of computeBands(todos)) {
+    const hasMiddle = b.members.some((id) => {
+      const hasIn = (byId.get(id)?.deps.length ?? 0) > 0;
+      const hasOut = todos.some((o) => o.deps.includes(id));
+      return hasIn && hasOut;
+    });
+    if (hasMiddle) out.add(b.id);
+  }
+  return out;
 }
 
 // Kontextmenü-Zustand — Rechtsklick auf eine Todo-Box öffnet den Tag-Editor.
@@ -172,9 +189,18 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
     }
     return out;
   }, [todos, addedDeps, removedDeps, deletedIds]);
+  // Baender nur mit Middle-Node (Pfeile rein+raus) sind ein/ausklappbar.
+  const collapsibleBandIds = useMemo(() => computeCollapsibleBandIds(todosForLayout), [todosForLayout]);
   // Einklappbare Baender: Band-ID -> eingeklappt (Blackbox + Start/End-Karten)
   const [collapsedIds, setCollapsedIds] = useState<ReadonlySet<string>>(() => new Set(loadOverlays()?.collapsedIds ?? []));
+  // Nicht-kollapsierbare Baender werden nie eingeklappt — auch nicht aus
+  // persistiertem State oder History.
+  const effectiveCollapsedIds = useMemo(
+    () => new Set([...collapsedIds].filter((id) => collapsibleBandIds.has(id))),
+    [collapsedIds, collapsibleBandIds],
+  );
   const toggleCollapse = useCallback((bandId: string) => {
+    if (!collapsedIds.has(bandId) && !collapsibleBandIds.has(bandId)) return;
     setCollapsedIds((prev) => {
       const next = new Set(prev);
       if (next.has(bandId)) next.delete(bandId);
@@ -193,7 +219,7 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
     });
     // Aufgabe 6: History nach dem Collapse/Expand aufzeichnen.
     setTimeout(() => historyPushRef.current?.(), 0);
-  }, [logAction, todosForLayout]);
+  }, [logAction, todosForLayout, collapsedIds, collapsibleBandIds]);
   // Gruppen-Leiste: Alle / Singles (grupppiert) / ein Button pro Band.
   const [activeGroup, setActiveGroup] = useState<string | null>(null);
   const allBandsInfo = useMemo(() => computeBands(todosForLayout), [todosForLayout]);
@@ -206,7 +232,7 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
     () => todosForLayout.filter((t) => !bandOfTodoAll.has(t.id)).map((t) => t.id),
     [todosForLayout, bandOfTodoAll],
   );
-  const { nodes: layoutNodes, edges: layoutEdges, bands: layoutBands, blackboxes, collapsed, ready } = useElkLayout(todosForLayout, collapsedIds);
+  const { nodes: layoutNodes, edges: layoutEdges, bands: layoutBands, blackboxes, collapsed, ready } = useElkLayout(todosForLayout, effectiveCollapsedIds);
   const [manualPos, setManualPos] = useState<ManualPos>(() => loadOverlays()?.manualPos ?? {});
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [menuTagInput, setMenuTagInput] = useState('');
@@ -337,6 +363,14 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
     for (const id of Object.keys(manualPos)) if (activeIds.has(id)) out[id] = manualPos[id];
     return out;
   }, [manualPos, activeIds]);
+  // Live-Positionen waehrend des Drags (RF Controlled-Flow): ueberschreiben
+  // effectiveManual nur waehrend eines aktiven Drags. Am Drag-Stop werden
+  // sie in manualPos geschrieben und livePositions geleert.
+  const [livePositions, setLivePositions] = useState<Record<string, { x: number; y: number }>>({});
+  const posWithLive = useMemo(
+    () => ({ ...effectiveManual, ...livePositions }),
+    [effectiveManual, livePositions],
+  );
 
   // A1 (Performance): Während des Drags NICHT in den State schreiben.
   // onNodeDrag feuert bei jedem Mousemove; jedes setManualPos würde
@@ -347,21 +381,100 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
   // UX (B-Fix): Drag-Start-Position in Ref merken — node.position ist im
   // Drag-Stop bereits die NEUE Position und waere fuer Snap-back falsch.
   const dragStartPosRef = useRef<{ x: number; y: number } | null>(null);
-  const onNodeDragStart = (_e?: unknown, node?: Node) => {
+  // Mehrfachverschieben: React Flow dragged bei Selektion nativ alle
+  // selektierten Nodes (nodes-Array mit selected-Flag). Start-Positionen
+  // aller gezogenen Nodes merken fuer Delta/Snap-back.
+  const dragMultiStartRef = useRef<Record<string, { x: number; y: number }> | null>(null);
+  // React Flow cached die Drag-Handler: das nodes-Array aendert sich bei
+  // Selektion nicht, also greifen Handler-Closures veraltete Werte.
+  // Dynamische Werte daher ueber (stable) Refs lesen.
+  const layoutNodesRef = useRef<Node[]>([]);
+  const effectiveManualRef = useRef<ManualPos>({});
+  // RF Controlled-Flow: Positions-Changes waehrend des Drags in livePositions
+  // schreiben, damit nodes/edges (inkl. routeLive) bei jedem Mousemove
+  // neu rendern — sonst ist der visuelle Drag binary (nur Start/End).
+  // Selektions-/Remove-Changes ignores RF (elementsSelectable=false,
+  // deleteKeyCode=null); Selektion kommt aus dem nodes-Prop (selectedActive).
+  const onNodesChange = useCallback((changes: NodeChange[]) => {
+    const posChanges = changes.filter((c): c is NodePositionChange => c.type === 'position');
+    if (posChanges.length === 0) return;
+    setLivePositions((prev) => {
+      const next = { ...prev };
+      for (const c of posChanges) if (c.position) next[c.id] = c.position;
+      return next;
+    });
+  }, []);
+  const onNodeDragStart = (_e?: unknown, node?: Node, draggedNodes?: Node[]) => {
     onDraggingChange?.(true);
     if (node) dragStartPosRef.current = { x: node.position.x, y: node.position.y };
+    // RF nativ Multi-Drag: drittes Handler-Argument = alle gezogenen Nodes
+    // (bei Selektion dragged RF alle selektierten Nodes mit).
+    if (draggedNodes && draggedNodes.length > 1) {
+      const start: Record<string, { x: number; y: number }> = {};
+      for (const n of draggedNodes) start[n.id] = { x: n.position.x, y: n.position.y };
+      dragMultiStartRef.current = start;
+    } else {
+      dragMultiStartRef.current = null;
+    }
     logAction('drag-start', { id: node?.id, at: node ? { x: node.position.x, y: node.position.y } : undefined });
   };
-  const onNodeDragStop = (_event: MouseEvent | TouchEvent, node: Node) => {
+  const onNodeDragStop = (_event: MouseEvent | TouchEvent, node: Node, draggedNodes?: Node[]) => {
     // Aufgabe 5: Snap-back bei Überlappung prüfen.
     const newPos = { x: node.position.x, y: node.position.y };
     const NODE_W = 180;
     const NODE_H = 72;
-    
+
+    // Mehrfachverschieben: alle gezogenen Nodes in manualPos schreiben.
+    const multiStart = dragMultiStartRef.current;
+    if (multiStart && draggedNodes && draggedNodes.length > 1) {
+      const moving = new Set(draggedNodes.map((n) => n.id));
+      const candidates: Record<string, { x: number; y: number }> = {};
+      for (const n of draggedNodes) candidates[n.id] = { x: n.position.x, y: n.position.y };
+      // Ueberlappung der Ziel-Positionen gegen alle NICHT bewegten Nodes.
+      const stationary = layoutNodesRef.current.filter((n) => !moving.has(n.id));
+      const multiOverlap = draggedNodes.some((n) => {
+        const p = candidates[n.id];
+        return stationary.some((other) => {
+          const otherPos = effectiveManualRef.current[other.id] ?? other.position;
+          return !(
+            p.x + NODE_W <= otherPos.x ||
+            p.x >= otherPos.x + NODE_W ||
+            p.y + NODE_H <= otherPos.y ||
+            p.y >= otherPos.y + NODE_H
+          );
+        });
+      });
+      if (multiOverlap) {
+        // Alle auf ihre Start-Positionen zuruecksetzen + Toast.
+        setManualPos((m) => {
+          const next = { ...m };
+          for (const id of Object.keys(multiStart)) next[id] = multiStart[id];
+          return next;
+        });
+        showToast('Überlappung verhindert');
+        logAction('drag-rejected-overlap-multi', { ids: [...moving] });
+      } else {
+        setManualPos((m) => {
+          const next = { ...m };
+          for (const id of Object.keys(candidates)) next[id] = candidates[id];
+          return next;
+        });
+        logAction('drag-stop-multi', { ids: [...moving] });
+        // Aufgabe 6: History nach dem Drag aufzeichnen.
+        setTimeout(() => historyPushRef.current?.(), 0);
+      }
+      dragMultiStartRef.current = null;
+      dragStartPosRef.current = null;
+      setLivePositions({});
+      onDraggingChange?.(false);
+      return;
+    }
+    dragMultiStartRef.current = null;
+
     // Hole alle anderen Todo-Nodes mit ihren aktuellen Positionen.
-    const otherNodes = layoutNodes.filter((n) => n.id !== node.id);
+    const otherNodes = layoutNodesRef.current.filter((n) => n.id !== node.id);
     const wouldOverlap = otherNodes.some((other) => {
-      const otherPos = effectiveManual[other.id] ?? other.position;
+      const otherPos = effectiveManualRef.current[other.id] ?? other.position;
       return !(
         newPos.x + NODE_W <= otherPos.x ||
         newPos.x >= otherPos.x + NODE_W ||
@@ -372,7 +485,7 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
     
     if (wouldOverlap) {
       // Überlappung erkannt: Node auf Position VOR dem Drag zurücksetzen + Toast.
-      const oldPos = dragStartPosRef.current ?? effectiveManual[node.id] ?? { x: node.position.x, y: node.position.y };
+      const oldPos = dragStartPosRef.current ?? effectiveManualRef.current[node.id] ?? { x: node.position.x, y: node.position.y };
       setManualPos((m) => ({ ...m, [node.id]: oldPos }));
       showToast('Überlappung verhindert');
       logAction('drag-rejected-overlap', { id: node.id, attempted: newPos, reverted: oldPos });
@@ -383,6 +496,7 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
       setTimeout(() => historyPushRef.current?.(), 0);
     }
     dragStartPosRef.current = null;
+    setLivePositions({});
     onDraggingChange?.(false);
   };
 
@@ -477,6 +591,10 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
     return out;
   }, [selectedIds, activeIds]);
 
+  // Refs fuer die RF-cached Drag-Handler aktuell halten (siehe oben).
+  useEffect(() => { layoutNodesRef.current = layoutNodes; }, [layoutNodes]);
+  useEffect(() => { effectiveManualRef.current = effectiveManual; }, [effectiveManual]);
+
   // Aufgabe 2: Selektions-Checkbox-Logik — onToggleSelect toggelt selectedIds.
   const onToggleSelect = useCallback((id: string) => {
     setSelectedIds((prev) => {
@@ -507,7 +625,7 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
       id: b.id,
       type: 'band',
       className: inGroup(b.id) ? 'group-focus' : undefined,
-      position: effectiveManual[b.id] ?? { x: b.x, y: b.y },
+      position: posWithLive[b.id] ?? { x: b.x, y: b.y },
       width: b.width,
       height: b.height,
       zIndex: 0,
@@ -516,14 +634,17 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
       draggable,
       dragHandle: '.todo-band-label',
       selectable: false,
-      data: { name: b.name, color: bandColor(b.id, theme), count: b.members.length, tags: b.tags, onToggleCollapse: () => toggleCollapse(b.id) },
+      data: { name: b.name, color: bandColor(b.id, theme), count: b.members.length, tags: b.tags, onToggleCollapse: collapsibleBandIds.has(b.id) ? () => toggleCollapse(b.id) : undefined },
     }));
     const todoNodes: Node[] = layoutNodes.map((n) => ({
       ...n,
       className: inGroup(n.id) ? 'group-focus' : undefined,
-      position: effectiveManual[n.id] ?? n.position,
+      position: posWithLive[n.id] ?? n.position,
       zIndex: 1,
       draggable,
+      // RF-native Selektion: ermoeglicht Multi-Drag (RF dragged alle
+      // selektierten Nodes mit) und Selektions-Anzeige im Store.
+      selected: selectedActive.has(n.id),
       data: {
         ...n.data,
         inCount: inCount[n.id] ?? 0,
@@ -538,7 +659,7 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
       id: b.id,
       type: 'blackbox',
       className: inGroup(b.id) ? 'group-focus' : undefined,
-      position: effectiveManual[b.id] ?? { x: b.x, y: b.y },
+      position: posWithLive[b.id] ?? { x: b.x, y: b.y },
       width: 180,
       height: 72,
       zIndex: 1,
@@ -558,7 +679,7 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
       },
     }));
     return [...bandNodes, ...blackboxNodes, ...todoNodes];
-  }, [layoutNodes, layoutBands, blackboxes, effectiveManual, draggable, layoutEdges, deleteTodos, debugIds, toggleCollapse, activeGroup, singles, allBandsInfo, theme, onToggleSelect]);
+  }, [layoutNodes, layoutBands, blackboxes, posWithLive, draggable, layoutEdges, deleteTodos, debugIds, toggleCollapse, activeGroup, singles, allBandsInfo, theme, onToggleSelect, collapsibleBandIds, selectedActive]);
 
   // C2: Delete/Backspace löscht die selektierten Todos (B1-Rubber-Band);
   // nur im Edit-Modus und nie während der Eingabe in einem Textfeld.
@@ -678,7 +799,11 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
       const t = e.target as Element;
       if (t.closest('button')) return;
       if (!e.shiftKey) {
-        // Plain click raeumt die Selektion.
+        // Plain click auf leerem Canvas raeumt die Selektion auf.
+        // Klicks auf Nodes behalten die Selektion — sonst waere das
+        // Ziehen einer selektierten Node (Mehrfachverschieben) unmöglich,
+        // weil das Pointerdown die Selektion vor dem Drag loescht.
+        if (t.closest('.react-flow__node')) return;
         setSelectedIds(new Set());
         return;
       }
@@ -718,11 +843,11 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
     const posOf = (id: string) => {
       const n = layoutNodes.find((nd) => nd.id === id);
       const parent = n?.parentId ? layoutBands.find((b) => b.id === n.parentId) : undefined;
-      const p = effectiveManual[id] ?? n?.position ?? blackboxes.find((b) => b.id === id) ?? { x: 0, y: 0 };
+      const p = posWithLive[id] ?? n?.position ?? blackboxes.find((b) => b.id === id) ?? { x: 0, y: 0 };
       // Manuell verschobener Band-Container: der Parent-Offset muss die
       // manuelle Position nutzen, sonst routet Live-Kanten an Band-Kindern
       // um den alten ELK-Offset versetzt.
-      const parentPos = parent ? effectiveManual[parent.id] ?? parent : undefined;
+      const parentPos = parent ? posWithLive[parent.id] ?? parent : undefined;
       return { x: p.x + (parentPos?.x ?? 0), y: p.y + (parentPos?.y ?? 0) };
     };
     // Jedem Edge einen eigenen Handle zuweisen (in-/out-Index pro Knoten)
@@ -757,7 +882,7 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
       allBoxes.set(n.id, { x1: p.x, y1: p.y, x2: p.x + NODE_WIDTH, y2: p.y + NODE_HEIGHT });
     }
     for (const b of blackboxes) {
-      const p = effectiveManual[b.id] ?? b;
+      const p = posWithLive[b.id] ?? b;
       allBoxes.set(b.id, { x1: p.x, y1: p.y, x2: p.x + NODE_WIDTH, y2: p.y + NODE_HEIGHT });
     }
 
@@ -777,7 +902,7 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
         .map((n) => allBoxes.get(n.id)),
     ].filter((b): b is RouteBox => Boolean(b));
     const isMovedAbs = (id: string): boolean => {
-      if (effectiveManual[id]) return true;
+      if (posWithLive[id]) return true;
       const n = layoutNodes.find((nd) => nd.id === id);
       return Boolean(n?.parentId && movedBandIds.has(n.parentId));
     };
@@ -844,7 +969,7 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
       data: { ...e.data, hops: hops.get(e.id) ?? [], pts: edgePts.get(e.id)?.pts ?? [], showId: debug },
     }));
     return withPts;
-  }, [layoutEdges, effectiveManual, layoutNodes, layoutBands, blackboxes, debug, theme]);
+  }, [layoutEdges, posWithLive, layoutNodes, layoutBands, blackboxes, debug, theme]);
 
   // Sichtbare Nodes der aktiven Gruppe (fuer Fit-View)
   const groupNodeIds = useMemo(() => {
@@ -1106,6 +1231,9 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
         edges={edges}
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
+        deleteKeyCode={null}
+        elementsSelectable={false}
+        onNodesChange={draggable ? onNodesChange : undefined}
         onNodeDragStart={draggable ? onNodeDragStart : undefined}
         onNodeDragStop={draggable ? onNodeDragStop : undefined}
         onConnect={draggable ? onConnect : undefined}
