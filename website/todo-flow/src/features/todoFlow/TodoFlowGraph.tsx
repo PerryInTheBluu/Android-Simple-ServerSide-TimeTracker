@@ -158,6 +158,8 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
       for (const id of ids) n.add(id);
       return n;
     });
+    // Aufgabe 6: History nach dem Löschen aufzeichnen.
+    setTimeout(() => historyPushRef.current?.(), 0);
   }, [logAction]);
   const todosForLayout = useMemo(() => {
     const out = todos
@@ -189,6 +191,8 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
       for (const k of Object.keys(next)) if (drop.has(k)) delete next[k];
       return next;
     });
+    // Aufgabe 6: History nach dem Collapse/Expand aufzeichnen.
+    setTimeout(() => historyPushRef.current?.(), 0);
   }, [logAction, todosForLayout]);
   // Gruppen-Leiste: Alle / Singles (grupppiert) / ein Button pro Band.
   const [activeGroup, setActiveGroup] = useState<string | null>(null);
@@ -206,6 +210,89 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
   const [manualPos, setManualPos] = useState<ManualPos>(() => loadOverlays()?.manualPos ?? {});
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [menuTagInput, setMenuTagInput] = useState('');
+
+  // Aufgabe 1: movedIds — nach Whole-Node-Drop-Verbindung markierte Nodes.
+  const [movedIds, setMovedIds] = useState<ReadonlySet<string>>(new Set());
+  // Aufgabe 2/3: Selektion (verschoben, damit pushHistory sie nutzen kann).
+  const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
+  // Aufgabe 5: Toast-Nachrichten.
+  const [toasts, setToasts] = useState<{ id: number; msg: string }[]>([]);
+  const toastIdRef = useRef(0);
+  const showToast = useCallback((msg: string) => {
+    const id = ++toastIdRef.current;
+    setToasts((prev) => [...prev, { id, msg }]);
+    setTimeout(() => setToasts((prev) => prev.filter((t) => t.id !== id)), 3000);
+  }, []);
+  // Aufgabe 6: Undo/Redo — History der Zustandsänderungen.
+  interface HistoryState {
+    addedDeps: string[];
+    removedDeps: ReadonlySet<string>;
+    deletedIds: ReadonlySet<string>;
+    manualPos: ManualPos;
+    collapsedIds: ReadonlySet<string>;
+    selectedIds: ReadonlySet<string>;
+    movedIds: ReadonlySet<string>;
+  }
+  const [history, setHistory] = useState<HistoryState[]>([]);
+  const [historyIndex, setHistoryIndex] = useState(-1);
+  const isUndoRedoRef = useRef(false);
+  // Ref für pushHistory, damit früher deklarierte Callbacks (deleteTodos) es aufrufen können.
+  const historyPushRef = useRef<(() => void) | null>(null);
+  // Aufgabe 6: History bei expliziten Aktionen aufzeichnen.
+  const pushHistory = useCallback(() => {
+    if (isUndoRedoRef.current) return;
+    const snapshot: HistoryState = {
+      addedDeps: [...addedDeps],
+      removedDeps: new Set(removedDeps),
+      deletedIds: new Set(deletedIds),
+      manualPos: { ...manualPos },
+      collapsedIds: new Set(collapsedIds),
+      selectedIds: new Set(selectedIds),
+      movedIds: new Set(movedIds),
+    };
+    setHistory((prev) => {
+      const next = prev.slice(0, historyIndex + 1);
+      next.push(snapshot);
+      if (next.length > 50) next.shift();
+      return next;
+    });
+    setHistoryIndex((prev) => Math.min(prev + 1, 49));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [addedDeps, removedDeps, deletedIds, manualPos, collapsedIds, selectedIds, movedIds, historyIndex]);
+  // Ref nach pushHistory-Definition initialisieren.
+  useEffect(() => { historyPushRef.current = pushHistory; }, [pushHistory]);
+  // Aufgabe 6: Undo/Redo-Funktionen.
+  const undo = useCallback(() => {
+    if (historyIndex <= 0) return;
+    isUndoRedoRef.current = true;
+    const prev = history[historyIndex - 1];
+    setAddedDeps(prev.addedDeps);
+    setRemovedDeps(prev.removedDeps);
+    setDeletedIds(prev.deletedIds);
+    setManualPos(prev.manualPos);
+    setCollapsedIds(prev.collapsedIds);
+    setSelectedIds(prev.selectedIds);
+    setMovedIds(prev.movedIds);
+    setHistoryIndex((i) => i - 1);
+    setTimeout(() => { isUndoRedoRef.current = false; }, 0);
+    logAction('undo', { index: historyIndex - 1 });
+  }, [history, historyIndex, logAction]);
+
+  const redo = useCallback(() => {
+    if (historyIndex >= history.length - 1) return;
+    isUndoRedoRef.current = true;
+    const next = history[historyIndex + 1];
+    setAddedDeps(next.addedDeps);
+    setRemovedDeps(next.removedDeps);
+    setDeletedIds(next.deletedIds);
+    setManualPos(next.manualPos);
+    setCollapsedIds(next.collapsedIds);
+    setSelectedIds(next.selectedIds);
+    setMovedIds(next.movedIds);
+    setHistoryIndex((i) => i + 1);
+    setTimeout(() => { isUndoRedoRef.current = false; }, 0);
+    logAction('redo', { index: historyIndex + 1 });
+  }, [history, historyIndex, logAction]);
 
   // Roadmap Punkt 8: Overlays bei jeder Aenderung persistieren (Reload-safet).
   // Das Speichern läuft auch nach __resetOverlays und schreibt den leeren Stand.
@@ -252,9 +339,36 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
     logAction('drag-start', { id: node?.id, at: node ? { x: node.position.x, y: node.position.y } : undefined });
   };
   const onNodeDragStop = (_event: MouseEvent | TouchEvent, node: Node) => {
-    setManualPos((m) => ({ ...m, [node.id]: { x: node.position.x, y: node.position.y } }));
+    // Aufgabe 5: Snap-back bei Überlappung prüfen.
+    const newPos = { x: node.position.x, y: node.position.y };
+    const NODE_W = 180;
+    const NODE_H = 72;
+    
+    // Hole alle anderen Todo-Nodes mit ihren aktuellen Positionen.
+    const otherNodes = layoutNodes.filter((n) => n.id !== node.id);
+    const wouldOverlap = otherNodes.some((other) => {
+      const otherPos = effectiveManual[other.id] ?? other.position;
+      return !(
+        newPos.x + NODE_W <= otherPos.x ||
+        newPos.x >= otherPos.x + NODE_W ||
+        newPos.y + NODE_H <= otherPos.y ||
+        newPos.y >= otherPos.y + NODE_H
+      );
+    });
+    
+    if (wouldOverlap) {
+      // Überlappung erkannt: Node auf alte Position zurücksetzen + Toast.
+      const oldPos = effectiveManual[node.id] ?? node.position;
+      setManualPos((m) => ({ ...m, [node.id]: oldPos }));
+      showToast('Überlappung verhindert');
+      logAction('drag-rejected-overlap', { id: node.id, attempted: newPos, reverted: oldPos });
+    } else {
+      setManualPos((m) => ({ ...m, [node.id]: newPos }));
+      logAction('drag-stop', { id: node.id, to: newPos });
+      // Aufgabe 6: History nach dem Drag aufzeichnen.
+      setTimeout(() => historyPushRef.current?.(), 0);
+    }
     onDraggingChange?.(false);
-    logAction('drag-stop', { id: node.id, to: { x: node.position.x, y: node.position.y } });
   };
 
   // A3: Hover-Highlight — nur direkte Nachbarn (Vorschlag aus dem Todo):
@@ -319,7 +433,12 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
     const source = start.handleType === 'source' ? start.nodeId : targetId;
     const target = start.handleType === 'source' ? targetId : start.nodeId;
     addDep(source, target);
-  }, [addDep]);
+    // Aufgabe 1: Nach Whole-Node-Drop-Verbindung die Start-Node als moved markieren.
+    setMovedIds((prev) => new Set(prev).add(start.nodeId));
+    logAction('connect-end-moved', { id: start.nodeId });
+    // Aufgabe 6: History nach der Verbindung aufzeichnen.
+    setTimeout(() => historyPushRef.current?.(), 0);
+  }, [addDep, logAction]);
 
   // C1: Klick auf eine Kante entfernt die dep (Overlays beider Richtungen).
   const onEdgeClick = useCallback((_e: unknown, edge: { id: string; source: string; target: string }) => {
@@ -327,6 +446,8 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
     logAction('edge-click-remove', { key });
     setAddedDeps((arr) => arr.filter((k) => k !== key));
     setRemovedDeps((s) => new Set(s).add(key));
+    // Aufgabe 6: History nach dem Entfernen aufzeichnen.
+    setTimeout(() => historyPushRef.current?.(), 0);
   }, []);
 
   // B1: Rubber-Band-Mehrfachselektion — Shift+Drag auf leerem Canvas (Pane)
@@ -334,13 +455,23 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
   // Selektion wird als DOM-Klasse .selected appliziert (analog A3), damit der
   // nodes-Array waehrend des Ziehens nicht neu berechnet wird (siehe A1).
   const [selRect, setSelRect] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
-  const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
   // Selektion an lebende Todos koppeln (geloeschte Todos fallen heraus).
   const selectedActive = useMemo(() => {
     const out = new Set<string>();
     for (const id of selectedIds) if (activeIds.has(id)) out.add(id);
     return out;
   }, [selectedIds, activeIds]);
+
+  // Aufgabe 2: Selektions-Checkbox-Logik — onToggleSelect toggelt selectedIds.
+  const onToggleSelect = useCallback((id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+    logAction('toggle-select', { id });
+  }, [logAction]);
 
   const baseNodes: Node[] = useMemo(() => {
     const outCount: Record<string, number> = {};
@@ -384,6 +515,8 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
         outCount: outCount[n.id] ?? 0,
         onRequestDelete: draggable ? deleteTodos : undefined,
         showId: debugIds,
+        // Aufgabe 2: Selektions-Checkbox-Logik (stabile Callback, keine neuen Dependencies).
+        onToggleSelect: draggable ? onToggleSelect : undefined,
       },
     }));
     const blackboxNodes: Node[] = blackboxes.map((b) => ({
@@ -406,10 +539,11 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
         outCount: outCount[b.id] ?? 0,
         onToggleExpand: () => toggleCollapse(b.bandId),
         showId: debugIds,
+        onToggleSelect: draggable ? onToggleSelect : undefined,
       },
     }));
     return [...bandNodes, ...blackboxNodes, ...todoNodes];
-  }, [layoutNodes, layoutBands, blackboxes, effectiveManual, draggable, layoutEdges, deleteTodos, debugIds, toggleCollapse, activeGroup, singles, allBandsInfo, theme]);
+  }, [layoutNodes, layoutBands, blackboxes, effectiveManual, draggable, layoutEdges, deleteTodos, debugIds, toggleCollapse, activeGroup, singles, allBandsInfo, theme, onToggleSelect]);
 
   // C2: Delete/Backspace löscht die selektierten Todos (B1-Rubber-Band);
   // nur im Edit-Modus und nie während der Eingabe in einem Textfeld.
@@ -427,6 +561,27 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [draggable, selectedActive, deleteTodos]);
+
+  // Aufgabe 6: Undo/Redo-Shortcuts: Strg+Z (Undo), Strg+Shift+Z (Redo).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+      if (!e.ctrlKey && !e.metaKey) return;
+      if (e.key === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        undo();
+      } else if (e.key === 'z' && e.shiftKey) {
+        e.preventDefault();
+        redo();
+      } else if (e.key === 'y') {
+        e.preventDefault();
+        redo();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [undo, redo]);
 
   // A3: Highlight als DOM-Klassen per useEffect — absichtlich NICHT ueber
   // nodes-data, denn jedes Re-Render des nodes-Arrays wuerde einen laufenden
@@ -454,6 +609,28 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
       el.classList.toggle('selected', id !== null && selectedActive.has(id));
     }
   }, [selectedActive, layoutNodes]);
+
+  // Aufgabe 1: .moved-Klasse per DOM applizieren (kein nodes-Re-Render).
+  useEffect(() => {
+    const root = graphRootRef.current;
+    if (!root) return;
+    for (const el of root.querySelectorAll('.react-flow__node')) {
+      const id = el.getAttribute('data-id');
+      el.classList.toggle('moved', id !== null && movedIds.has(id));
+    }
+  }, [movedIds, layoutNodes]);
+
+  // Aufgabe 1: Globaler Click-Handler leert movedIds beim nächsten Click/Button-Press.
+  useEffect(() => {
+    if (movedIds.size === 0) return;
+    const clearMoved = () => setMovedIds(new Set());
+    window.addEventListener('click', clearMoved, { once: true });
+    window.addEventListener('pointerdown', clearMoved, { once: true });
+    return () => {
+      window.removeEventListener('click', clearMoved);
+      window.removeEventListener('pointerdown', clearMoved);
+    };
+  }, [movedIds.size]);
 
   // B1: Pointer-Handler fuer das Rubber-Band. Shift+Pointerdown auf der Pane
   // startet das Rechteck; Move/Up laufen auf window (auch ausserhalb des
@@ -488,6 +665,8 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
       // Rubber-Band nur auf wirklich leerem Canvas (nicht auf einer Node).
       if (!t.closest('.react-flow__pane') || t.closest('.react-flow__node')) return;
       e.preventDefault();
+      // Aufgabe 3: Beim Start eines NEUEN Selectwindows die Selection SOFORT leeren.
+      setSelectedIds(new Set());
       rect = { x1: e.clientX, y1: e.clientY, x2: e.clientX, y2: e.clientY };
       setSelRect(rect);
       const onMove = (ev: PointerEvent) => {
@@ -810,6 +989,57 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
         <button className="demo-btn auto-layout-btn" onClick={() => setManualPos({})}>
           Auto-Layout ({Object.keys(effectiveManual).length} manuell verschoben)
         </button>
+      )}
+      {/* Aufgabe 3: Selektion-abbrechen-Button — nur sichtbar bei aktiver Selektion. */}
+      {draggable && selectedActive.size > 0 && (
+        <button
+          className="demo-btn todo-clear-selection-btn"
+          onClick={() => setSelectedIds(new Set())}
+          style={{ position: 'absolute', top: 80, right: 16, zIndex: 100 }}
+        >
+          Selektion aufheben ({selectedActive.size})
+        </button>
+      )}
+      {/* Aufgabe 6: Undo/Redo-Buttons near Graph-Controls. */}
+      {draggable && (
+        <div style={{ position: 'absolute', top: 120, right: 16, zIndex: 100, display: 'flex', gap: 4 }}>
+          <button
+            className="demo-btn"
+            onClick={undo}
+            disabled={historyIndex <= 0}
+            title="Undo (Strg+Z)"
+          >
+            ↶ Undo
+          </button>
+          <button
+            className="demo-btn"
+            onClick={redo}
+            disabled={historyIndex >= history.length - 1}
+            title="Redo (Strg+Shift+Z)"
+          >
+            ↷ Redo
+          </button>
+        </div>
+      )}
+      {/* Aufgabe 5: Toast-Nachrichten. */}
+      {toasts.length > 0 && (
+        <div style={{ position: 'absolute', bottom: 16, left: '50%', transform: 'translateX(-50%)', zIndex: 1000, display: 'flex', flexDirection: 'column', gap: 4 }}>
+          {toasts.map((t) => (
+            <div
+              key={t.id}
+              style={{
+                background: 'rgba(33, 33, 33, 0.95)',
+                color: '#fff',
+                padding: '8px 16px',
+                borderRadius: 4,
+                fontSize: 14,
+                boxShadow: '0 2px 8px rgba(0,0,0,0.3)',
+              }}
+            >
+              {t.msg}
+            </div>
+          ))}
+        </div>
       )}
       {selRect && (
         <div
