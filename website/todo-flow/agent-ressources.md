@@ -28,10 +28,12 @@ dateidisjunkte Aufträge mit sauberem Branch-/Commit-Workflow.
 - Aufgaben:
   1. Handle-Hitbox ~3x größer (CSS: transparentes Hitbox-Fläche am Rand,
      Node-Drag und Klicks dürfen nicht beeinträchtigt werden)
-  2. Selektions-Checkbox-Kreis oben rechts auf der Todo-Box: rendert NUR wenn
-     `data.onToggleSelect` vorhanden ist (Callback liefert der Logic-Agent).
-     Click ruft `data.onToggleSelect(id)` auf. Optik: Kreis unausgefüllt bei
-     nicht selektiert, akzent-farbig ausgefüllt bei selektiert.
+  2. Oben rechts auf der Todo-Box ZWEI Buttons: ganz rechts = Note löschen
+     (×-Button, existiert bereits via data.onRequestDelete — Position ganz rechts
+     sicherstellen), links davon = Selektions-Button (Kreis). Selektions-Button
+     rendert NUR wenn `data.onToggleSelect` vorhanden ist (Callback liefert der
+     Logic-Agent). Click ruft `data.onToggleSelect(id)` auf. Optik: Kreis
+     unausgefüllt bei nicht selektiert, akzent-farbig ausgefüllt bei selektiert.
   3. CSS-Klasse `.todo-node.moved`: warmes Orange, deutlich ungleich `.selected`
      (Akzent). Wird vom Logic-Agent gesetzt.
 - Tests: `npm run build`; `node test/run.mjs chromium` (D6-Reihe muss grün bleiben)
@@ -42,23 +44,30 @@ dateidisjunkte Aufträge mit sauberem Branch-/Commit-Workflow.
 - Darf NICHT ändern: `CustomNode.tsx`, `index.css`, `useElkLayout.ts`,
   `liveRoute.ts`, `rules.ts`, `test/run.mjs`, `test/repro.mjs`, Backend
 - Aufgaben:
-  1. Rechtsclick (`contextmenu`) hebt Selection auf: `setSelectedIds(new Set())`
-     im `onNodeContextMenu`-Handler; Contextmenü bleibt geöffnet.
-  2. `movedIds`: nach Whole-Node-Drop-Verbindung (`onConnectEnd`) die betroffene
+  1. movedIds: nach Whole-Node-Drop-Verbindung (`onConnectEnd`) die betroffene
      Node als moved markieren; Hinweis über CSS-Klasse `.moved` (Styling liefert
      der UI-Agent). Verschwinden beim nächsten Click/Button-Press (globaler
      Handler leert `movedIds`).
-  3. Selektions-Checkbox-Logik: `data.onToggleSelect(id)` bereitstellen, das
+  2. Selektions-Checkbox-Logik: `data.onToggleSelect(id)` bereitstellen, das
      `selectedIds` toggelt; `data.selected`-Flag auf den Nodes setzen.
-  4. Grenzfälle Verschieben:
-     - Notes dürfen sich nicht überlagern: Überlappung durch Verschieben wird
-       verhindert (Drop abgelehnt / Node snappt zurück auf letzte gültige Position)
-     - Single Note in Band-Bereich: KEIN automatischer Band-Beitritt; Note bleibt
-       außerhalb, Überlappung mit Band-Umriss wird verhindert
-     - Band-Umrisse dürfen sich nicht überlagern: Band-Drag mit Überlappung zu
-       einem anderen Band wird verhindert (Snap zurück)
+  3. Selektion-abbrechen-Button: Overlay-Button (z. B. near den Graph-Controls),
+     NUR sichtbar wenn mind. eine Box selektiert ist (`selectedActive.size > 0`).
+     Click leert die Selection. NEU: Beim Start eines NEUEN Selectwindows
+     (Shift+Drag auf leerer Pane) wird die Selection SOFORT geleert, nicht erst
+     beim Move.
+  4. Rechtsclick: Contextmenü bleibt UNVERÄNDERT (kein Selection-Reset über
+     Rechtsclick). Selektion erfolgt ausschließlich über Selectwindow-Ziehen
+     oder den Selektions-Button auf der Box.
+  5. Grenzfälle Verschieben (Snap-back): Notes dürfen sich nicht überlagern —
+     ein Drop der eine Überlappung erzeugen würde wird ABGELEHNT und die Note
+     snappt zurück auf ihre Position vor dem Drag. Gilt für:
+     - Single Note in Band-Bereich (kein automatischer Band-Beitritt)
+     - Note überlagert andere Note
+     - Band-Drag überlagert anderes Band-Umriss
      - Mehrere gleichzeitige Überlagerungen: alle betroffenen Kanten live routen
 - Tests: `npm run build`; `node test/run.mjs chromium`; `node test/repro.mjs fuzzdrag 6`
+- Feste Test-Parameter: Note-Löschen über ×-Button und Regelverstoß-Beobachtung
+  (`window.__violations`) müssen in den Tests abgedeckt sein.
 
 ## Merge-Reihenfolge (HAUPTAGENT)
 1. `feat/ux-graph-logic` mergen (liefert `data.onToggleSelect` + moved-Logik)
@@ -66,7 +75,6 @@ dateidisjunkte Aufträge mit sauberem Branch-/Commit-Workflow.
 3. Gesamt-Test: Chromium 52/52 + `fuzzdrag`
 
 ## Offene Entscheidungen (vor Beauftragung durch Hauptagent treffen)
-- Rechtsclick: Contextmenü bleibt geöffnet (Annahme: ja)
-- Checkbox-Kreis: neben dem ×-Button oder an seiner Stelle?
-- Grenzfälle: Snap-zurück (verhindern) vs. Violation melden — Plan nimmt
-  "verhindern/snappt zurück" an
+- Snap-back vs. Violationmelden bei Überlappung: Die Datei nimmt Snap-back an
+  (Drop abgelehnt, Note springt zurück). Alternative: Überlappung erlauben und
+  als Regelverstoß markieren — BITTE BESTÄTIGEN.
