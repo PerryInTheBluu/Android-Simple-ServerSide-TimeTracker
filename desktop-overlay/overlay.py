@@ -948,9 +948,9 @@ class OverlayApp:
         # feste Groesse, nicht resizable — alles auf einen Blick sichtbar.
         # update_idletasks + minsize, damit der WM die Groesse uebernimmt.
         win.update_idletasks()
-        win.minsize(480, 820)
-        win.geometry("480x820")
-        win.resizable(False, False)
+        win.minsize(400, 320)
+        win.geometry("480x780")
+        win.resizable(True, True)
         win.attributes("-topmost", True)
         try:
             win.attributes("-alpha", 0.97)
@@ -1464,8 +1464,62 @@ class OverlayApp:
                 self.corner.place_forget()
 
 
+    def dump_state(self, path="/tmp/st-overlay-state.json"):
+        """Debug-Schnittstelle: kompletter Zustand als JSON — Geometrie aller
+        Fenster, Widget-Baum mit bg/fg, Config, WS/API-Status, letzte Responses."""
+        def walk_widgets(w, depth=0):
+            out = []
+            try:
+                out.append({
+                    "depth": depth, "cls": w.winfo_class(), "name": str(w),
+                    "visible": bool(w.winfo_ismapped()),
+                    "geometry": w.winfo_geometry() if w.winfo_ismapped() else None,
+                    "bg": w.cget("bg") if "bg" in (w.keys() if hasattr(w, "keys") else []) else None,
+                    "fg": w.cget("fg") if "fg" in (w.keys() if hasattr(w, "keys") else []) else None,
+                    "text": (w.cget("text")[:40] if "text" in (w.keys() if hasattr(w, "keys") else []) else None),
+                })
+            except Exception:
+                pass
+            for c in w.winfo_children():
+                out.extend(walk_widgets(c, depth + 1))
+            return out
+        state = {
+            "timestamp": datetime.now().isoformat(),
+            "host": os.uname().nodename,
+            "root_geometry": self.root.winfo_geometry(),
+            "root_actual_size": [self.root.winfo_width(), self.root.winfo_height()],
+            "root_resizable": None,
+            "toplevels": [
+                {"title": t.wm_title() if hasattr(t, "wm_title") else "?",
+                 "geometry": t.winfo_geometry(), "req": [t.winfo_reqwidth(), t.winfo_reqheight()],
+                 "resizable": t.wm_resizable()}
+                for t in self.root.winfo_children() if isinstance(t, tk.Toplevel)
+            ],
+            "widgets": walk_widgets(self.root),
+            "config": self.cfg,
+            "ws_connected": self._ws_connected,
+            "timer_running": (self._timer_data or {}).get("running"),
+            "last_display_bg": (self._last_display or {}).get("bg"),
+            "self_bg_color": self.bg_color,
+            "dark": self.dark,
+        }
+        with open(path, "w") as f:
+            json.dump(state, f, indent=2, default=str)
+        return path
+
+    def _bind_debug_keys(self):
+        # F12: State-Dump nach /tmp/st-overlay-state.json
+        self.root.bind("<F12>", lambda e: print("state ->", self.dump_state()))
+
+
 if __name__ == "__main__":
     if tk is None:
         print("tkinter is required (python3-tk)", file=sys.stderr)
         sys.exit(1)
-    OverlayApp()
+    if "--dump" in sys.argv:
+        # headless-ish: App starten, nach 3s State dumpen, dann weiterlaufen
+        app = OverlayApp()
+        app.root.after(3000, lambda: print("state ->", app.dump_state()))
+        app.root.mainloop()
+    else:
+        OverlayApp()
