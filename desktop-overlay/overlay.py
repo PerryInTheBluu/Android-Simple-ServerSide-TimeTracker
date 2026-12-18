@@ -82,6 +82,17 @@ DEFAULT_CONFIG = {
 # Helpers
 # ---------------------------------------------------------------------------
 
+def _shade(hex_color, factor):
+    """Pastell-Helligkeit anpassen (factor > 1 heller)."""
+    try:
+        h = hex_color.lstrip("#")
+        r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+        r = min(255, int(r * factor)); g = min(255, int(g * factor)); b = min(255, int(b * factor))
+        return f"#{r:02x}{g:02x}{b:02x}"
+    except Exception:
+        return hex_color
+
+
 def load_config():
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     if CONFIG_FILE.exists():
@@ -934,11 +945,48 @@ class OverlayApp:
     def _open_settings(self):
         win = tk.Toplevel(self.root)
         win.title("ST Overlay Settings")
-        win.geometry("460x300")
+        # feste Groesse, nicht resizable — alles auf einen Blick sichtbar
+        win.geometry("470x360")
+        win.resizable(False, False)
         win.attributes("-topmost", True)
+        # pastell glass: halbtransparentes Fenster
+        try:
+            win.attributes("-alpha", 0.95)
+        except Exception:
+            pass
+        glass_bg = "#2a2a33" if self.dark else "#f4f4f8"
+        win.configure(bg=glass_bg)
+        # dezente Haarlinie statt knalligem Rahmen
+        try:
+            win.configure(highlightthickness=1, highlightbackground="#9AA1B2" if not self.dark else "#3a3a44")
+        except Exception:
+            pass
 
-        tk.Button(win, text="✕", width=2, command=win.destroy).grid(row=0, column=2, sticky="ne", padx=4, pady=4)
-        tk.Label(win, text="ST Overlay Settings", font=("DejaVu Sans", 10, "bold")).grid(row=0, column=0, columnspan=2, sticky="w", padx=8, pady=6)
+        def pastel_btn(parent, text, color, command, width=12):
+            # abgerundeter Pastell-Button (Canvas), monochromer Text
+            c = tk.Canvas(parent, width=width * 9, height=30, bg=glass_bg,
+                          highlightthickness=0, bd=0)
+            r = 14
+            w = width * 9
+            c.create_round_rect = None  # Platzhalter, echtes Zeichnen in redraw
+            def redraw(*_):
+                c.delete("btn")
+                c.create_polygon(
+                    r, 1, w - r, 1, w - 2, r, w - 1, 15, w - 2, 29 - r,
+                    w - r, 29, r, 29, 2, 29 - r, 1, 15, 2, r,
+                    fill=color, outline="", tags=("btn", "bg"), smooth=True)
+                c.create_text(w // 2, 15, text=text, fill="#1a1a1a",
+                              font=("DejaVu Sans", 9, "bold"), tags=("btn", "txt"))
+            redraw()
+            c.bind("<Button-1>", lambda e: command())
+            c.bind("<Enter>", lambda e: c.itemconfig("bg", fill=_shade(color, 1.12)))
+            c.bind("<Leave>", lambda e: c.itemconfig("bg", fill=color))
+            return c
+
+        tk.Button(win, text="×", width=2, command=win.destroy, bg=glass_bg, fg="#9AA1B2",
+                  activebackground=glass_bg, relief="flat", bd=0).grid(row=0, column=2, sticky="ne", padx=6, pady=6)
+        tk.Label(win, text="ST Overlay Settings", font=("DejaVu Sans", 10, "bold"),
+                 bg=glass_bg, fg="#9AA1B2" if self.dark else "#555").grid(row=0, column=0, columnspan=2, sticky="w", padx=8, pady=6)
 
         entries = {}
         fields = [
@@ -964,11 +1012,11 @@ class OverlayApp:
             ("countdown_minutes", "Countdown (min ab Start, 0=aus)"),
         ]
         # collapsible "advanced" section - collapsed by default
-        adv = tk.Frame(win)
+        adv = tk.Frame(win, bg=glass_bg)
         adv.grid(row=2, column=0, columnspan=3, sticky="ew")
         adv.grid_remove()
         for i, (key, label) in enumerate(fields):
-            tk.Label(adv, text=label).grid(row=i, column=0, sticky="w", padx=5, pady=2)
+            tk.Label(adv, text=label, bg=glass_bg, fg="#9AA1B2" if self.dark else "#555").grid(row=i, column=0, sticky="w", padx=5, pady=2)
             e = tk.Entry(adv, width=32)
             e.insert(0, str(self.cfg.get(key, "")))
             e.grid(row=i, column=1, padx=5, pady=2)
@@ -979,13 +1027,14 @@ class OverlayApp:
         def toggle_adv():
             if adv_open.get():
                 adv.grid()
-                win.geometry("460x680")
+                win.geometry("470x780")
             else:
                 adv.grid_remove()
-                win.geometry("460x300")
-            adv_btn.config(text="⚙ Erweiterte Einstellungen ▾" if adv_open.get() else "⚙ Erweiterte Einstellungen ▸")
+                win.geometry("470x360")
+            adv_btn.itemconfig("txt", text="Erweiterte Einstellungen ▾" if adv_open.get() else "Erweiterte Einstellungen ▸")
 
-        adv_btn = tk.Button(win, text="⚙ Erweiterte Einstellungen ▸", command=lambda: (adv_open.set(not adv_open.get()), toggle_adv()))
+        adv_btn = pastel_btn(win, "Erweiterte Einstellungen ▸", "#9AA1B2",
+                             lambda: (adv_open.set(not adv_open.get()), toggle_adv()), width=30)
         adv_btn.grid(row=1, column=0, columnspan=3, sticky="w", padx=8, pady=4)
 
         row = 3
@@ -1082,13 +1131,13 @@ class OverlayApp:
             set_status(f"Autostart {state}" + (f" ({out.strip()})" if out and "error" in out.lower() else ""))
 
         btn_row = row + 6
-        tk.Button(win, text="Save", command=save).grid(row=btn_row, column=0, pady=10, padx=5)
-        tk.Button(win, text="⬇ Update", command=do_update).grid(row=btn_row, column=1, pady=10, padx=5)
-        tk.Button(win, text="↻ Neustart", command=do_restart).grid(row=btn_row, column=2, pady=10, padx=5)
-        tk.Button(win, text="✕ Schließen", command=do_close).grid(row=btn_row, column=3, pady=10, padx=5)
-        autostart_btn = tk.Button(win, text="Autostart: " + ("an" if autostart_enabled() else "aus") + " umschalten", command=do_toggle_autostart)
+        pastel_btn(win, "Save", "#88ADA1", save, width=10).grid(row=btn_row, column=0, pady=10, padx=5)
+        pastel_btn(win, "Update", "#89A7C2", do_update, width=10).grid(row=btn_row, column=1, pady=10, padx=5)
+        pastel_btn(win, "Neustart", "#9AA1B2", do_restart, width=10).grid(row=btn_row, column=2, pady=10, padx=5)
+        pastel_btn(win, "Schließen", "#C48B8B", do_close, width=10).grid(row=btn_row, column=3, pady=10, padx=5)
+        autostart_btn = pastel_btn(win, "Autostart: " + ("an" if autostart_enabled() else "aus") + " umschalten", "#9AA1B2", do_toggle_autostart, width=34)
         autostart_btn.grid(row=btn_row + 1, column=0, columnspan=4, sticky="w", padx=5, pady=2)
-        tk.Label(win, textvariable=status_var).grid(row=btn_row + 2, column=0, columnspan=3, sticky="w", padx=5)
+        tk.Label(win, textvariable=status_var, bg=glass_bg, fg="#9AA1B2" if self.dark else "#777").grid(row=btn_row + 2, column=0, columnspan=3, sticky="w", padx=5)
 
         # footer: version + last data change ("last changed")
         stand = self._last_change.strftime("%Y-%m-%d %H:%M:%S") if self._last_change else "–"
