@@ -1120,7 +1120,9 @@ class OverlayApp:
         # While the WebSocket is connected it pushes timer changes, so the HTTP
         # poll only needs to run as a slow fallback (battery saving).
         if self._ws_connected:
-            interval = max(5000, int(self.cfg.get("timer_poll_ws_ms", 60000)))
+            # WS pusht Änderungen, aber als Fallback bei verpasstem Push
+            # öfter pollen (sonst hängt eine gestoppte Aktivität bis zu 60s).
+            interval = max(5000, int(self.cfg.get("timer_poll_ws_ms", 15000)))
         else:
             interval = max(1000, int(self.cfg.get("timer_interval_ms", 5000)))
         self._timer_job = self.root.after(interval, self._poll_timer)
@@ -1391,6 +1393,14 @@ class OverlayApp:
             self.root.configure(bg=d["bg"])
             self.label.config(text=d["label"], bg=d["bg"], fg=d["fg"])
             self.sublabel.config(text=d["sublabel"], bg=d["bg"], fg=d["fg"])
+        # grip/corner/buttons follow the current bg on EVERY render, not only
+        # on change — otherwise the grip keeps the initial theme bg (grey in
+        # light mode) while root/labels already show the activity color.
+        if d.get("show_grip"):
+            self.grip.config(bg=d["bg"], fg=d["fg"])
+            self.grip.place(relx=1.0, rely=1.0, anchor="se")
+        else:
+            self.grip.place_forget()
         pomodoro = d.get("pomodoro_label", "")
         if pomodoro != self._last_pomodoro:
             self._last_pomodoro = pomodoro
@@ -1402,13 +1412,6 @@ class OverlayApp:
                 self.pomodoro_label.config(text=pomodoro, bg=d["bg"], fg=d["fg"])
                 self.pomodoro_label.pack(expand=True, fill="both")
             self.sublabel.pack(expand=True, fill="both")
-            # grip follows the current bg (was: stuck on theme bg -> black
-            # square on colored overlay) and can be hidden via toggle
-            if d.get("show_grip"):
-                self.grip.config(bg=d["bg"])
-                self.grip.place(relx=1.0, rely=1.0, anchor="se")
-            else:
-                self.grip.place_forget()
         if d.get("show_pause"):
             mode = "pause"
         elif d.get("show_repeat"):
