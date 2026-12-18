@@ -73,6 +73,9 @@ export interface TodoEdgeData {
   // A2: Kreuzungspunkte auf dieser Kante, an denen ein Halbkreis-Bogen
   // ("Hubel") gezeichnet wird, damit klar ist, dass sich die Linien nicht berühren
   hops?: Hop[];
+  // A4: Pro innerem Wegpunkt maximaler Corner-Radius (abstandsabhaengig zu
+  // Boxen, damit gerundete Ecken in schmale Korridore keine Box schneiden).
+  cornerRadii?: number[];
   // Debug: finale Tag-Position (absolut, aus tagLayout.ts deoverlapt)
   tagPos?: FlowPoint;
   [key: string]: unknown;

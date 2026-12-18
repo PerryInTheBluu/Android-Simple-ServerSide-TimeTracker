@@ -26,6 +26,7 @@ function buildPath(
   targetY: number,
   points: FlowPoint[] | undefined,
   hops?: Hop[],
+  cornerRadii?: number[],
 ): { d: string; endX: number; endY: number; angle: number } {
   let pts: FlowPoint[];
   if (points && points.length >= 2) {
@@ -70,7 +71,10 @@ function buildPath(
     if (i < pts.length - 2 && segHops.length === 0) {
       const p2 = pts[i + 2];
       const nextLen = Math.hypot(p2.x - p1.x, p2.y - p1.y);
-      const r = Math.min(CORNER_RADIUS, segLen / 2, nextLen / 2);
+      // cornerRadii cappt den Radius am Box-Abstand (schmale Korridore):
+      // Der Bogen liegt innerhalb Radius p1, ein Radius < Box-Abstand kann
+      // die Box daher nicht beruehren.
+      const r = Math.min(cornerRadii?.[i + 1] ?? CORNER_RADIUS, segLen / 2, nextLen / 2);
       if (r > 0.5) {
         const ux = (p1.x - p0.x) / (segLen || 1);
         const uy = (p1.y - p0.y) / (segLen || 1);
@@ -166,7 +170,7 @@ function hitPathD(pts: FlowPoint[]): string {
 function CustomEdge(props: EdgeProps<TodoEdge>) {
   const { sourceX, sourceY, targetX, targetY, data, selected } = props;
   const cyclic = data?.cyclic ?? false;
-  const { d, endX, endY, angle } = buildPath(sourceX, sourceY, targetX, targetY, data?.pts as FlowPoint[] | undefined, data?.hops);
+  const { d, endX, endY, angle } = buildPath(sourceX, sourceY, targetX, targetY, data?.pts as FlowPoint[] | undefined, data?.hops, data?.cornerRadii);
   const cls = `todo-edge${selected ? ' selected' : ''}${cyclic ? ' cyclic' : ''}`;
   const pts = (data?.pts as FlowPoint[] | undefined) ?? [];
 

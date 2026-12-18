@@ -112,6 +112,34 @@ export function routeLive({ s, t, obstacles, taken, sBox, tBox }: LiveRouteInput
     ysSet.add(b.y1 - GAP);
     ysSet.add(b.y2 + GAP);
   }
+  // Mid-Gap-Tracks: Bei schmalem Abstand (< 2*GAP) zwischen zwei Boxen
+  // (inkl. Source/Ziel) werden Tracks in der Luecke ergaenzt.
+  // Feste FINE-Tracks direkt neben den Boxen versinken bei Luecken < 2*FINE
+  // inside der Nachbarbox; die Mittellinie bleibt bei jeder positiven Luecke
+  // kollisionsfrei. Ohne solche Tracks ist z. B. ein 1,9px-Korridor zwischen
+  // Source und Target unerreichbar — Dijkstra scheitert und der Fallback
+  // kreuzt Boxen. (Die Mittellinie ist der Fall count=1 unten.)
+  const gapBoxes = [...obstacles, sBox, tBox].filter((b): b is RouteBox => Boolean(b));
+  // Pro schmaler Luecke mehrere Tracks (Korridor-Streuung): ein einzelner
+  // Mid-Track erzwingt kollineare Ueberlappungen, wenn mehrere Kanten denselben
+  // Bottleneck passieren muessen. Anzahl so waehlen, dass der Abstand
+  // zwischen Tracks >= ~2px bleibt (sonst waeren sie fuer den Checker
+  // kollinear), cap 6 fuer Grid-Groesse.
+  const addGapTracks = (set: Set<number>, left: number, gap: number): void => {
+    const count = Math.max(1, Math.min(6, Math.floor(gap / 2 - 1)));
+    for (let k = 1; k <= count; k++) set.add(left + (gap * k) / (count + 1));
+  };
+  for (let i = 0; i < gapBoxes.length; i++) {
+    for (let j = i + 1; j < gapBoxes.length; j++) {
+      const a = gapBoxes[i], b = gapBoxes[j];
+      const gapX1 = b.x1 - a.x2, gapX2 = a.x1 - b.x2;
+      if (gapX1 > 0 && gapX1 < 2 * GAP) addGapTracks(xsSet, a.x2, gapX1);
+      if (gapX2 > 0 && gapX2 < 2 * GAP) addGapTracks(xsSet, b.x2, gapX2);
+      const gapY1 = b.y1 - a.y2, gapY2 = a.y1 - b.y2;
+      if (gapY1 > 0 && gapY1 < 2 * GAP) addGapTracks(ysSet, a.y2, gapY1);
+      if (gapY2 > 0 && gapY2 < 2 * GAP) addGapTracks(ysSet, b.y2, gapY2);
+    }
+  }
   const xs = [...xsSet].sort((a, b) => a - b);
   const ys = [...ysSet].sort((a, b) => a - b);
   const nx = xs.length, ny = ys.length;
@@ -156,12 +184,15 @@ export function routeLive({ s, t, obstacles, taken, sBox, tBox }: LiveRouteInput
     }
   }
 
-  // Target-Approach: Der linke Handle wird horizontal VON LINKS angeflogen.
-  // Goal-Zelle ist einen GAP links vom Target (dort liegt ein Track, weil
-  // die Target-Box in obstacles ist). Sonst wuerde Dijkstra auf x=t.x
-  // vertikal ENTLANG DES BOXRANDS zum Handle-Y laufen.
-  const goalX = t.x - GAP;
-  const tix = xIndex.get(goalX) ?? tixT;
+  // Target-Approach: Goal ist der Handle-Track x=t.x mit horizontaler Ankunft
+  // VON LINKS (dir=1). Das finale Segment wird im Graph geprueft: klare
+  // Hindernis-Geometrie (exakt) und tBox nur am Endpunkt (blockedByEndBox
+  // exemptiert genau diese horizontale Ziel-Segment). Ein vertikaler Lauf
+  // ENTLANG DES TARGET-RANDs ist wegen exakter Geometrie blockiert und wird
+  // mit dir=3/4 anyway nicht als Goal akzeptiert. Ein Goal einen GAP links
+  // waere in schmalen Korridoren unerreichbar (horizontale Ankunft von links
+  // durch eine Nachbarbox blockiert), obwohl der Korridor vertikal frei ist.
+  const tix = tixT;
   // Zustand: ((ix * ny) + iy) * 5 + dir
   const stateId = (ix: number, iy: number, dir: number) => (ix * ny + iy) * 5 + dir;
   const dist = new Map<number, number>();
@@ -244,17 +275,33 @@ export function routeLive({ s, t, obstacles, taken, sBox, tBox }: LiveRouteInput
     // Fallback (Best Effort, degenerierter Stand z. B. ueberlappte Nodes,
     // bei denen Start oder Ziel in einer fremden Box versunken ist):
     // Die naive S-Route nur verwenden, wenn sie kollisionsfrei ist — sonst
-    // ueber ALLEN Hindernissen hinweg routten. So werden Box-Kreuzungen
-    // im Fallback minimized statt guaranteed.
+    // ueber ALLE Hindernisse hinweg routten (oben oder unten, Anflug links).
+    // Die fruehere Variante "ueber allen Hindernissen" liess die vertikalen
+    // Abfaenge selbst durch Boxen laufen; hier werden Outer-Kandidaten auf
+    // Kollisionsfreiheit geprueft (Strichstart/Pfeilspitze ausgenommen).
     if (t.x > s.x + 8) {
       const mx = Math.min(Math.max((s.x + t.x) / 2, s.x + 4), t.x - 4);
       const naive: FlowPoint[] = [s, { x: mx, y: s.y }, { x: mx, y: t.y }, t];
       if (!pathHitsObstacles(naive, obstacles)) return naive;
     }
-    // Fallback ueber ALLEN Hindernissen hinweg routten — Source/Ziel-Boxen
-    // mit einbeziehen, sonst kreuzt die Ober-Kante genau diese Boxen.
-    const minY = Math.min(s.y, t.y, sBox?.y1 ?? Infinity, tBox?.y1 ?? Infinity, ...obstacles.map((b) => b.y1));
-    return [s, { x: s.x + 20, y: s.y }, { x: s.x + 20, y: minY - 24 }, { x: t.x - 20, y: minY - 24 }, { x: t.x - 20, y: t.y }, t];
+    const leftX = Math.min(s.x, t.x, ...gapBoxes.map((b) => b.x1)) - GAP;
+    const topY = Math.min(s.y, t.y, ...gapBoxes.map((b) => b.y1)) - GAP;
+    const botY = Math.max(s.y, t.y, ...gapBoxes.map((b) => b.y2)) + GAP;
+    const candidates: FlowPoint[][] = [
+      [s, { x: s.x + GAP, y: s.y }, { x: s.x + GAP, y: topY }, { x: leftX, y: topY }, { x: leftX, y: t.y }, t],
+      [s, { x: s.x + GAP, y: s.y }, { x: s.x + GAP, y: botY }, { x: leftX, y: botY }, { x: leftX, y: t.y }, t],
+    ];
+    const outerClear = (pts: FlowPoint[]): boolean => {
+      for (let i = 0; i < pts.length - 1; i++) {
+        const a = pts[i], b = pts[i + 1];
+        const last = i === pts.length - 2;
+        if (obstacles.some((o) => segHitsBoxExact(a.x, a.y, b.x, b.y, o))) return false;
+        if (i > 0 && sBox && segHitsBoxExact(a.x, a.y, b.x, b.y, sBox)) return false;
+        if (!last && tBox && segHitsBoxExact(a.x, a.y, b.x, b.y, tBox)) return false;
+      }
+      return true;
+    };
+    return candidates.find(outerClear) ?? candidates[0];
   }
 
   // Pfad rekonstruieren und kollineare Punkte entfernen.

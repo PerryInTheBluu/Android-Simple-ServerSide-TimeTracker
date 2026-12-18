@@ -978,6 +978,9 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
     const maxDegree = avoidBoxes.reduce((m, b) => Math.max(m, b.inCount ?? 1, b.outCount ?? 1), 0);
     const avoidEnabled = avoidEdges.length <= 16 && maxDegree <= 12;
     let avoidRoutes = new Map<string, FlowPoint[]>();
+    let avoidOverlap = false;
+    let avoidJunction = false;
+    let avoidError = '';
     if (avoidEnabled && isAvoidLoaded()) {
       try {
         const routes = avoidEngine.setGraph(avoidBoxes, avoidEdges);
@@ -999,11 +1002,56 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
             }
           }
         }
-        if (!overlap) avoidRoutes = routes;
+        if (!overlap) {
+          // T-Junctions ebenfalls verbieten: ein Wegpunkt einer Route liegt
+          // auf dem Mittelstück einer anderen Route (ausser am Boxrand).
+          // Proper Crossings sind okay (computeHops setzt dort einen Hop).
+          const EPS = 1.5;
+          const pointOnSeg = (p: FlowPoint, a: FlowPoint, b: FlowPoint): boolean => {
+            const cross = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+            if (Math.abs(cross) > EPS) return false;
+            return Math.min(a.x, b.x) - EPS <= p.x && p.x <= Math.max(a.x, b.x) + EPS
+              && Math.min(a.y, b.y) - EPS <= p.y && p.y <= Math.max(a.y, b.y) + EPS;
+          };
+          const onAnyBorder = (p: FlowPoint): boolean => [...allBoxes.values()].some((b) =>
+            p.x >= b.x1 - EPS && p.x <= b.x2 + EPS && p.y >= b.y1 - EPS && p.y <= b.y2 + EPS &&
+            (Math.abs(p.x - b.x1) < EPS || Math.abs(p.x - b.x2) < EPS ||
+              Math.abs(p.y - b.y1) < EPS || Math.abs(p.y - b.y2) < EPS));
+          let junction = false;
+          outerJ: for (let i = 0; i < all.length; i++) {
+            for (let j = 0; j < all.length; j++) {
+              if (i === j) continue;
+              const A = all[i], B = all[j];
+              for (const p of A) {
+                for (let b = 0; b < B.length - 1; b++) {
+                  if (pointOnSeg(p, B[b], B[b + 1]) && !onAnyBorder(p)) {
+                    junction = true;
+                    break outerJ;
+                  }
+                }
+              }
+            }
+          }
+          avoidJunction = junction;
+          if (!junction) avoidRoutes = routes;
+          else avoidOverlap = true;
+        } else avoidOverlap = true;
       } catch (err) {
+        avoidError = String(err);
         console.error('Avoid-Routing fehlgeschlagen, Fallback auf ELK/routeLive', err);
       }
     }
+    // Debug/Test-Hook: aktueller Routing-Stand (Guard, WASM, Route-Anzahl).
+    (window as unknown as { __avoidRouting?: unknown }).__avoidRouting = {
+      enabled: avoidEnabled,
+      active: avoidEnabled && isAvoidLoaded() && avoidRoutes.size > 0,
+      routes: avoidRoutes.size,
+      edges: avoidEdges.length,
+      maxDegree,
+      overlap: avoidOverlap,
+      junction: avoidJunction,
+      error: avoidError,
+    };
     // Validierung pro Kante: Der Avoid-Router fallbackt bei "Path not found"
     // auf Center-to-Center (verstoesst gegen Docking-Regel). Deshalb Endpunkte
     // gegen die exakten Handle-Positionen pruefen; bei Abweichung gilt das
@@ -1020,11 +1068,41 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
       });
     }
     const eqPt = (a: FlowPoint, b: FlowPoint) => Math.abs(a.x - b.x) < 0.5 && Math.abs(a.y - b.y) < 0.5;
+    // Zusaetzliche Geometrie-Validierung: Avoid-Routen duerfen keine Box
+    // beruehren oder durchqueren (ausser punktuell Strichstart/Pfeilspitze,
+    // exakte Geometrie wie die Rules-Engine). Bei Verstoess Fallback auf
+    // ELK/routeLive fuer diese Kante.
+    const avoidRouteClear = (e: (typeof mapped)[number], pts: FlowPoint[]): boolean => {
+      for (const [id, box] of allBoxes) {
+        const isSource = id === e.source;
+        const isTarget = id === e.target;
+        if (!isSource && !isTarget) {
+          if (pathHitsObstacles(pts, [box])) return false;
+          continue;
+        }
+        if (isSource) {
+          if (pts.length > 2 && pathHitsObstacles(pts.slice(1), [box])) return false;
+          const a = pts[0], b = pts[1];
+          const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+          const a2 = { x: a.x + ((b.x - a.x) / len) * 0.5, y: a.y + ((b.y - a.y) / len) * 0.5 };
+          if (pathHitsObstacles([a2, b], [box])) return false;
+        }
+        if (isTarget) {
+          if (pts.length > 2 && pathHitsObstacles(pts.slice(0, -1), [box])) return false;
+          const a = pts[pts.length - 2], b = pts[pts.length - 1];
+          const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+          const b2 = { x: b.x - ((b.x - a.x) / len) * 0.5, y: b.y - ((b.y - a.y) / len) * 0.5 };
+          if (pathHitsObstacles([a, b2], [box])) return false;
+        }
+      }
+      return true;
+    };
     const validAvoid = (e: (typeof mapped)[number]): FlowPoint[] | undefined => {
       const pts = avoidRoutes.get(e.id);
       const h = handlePts.get(e.id);
       if (!pts || pts.length < 2 || !h) return undefined;
-      return eqPt(pts[0], h.s) && eqPt(pts[pts.length - 1], h.t) ? pts : undefined;
+      if (!eqPt(pts[0], h.s) || !eqPt(pts[pts.length - 1], h.t)) return undefined;
+      return avoidRouteClear(e, pts) ? pts : undefined;
     };
 
     // Pass 1: nicht betroffene Kanten behalten ihre ELK-Punkte (Taken-Basis
@@ -1068,9 +1146,25 @@ export default function TodoFlowGraph({ todos, draggable = false, onDraggingChan
     }
     const hops = computeHops(edgePts);
 
+    // A4: Corner-Radius pro innerem Wegpunkt auf denBox-Abstand begrenzen.
+    // Der gerundete Bogen liegt innerhalb Radius des Wegpunkts; ein Radius
+    // kleiner als der Abstand zur naechsten Box kann diese daher nicht
+    // schneiden (wichtig in schmalen Korridoren mit FINE-Tracks).
+    const cornerRadiiFor = (pts: FlowPoint[]): number[] =>
+      pts.map((p, i) => {
+        if (i === 0 || i === pts.length - 1) return 8;
+        let clearance = Infinity;
+        for (const b of allBoxes.values()) {
+          const dx = Math.max(b.x1 - p.x, 0, p.x - b.x2);
+          const dy = Math.max(b.y1 - p.y, 0, p.y - b.y2);
+          clearance = Math.min(clearance, Math.hypot(dx, dy));
+        }
+        return Math.max(0, Math.min(8, clearance - 0.5));
+      });
+
     const withPts = mapped.map((e) => ({
       ...e,
-      data: { ...e.data, hops: hops.get(e.id) ?? [], pts: edgePts.get(e.id)?.pts ?? [], showId: debug },
+      data: { ...e.data, hops: hops.get(e.id) ?? [], pts: edgePts.get(e.id)?.pts ?? [], showId: debug, cornerRadii: cornerRadiiFor(edgePts.get(e.id)?.pts ?? []) },
     }));
     return withPts;
   }, [layoutEdges, posWithLive, layoutNodes, layoutBands, blackboxes, debug, theme, avoidEngine]);
