@@ -972,8 +972,7 @@ class OverlayApp:
                           font=("DejaVu Sans", 9, "bold"), cursor="hand2")
             return b
 
-        tk.Button(win, text="×", width=2, command=win.destroy, bg=glass_bg, fg="#9AA1B2",
-                  activebackground=glass_bg, relief="flat", bd=0).grid(row=0, column=2, sticky="ne", padx=6, pady=6)
+        # (WM-Titelleiste hat eigenen Close-Button — kein × oben rechts noetig)
 
         entries = {}
         fields = [
@@ -999,6 +998,30 @@ class OverlayApp:
             ("countdown_minutes", "Countdown (min ab Start, 0=aus)"),
         ]
         # collapsible "advanced" section - default OFFEN, Fenster ist gross genug
+
+        def pretty_check(parent, text, var, r):
+            # Canvas-Checkbox: abgerundetes Quadrat, pastellgruen wenn an
+            box = tk.Canvas(parent, width=16, height=16, bg=glass_bg,
+                            highlightthickness=0, bd=0)
+            lbl = tk.Label(parent, text=text, bg=glass_bg,
+                           fg="#9AA1B2" if self.dark else "#555", font=("DejaVu Sans", 9))
+            def draw(*_):
+                box.delete("all")
+                on = bool(var.get())
+                fill = "#88ADA1" if on else glass_bg
+                box.create_polygon(3,5, 5,3, 11,3, 13,5, 13,11, 11,13, 5,13, 3,11,
+                                   fill=fill, outline="#9AA1B2", width=1, smooth=True, tags="sq")
+                if on:
+                    box.create_line(5,8.5, 7.5,11, 11,5.5, fill="#1a1a1a", width=2,
+                                    capstyle="round", joinstyle="round")
+            var.trace_add("write", draw)
+            draw()
+            box.grid(row=r, column=0, sticky="w", padx=(5,4), pady=3)
+            lbl.grid(row=r, column=1, sticky="w", pady=3)
+            box.bind("<Button-1>", lambda e: var.set(not var.get()))
+            lbl.bind("<Button-1>", lambda e: var.set(not var.get()))
+            return box, lbl
+
         adv = tk.Frame(win, bg=glass_bg)
         adv.grid(row=2, column=0, columnspan=3, sticky="ew")
         for i, (key, label) in enumerate(fields):
@@ -1023,17 +1046,17 @@ class OverlayApp:
 
         row = 3
         ws_var = tk.BooleanVar(value=self.cfg.get("use_websocket", True))
-        cb = tk.Checkbutton(win, text="Use WebSocket (push, battery-saving)", variable=ws_var, bg=glass_bg, fg="#9AA1B2" if self.dark else "#555", activebackground=glass_bg, activeforeground="#9AA1B2" if self.dark else "#555", selectcolor="#88ADA1", highlightthickness=0, font=("DejaVu Sans", 9)); cb.grid(row=row, column=0, columnspan=2, sticky="w", padx=5, pady=3)
+        pretty_check(win, "Use WebSocket (push, battery-saving)", ws_var, row)
         grip_var = tk.BooleanVar(value=self.cfg.get("show_scale_grip", True))
-        cb = tk.Checkbutton(win, text="Skalier-Dreieck anzeigen (Ecke unten rechts)", variable=grip_var, bg=glass_bg, fg="#9AA1B2" if self.dark else "#555", activebackground=glass_bg, activeforeground="#9AA1B2" if self.dark else "#555", selectcolor="#88ADA1", highlightthickness=0, font=("DejaVu Sans", 9)); cb.grid(row=row + 1, column=0, columnspan=2, sticky="w", padx=5, pady=3)
+        pretty_check(win, "Skalier-Dreieck anzeigen (Ecke unten rechts)", grip_var, row + 1)
         corner_var = tk.BooleanVar(value=self.cfg.get("show_vibe_corner", True))
-        cb = tk.Checkbutton(win, text="KDE-Aktivitäts-Punkt anzeigen (Ecke rechts oben)", variable=corner_var, bg=glass_bg, fg="#9AA1B2" if self.dark else "#555", activebackground=glass_bg, activeforeground="#9AA1B2" if self.dark else "#555", selectcolor="#88ADA1", highlightthickness=0, font=("DejaVu Sans", 9)); cb.grid(row=row + 2, column=0, columnspan=2, sticky="w", padx=5, pady=3)
+        pretty_check(win, "KDE-Aktivitäts-Punkt anzeigen (Ecke rechts oben)", corner_var, row + 2)
         alarm_var = tk.BooleanVar(value=self.cfg.get("alarm_sound", False))
-        cb = tk.Checkbutton(win, text="Weckton bei Pomodoro/Countdown-Ablauf (Blinken immer an)", variable=alarm_var, bg=glass_bg, fg="#9AA1B2" if self.dark else "#555", activebackground=glass_bg, activeforeground="#9AA1B2" if self.dark else "#555", selectcolor="#88ADA1", highlightthickness=0, font=("DejaVu Sans", 9)); cb.grid(row=row + 3, column=0, columnspan=2, sticky="w", padx=5, pady=3)
+        pretty_check(win, "Weckton bei Pomodoro/Countdown-Ablauf (Blinken immer an)", alarm_var, row + 3)
         autoclose_var = tk.BooleanVar(value=self.cfg.get("dashboard_autoclose", True))
-        cb = tk.Checkbutton(win, text="Dashboard schließt sich bei Wechsel der Aktivität", variable=autoclose_var, bg=glass_bg, fg="#9AA1B2" if self.dark else "#555", activebackground=glass_bg, activeforeground="#9AA1B2" if self.dark else "#555", selectcolor="#88ADA1", highlightthickness=0, font=("DejaVu Sans", 9)); cb.grid(row=row + 4, column=0, columnspan=2, sticky="w", padx=5, pady=3)
+        pretty_check(win, "Dashboard schließt sich bei Wechsel der Aktivität", autoclose_var, row + 4)
         showpomodoro_var = tk.BooleanVar(value=self.cfg.get("show_pomodoro", False))
-        cb = tk.Checkbutton(win, text="Pomodoro-Timer als zusätzliche Zeile im Overlay anzeigen", variable=showpomodoro_var, bg=glass_bg, fg="#9AA1B2" if self.dark else "#555", activebackground=glass_bg, activeforeground="#9AA1B2" if self.dark else "#555", selectcolor="#88ADA1", highlightthickness=0, font=("DejaVu Sans", 9)); cb.grid(row=row + 5, column=0, columnspan=2, sticky="w", padx=5, pady=3)
+        pretty_check(win, "Pomodoro-Timer als zusätzliche Zeile im Overlay anzeigen", showpomodoro_var, row + 5)
 
         status_var = tk.StringVar(value="")
 
