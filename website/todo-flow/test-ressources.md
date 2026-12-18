@@ -1,6 +1,6 @@
 # Test-Ressourcen Todo-Flow — Orientierung für Sessions
 
-Stand: 2026-12-17. Diese Datei beschreibt, wo eine Session arbeiten darf/muss,
+Stand: 2026-12-18. Diese Datei beschreibt, wo eine Session arbeiten darf/muss,
 welche Server-Ports belegt sind und alles Wichtige zum Testen.
 
 ## 1. Arbeitsorte (Worktrees) — nicht vermischen
@@ -8,12 +8,12 @@ welche Server-Ports belegt sind und alles Wichtige zum Testen.
 | Ort | Branch | Zweck |
 |---|---|---|
 | `/home/piusd/Projekte/Android-Simple-ServerSide-TimeTracker` | `feat/todo-graph-planner` | Haupt-Repo, Nicht anfassen für Todo-Flow |
-| `/tmp/wt-merge` | `feat/todo-flow-merge-check` | **Todo-Flow-Arbeitsplatz** (S1+S2+S3 gemergt) |
-| `/tmp/wt-gui` | `feat/todo-flow-merge-check` | GUI-Dev-Server des Users (Port 5173) |
+| `/tmp/wt-merge` | `feat/test-optimization` | **Todo-Flow-Arbeitsplatz** (kanonischer Stand) |
+| `/tmp/wt-gui` | `feat/test-optimization` | GUI-Dev-Server des Users (Port 5173) |
 
 - Todo-Flow-Code liegt ONLY unter `website/todo-flow/` im Worktree `/tmp/wt-merge`.
 - `/tmp/wt-merge/website/todo-flow/node_modules` ist ein Symlink auf das Haupt-Repo — nicht löschen.
-- Nach jedem Push: `git -C /tmp/wt-gui reset --hard origin/feat/todo-flow-merge-check`.
+- Nach jedem Push: `git -C /tmp/wt-gui fetch origin && git -C /tmp/wt-gui reset --hard origin/feat/test-optimization`.
   Der User muss den Dev-Server dann neu starten (vite.config wurde ggf. geändert).
 
 ## 2. Ports — Trennung parallel laufender Sessions
@@ -21,15 +21,18 @@ welche Server-Ports belegt sind und alles Wichtige zum Testen.
 | Port | Wer | Nicht anfassen |
 |---|---|---|
 | **5173** | GUI-Dev-Server (`/tmp/wt-gui`, `vite --port 5173`) | **niemals killen** — User testet live darin |
-| **5399** | Test-Suite `node test/run.mjs chromium` (startet eigenen `vite preview`) | nur für Tests |
-| **5401** | Fuzz `node test/repro.mjs fuzz|fuzzdrag` (eigener `vite preview`) | nur für Tests |
+| **5399** | Test-Suite `node test/run.mjs` (static-server.mjs auf `dist`) | nur für Tests |
+| **5401** | Fuzz `node test/repro.mjs fuzz|fuzzdrag` (static-server.mjs) | nur für Tests |
+| **5440** | Layout-Repro `node test/layout-repro.mjs` (static-server.mjs) | nur für Tests |
 
-- Eigene Ad-hoc-Testskripte ebenfalls auf 5399/5401 oder einen freien Port ausweichen.
-- Vor Testläufen prüfen: `ss -tln | grep -E ':(5399|5401)'` — ein verwaister `vite preview`
+- Seit Roadmap Punkt 6 nutzen ALLE Runner `static-server.mjs` — kein `vite preview` mehr.
+- Eigene Ad-hoc-Testskripte auf einen freien Port ausweichen (z. B. 5492+), Server
+  im Scratch und danach schließen.
+- Vor Testläufen prüfen: `ss -tln | grep -E ':(5399|5401|5440)'` — ein verwaister Server
   auf dem Port liefert still den falschen `dist`-Stand.
-- `pkill -f vite` matcht die eigene Shell — stattdessen gezielt `pkill -x chromium` o. ä.
-- Hintergrund-Prozesse mit `&` sterben mit dem Bash-Call: Server + Test + curl in EINEN
-  foreground-Bash-Call packen (Muster in `test/run.mjs`/`repro.mjs`).
+- `pkill -f <muster>` matcht die eigene Shell — `[b]racket`-Muster oder `pkill -x <binary>`.
+- Lange Testläufe im Hintergrund: mit `setsid env -i … node test/… > /tmp/log 2>&1 < /dev/null &`
+  abtrennen (plain `&` stirbt mit dem Bash-Call) und das Log pollen.
 
 ## 3. Node-Umgebung (GLIBCXX-Falle)
 
