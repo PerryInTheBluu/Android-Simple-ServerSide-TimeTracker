@@ -192,10 +192,15 @@ export function routeLive({ s, t, obstacles, taken }: LiveRouteInput): FlowPoint
   }
 
   if (goal === undefined) {
-    // Fallback: naive Route (Best Effort, wie bisher)
+    // Fallback (Best Effort, degenerierter Stand z. B. ueberlappte Nodes,
+    // bei denen Start oder Ziel in einer fremden Box versunken ist):
+    // Die naive S-Route nur verwenden, wenn sie kollisionsfrei ist — sonst
+    // ueber ALLEN Hindernissen hinweg routten. So werden Box-Kreuzungen
+    // im Fallback minimized statt guaranteed.
     if (t.x > s.x + 8) {
       const mx = Math.min(Math.max((s.x + t.x) / 2, s.x + 4), t.x - 4);
-      return [s, { x: mx, y: s.y }, { x: mx, y: t.y }, t];
+      const naive: FlowPoint[] = [s, { x: mx, y: s.y }, { x: mx, y: t.y }, t];
+      if (!pathHitsObstacles(naive, obstacles)) return naive;
     }
     const minY = Math.min(s.y, t.y, ...obstacles.map((b) => b.y1));
     return [s, { x: s.x + 20, y: s.y }, { x: s.x + 20, y: minY - 24 }, { x: t.x - 20, y: minY - 24 }, { x: t.x - 20, y: t.y }, t];
