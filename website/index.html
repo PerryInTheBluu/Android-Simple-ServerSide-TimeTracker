@@ -443,7 +443,7 @@ tr:last-child td { border-bottom: 0; }
 
         <div id="tileTabsBar" class="tileTabsBar hide">
           <button id="tileTabMain" class="tileTabBtn active" onclick="setTileTab('main')">Alltag <span id="tileTabDotMain" class="tileTabDot hide"></span></button>
-          <button id="tileTabUni" class="tileTabBtn" onclick="setTileTab('uni')">🎓 Uni <span id="tileTabDotUni" class="tileTabDot hide"></span></button>
+          <button id="tileTabUni" class="tileTabBtn" onclick="setTileTab('uni')">Uni <span id="tileTabDotUni" class="tileTabDot hide"></span></button>
         </div>
 
         <!-- The Compact Activity Tiles Grid -->
@@ -1009,7 +1009,7 @@ tr:last-child td { border-bottom: 0; }
     <input type="text" id="activityPickerSearch" placeholder="Tippen filtert über Alltag & Uni… (Enter = erste Aktv, Pfeiltasten navigieren, Esc schließt)" style="width:100%;margin-bottom:10px;padding:8px 10px;font-size:14px">
     <div id="activityPickerTabs" class="tileTabsBar hide">
       <button type="button" id="activityPickerTabMain" class="tileTabBtn active" onclick="setActivityPickerTab('main')">Alltag</button>
-      <button type="button" id="activityPickerTabUni" class="tileTabBtn" onclick="setActivityPickerTab('uni')">🎓 Uni</button>
+      <button type="button" id="activityPickerTabUni" class="tileTabBtn" onclick="setActivityPickerTab('uni')">Uni</button>
     </div>
     <div id="activityPickerGrid" class="activityPickerGrid"></div>
     <div id="activityPickerEmpty" class="small muted hide" style="padding:12px 0;text-align:center">Keine Aktivität gefunden.</div>
@@ -1692,7 +1692,7 @@ function renderActivityTiles(activities) {
       "<div class=\"tilesGridCompact\">" + mainHtml + "</div>" +
       "</div>" +
       "<div class=\"tileGroupPane\" data-tile-group=\"uni\">" +
-      "<div class=\"tileGroupHeader\"><span>🎓 Uni</span>" + uniDot + "</div>" +
+      "<div class=\"tileGroupHeader\"><span>Uni</span>" + uniDot + "</div>" +
       "<div class=\"tilesGridCompact\">" + uniHtml + "</div>" +
       "</div>";
     return;
