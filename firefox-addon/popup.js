@@ -32,6 +32,8 @@ let state = {
   popupWidth: DEFAULT_POPUP_W,
   popupHeight: DEFAULT_POPUP_H,
   showCommentInput: false,
+  dashboardAutoclose: false,
+  dashboardAutocloseGraceSec: 5,
 };
 
 let clockInterval = null;
@@ -1164,7 +1166,11 @@ async function saveManualToken() {
 }
 
 async function openDashboardTab() {
-  const url = normalizeBaseUrl(state.serverUrl);
+  let url = normalizeBaseUrl(state.serverUrl);
+  if (state.dashboardAutoclose) {
+    const graceMs = Math.round(state.dashboardAutocloseGraceSec * 1000);
+    url += `${url.includes("?") ? "&" : "?"}stt_autoclose=1&stt_autoclose_grace_ms=${graceMs}`;
+  }
   try {
     await browser.tabs.create({ url });
     window.close();
@@ -1285,12 +1291,17 @@ async function init() {
     "popupWidth",
     "popupHeight",
     "showCommentInput",
+    "dashboardAutoclose",
+    "dashboardAutocloseGraceSec",
   ]);
   applyPopupSize(stored.popupWidth, stored.popupHeight);
   state.serverUrl = normalizeBaseUrl(stored.serverUrl);
   state.apiToken = (stored.apiToken || "").trim();
   state.activeTab = stored.popupActiveTab === "uni" ? "uni" : "main";
   state.showCommentInput = Boolean(stored.showCommentInput);
+  state.dashboardAutoclose = Boolean(stored.dashboardAutoclose);
+  const storedGrace = Number(stored.dashboardAutocloseGraceSec);
+  state.dashboardAutocloseGraceSec = Number.isFinite(storedGrace) && storedGrace >= 0 ? storedGrace : 5;
 
   el("serverUrlInput").value = state.serverUrl;
   el("tokenInput").value = state.apiToken;

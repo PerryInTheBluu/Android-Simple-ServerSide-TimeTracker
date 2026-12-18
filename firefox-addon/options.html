@@ -96,6 +96,19 @@
     </section>
 
     <section class="card settingsPanel">
+      <div class="sectionTitle">Dashboard</div>
+      <label class="fieldLabel" style="display:flex;align-items:center;gap:6px">
+        <input type="checkbox" id="dashboardAutocloseInput"> Dashboard aus dem Popup mit Auto-Close öffnen
+      </label>
+      <label class="fieldLabel" for="dashboardAutocloseGraceInput">Auto-Close-Schonfrist (Sekunden)</label>
+      <div class="rowToken">
+        <input type="number" id="dashboardAutocloseGraceInput" min="0" max="300" step="1" style="width:90px">
+        <button id="saveDashboardBtn" class="btn">Speichern</button>
+      </div>
+      <div class="hintText">Auto-Close schließt das Dashboard, wenn innerhalb der Schonfrist (ab Öffnen) eine andere Aktivität startet. Stoppen allein oder ein Start nach Ablauf der Schonfrist lässt es geöffnet.</div>
+    </section>
+
+    <section class="card settingsPanel">
       <div class="sectionTitle">Externe Add-ons</div>
       <label class="fieldLabel" for="allowedAddonsInput">Erlaubte Add-on-IDs (kommagetrennt, * = alle)</label>
       <div class="rowToken">

@@ -3,6 +3,8 @@ const DEFAULT_SERVER_URL = "https://time.ts.piusdischinger.com";
 const state = {
   serverUrl: DEFAULT_SERVER_URL,
   apiToken: "",
+  dashboardAutoclose: false,
+  dashboardAutocloseGraceSec: 5,
 };
 
 function el(id) {
@@ -182,6 +184,20 @@ async function saveAllowedAddons() {
   await loadYoutubeState(false);
 }
 
+async function saveDashboardSettings() {
+  showError("");
+  showStatus("");
+  const autoclose = Boolean(el("dashboardAutocloseInput").checked);
+  const graceSec = Math.max(0, Math.min(300, parseInt(el("dashboardAutocloseGraceInput").value, 10) || 0));
+  state.dashboardAutoclose = autoclose;
+  state.dashboardAutocloseGraceSec = graceSec;
+  await browser.storage.local.set({
+    dashboardAutoclose: autoclose,
+    dashboardAutocloseGraceSec: graceSec,
+  });
+  showStatus("Dashboard-Einstellungen gespeichert.");
+}
+
 async function clearYoutubeSnooze() {
   showError("");
   showStatus("");
@@ -206,12 +222,19 @@ async function init() {
     "apiToken",
     "deviceId",
     "externalAllowedIds",
+    "dashboardAutoclose",
+    "dashboardAutocloseGraceSec",
   ]);
   state.serverUrl = normalizeBaseUrl(stored.serverUrl);
   state.apiToken = (stored.apiToken || "").trim();
+  state.dashboardAutoclose = Boolean(stored.dashboardAutoclose);
+  const storedGrace = Number(stored.dashboardAutocloseGraceSec);
+  state.dashboardAutocloseGraceSec = Number.isFinite(storedGrace) && storedGrace >= 0 ? storedGrace : 5;
 
   el("serverUrlInput").value = state.serverUrl;
   el("tokenInput").value = state.apiToken;
+  el("dashboardAutocloseInput").checked = state.dashboardAutoclose;
+  el("dashboardAutocloseGraceInput").value = state.dashboardAutocloseGraceSec;
   if (stored.deviceId) {
     el("deviceIdInput").value = stored.deviceId;
   }
@@ -223,6 +246,7 @@ async function init() {
   el("saveTokenBtn").addEventListener("click", saveManualToken);
   el("saveDeviceBtn").addEventListener("click", saveDeviceId);
   el("saveAllowedAddonsBtn").addEventListener("click", saveAllowedAddons);
+  el("saveDashboardBtn").addEventListener("click", saveDashboardSettings);
   el("clearSnoozeBtn").addEventListener("click", clearYoutubeSnooze);
 
   el("passwordInput").addEventListener("keydown", (e) => {
