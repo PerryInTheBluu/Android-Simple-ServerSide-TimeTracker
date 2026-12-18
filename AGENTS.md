@@ -5,23 +5,48 @@
 - Aenderungen an To-dos: `git -C /home/piusd/Projekte/director pull --rebase origin vibe`, dann `/home/piusd/Projekte/director/scripts/director-sync.sh "<msg>"`.
 - Token-effizient: nie alle `to-do_*.md` voll lesen, nur `grep -n '^- \[ \]' <datei>`.
 
-## Agent-Workflow (Cleanup & Feature-Branches)
+## Agent-Workflow (Worktrees für parallele Agents)
 
-Beim Arbeiten mit mehreren Agents (z. B. Cleanup, parallele Features):
+Wenn mehrere Agents parallel arbeiten (z. B. Cleanup, Features), **jeder Agent in eigenem Git-Worktree**:
 
-1. **Ein Feature-Branch pro Thema** — jeder Agent arbeitet auf einem eigenen Branch von `dev`:
-   ```bash
-   git checkout dev && git pull
-   git checkout -b feat/<thema>
-   ```
-2. **Agents mergen NICHT selbst in `dev`** — sie pushen nur ihren Branch:
-   ```bash
-   git push origin feat/<thema>
-   ```
-3. **Coordinator merged am Ende** — ein einzelner Durchgang merged alle Branches in `dev` in kontrollierter Reihenfolge.
-4. **Klare Ownership** — jeder Agent owns genau ein Thema/Verzeichnis, keine Ueberschneidungen.
+```
+Haupt-Worktree (bleibt auf dev)     /tmp/wt-<agent> (eigener Branch)
+     │                                      │
+  Coordinator                           Agent X
+  merged am Ende                        pusht feinen Branch
+```
 
-Beispiel-Themen fuer Cleanup:
-- `feat/cleanup-test-fix` — Test-Anpassungen committen
-- `feat/cleanup-gitignore` — `.vscode/` und aehliches ignorieren
+### Setup pro Agent
+
+```bash
+# 1. Feature-Branch von dev erstellen
+cd /home/piusd/Projekte/Android-Simple-ServerSide-TimeTracker
+git checkout dev && git pull
+git branch feat/<thema>
+
+# 2. Worktree anlegen (eigenes Verzeichnis, kein Branch-Switch im Haupt-Worktree)
+git worktree add /tmp/wt-<thema> feat/<thema>
+
+# 3. Agent oeffnet /tmp/wt-<thema> im Editor und arbeitet dort
+#    → kein Branch-Wechsel im Haupt-Fenster noetig
+```
+
+### Regeln
+
+1. **Haupt-Worktree bleibt auf `dev`** — keine Branch-Switches im Haupt-Fenster
+2. **Jeder Agent owns einen Worktree** unter `/tmp/wt-<thema>` mit eigenem Branch
+3. **Agents mergen NICHT selbst in `dev`** — sie pushen nur ihren Branch
+4. **Coordinator merged am Ende** — ein einzelner Durchgang merged alle Branches in `dev`
+5. **Klare Ownership** — jeder Agent owns genau ein Thema/Verzeichnis
+
+### Aufräumen nach Merge
+
+```bash
+git worktree remove /tmp/wt-<thema>
+git branch -d feat/<thema>
+```
+
+Beispiel-Themen:
+- `feat/cleanup-test-fix` — Test-Anpassungen
+- `feat/cleanup-gitignore` — `.vscode/` und aehnliches ignorieren
 - `feat/cleanup-upstream` — Branch-Tracking korrigieren
