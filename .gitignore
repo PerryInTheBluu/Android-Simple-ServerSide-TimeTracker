@@ -40,3 +40,8 @@ __pycache__/
 /logs/
 website/todo-flow/piusd/
 piusd/
+
+# Editor und Tool-Caches
+.vscode/
+.pytest_cache/
+node_modules/
