@@ -117,8 +117,8 @@ class TestActivityColor(unittest.TestCase):
         self.assertEqual(overlay.activity_color({"color": "#FF8800", "color_id": 6}), "#FF8800")
 
     def test_argb_int_string(self):
-        # app may store colorInt as decimal ARGB int
-        self.assertEqual(overlay.activity_color({"color": str(0xFF2196F3 - (1 << 32)), "color_id": 6}), "#FF2196F3")
+        # ARGB int wird absichtlich auf #RRGGBB gekuerzt (Tkinter/Alphaprobleme).
+        self.assertEqual(overlay.activity_color({"color": str(0xFF2196F3 - (1 << 32)), "color_id": 6}), "#2196F3")
 
     def test_empty(self):
         self.assertEqual(overlay.activity_color({}), "")
