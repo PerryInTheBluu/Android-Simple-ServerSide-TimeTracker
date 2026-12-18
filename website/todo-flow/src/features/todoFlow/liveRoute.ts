@@ -50,10 +50,14 @@ function segHitsRect(x1: number, y1: number, x2: number, y2: number, r: RouteBox
 }
 
 // Trifft irgendein Segment der Polyline eine Hindernis-Box?
+// EXAKTE Geometrie (Rand = Treffer), konsistent mit der Rules-Engine:
+// needsLiveInitial muss JEDEN Box-Kontakt erkennen, sonst bleibt eine Kante
+// auf ELK-Punkten die eine moved Box am Rand berUEHRt — Rules-Engine meldet
+// dann Violation, weil sie exakt prueft.
 export function pathHitsObstacles(pts: FlowPoint[], obstacles: RouteBox[]): boolean {
   for (let i = 0; i < pts.length - 1; i++) {
     for (const b of obstacles) {
-      if (segHitsBox(pts[i].x, pts[i].y, pts[i + 1].x, pts[i + 1].y, b)) return true;
+      if (segHitsBoxExact(pts[i].x, pts[i].y, pts[i + 1].x, pts[i + 1].y, b)) return true;
     }
   }
   return false;
