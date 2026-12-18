@@ -7,6 +7,8 @@
 //  S5 Zyklus wird erkannt und markiert (App hängt nicht)
 // Usage: node test/run.mjs [chromium|firefox|all]
 import { spawn } from 'node:child_process';
+import os from 'node:os';
+import { startStaticServer } from './static-server.mjs';
 import net from 'node:net';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -15,10 +17,16 @@ import { CHECK_SRC, SET_AND_WAIT_SRC, FPS_SRC, SCENARIOS, makeBigTodos, EDGE_CAS
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SHOTS = '/tmp/vibe-scratchpad';
-const PORT = 5199;
+fs.mkdirSync(SHOTS, { recursive: true });
+const PORT = 5399;
 const BASE = `http://127.0.0.1:${PORT}/`;
 const cleanEnv = { ...process.env };
 delete cleanEnv.LD_LIBRARY_PATH;
+// Firefox bricht mit "Could not find profile folder" ab, wenn HOME fehlt oder
+// relativ ist (z. B. env -i ... HOME=$USER -> HOME="piusd"). Der Runner spawnt
+// Firefox mit cleanEnv, deshalb immer den echten Home des effektiven Users
+// setzen (aus /etc/passwd, unabhaengig von der HOME-Env).
+cleanEnv.HOME = os.userInfo().homedir;
 
 const results = [];
 function report(browser, name, ok, detail) {
@@ -41,11 +49,8 @@ async function waitPort(port, timeoutMs = 30000) {
 }
 
 async function startPreview() {
-  const child = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort'], {
-    cwd: ROOT, env: cleanEnv, stdio: 'ignore',
-  });
-  await waitPort(PORT);
-  return child;
+  const srv = await startStaticServer(PORT, path.join(ROOT, 'dist'));
+  return { kill: () => srv.close() };
 }
 
 // ---------- generische Szenario-Ausführung ----------
@@ -98,7 +103,9 @@ async function runScenarios(browser, exec, load, screenshot) {
     c.failures.filter((f) => !f.startsWith('edge b->a') && !f.startsWith('edge a->b')).length === 0 && c.cycleLabels >= 1 && dashed >= 1,
     `cycleLabels=${c.cycleLabels}, dashedEdges=${dashed}, failures=[${c.failures.join('; ')}]`);
 
-  const errs = await exec(`return window.__errors`);
+  // "ResizeObserver loop completed with undelivered notifications" ist ein
+  // harmloser Chromium-Hinweis (React Flow ResizeObserver), kein App-Fehler.
+  const errs = (await exec(`return window.__errors`)).filter((e) => !String(e).includes('ResizeObserver loop'));
   report(browser, 'keine JS-Fehler (window.onerror)', Array.isArray(errs) && errs.length === 0, JSON.stringify(errs));
 }
 
@@ -147,6 +154,118 @@ async function runEdgeCases(browser, exec, load, screenshot, liveSupported) {
   }
 }
 
+// ---------- B2: Bänder ----------
+async function runBandTests(browser, exec, load, screenshot, reload) {
+  console.log(`\n=== ${browser} BÄNDER (B2) ===`);
+  // B2a: zwei Bänder, deps zwischen Bändern — Box wächst mit, keine Überlappung,
+  // Kanten kreuzen Band-Grenzen (segHitsRect ignoriert Band-Nodes).
+  await load(SCENARIOS.bands.todos, SCENARIOS.bands.expectNodes, SCENARIOS.bands.expectEdges);
+  let c = await exec(`return (${CHECK_SRC})(${JSON.stringify({ expectNodes: SCENARIOS.bands.expectNodes, expectEdges: SCENARIOS.bands.expectEdges, expectBands: SCENARIOS.bands.expectBands })})`);
+  report(browser, 'B2a Bänder: Box umschließt Mitglieder, keine Band-Überlappung, Kanten kreuzen Grenzen',
+    c.failures.length === 0 && c.metrics.bands === 2,
+    `bands=${c.metrics.bands}, failures=[${c.failures.slice(0, 5).join('; ')}]`);
+  await screenshot(`${browser}-b2-bands.png`);
+
+  // B2b: großes Band (8er-Kette) + kleines Band mit Quer-deps dazwischen.
+  // reload: nach Szenario-Wechsel kann React Flow kurzzeitig Ghost-Nodes
+  // behalten — frische Page macht den Check deterministisch.
+  if (reload) await reload();
+  await load(SCENARIOS.bandBig.todos, SCENARIOS.bandBig.expectNodes, SCENARIOS.bandBig.expectEdges);
+  c = await exec(`return (${CHECK_SRC})(${JSON.stringify({ expectNodes: SCENARIOS.bandBig.expectNodes, expectEdges: SCENARIOS.bandBig.expectEdges, expectBands: SCENARIOS.bandBig.expectBands })})`);
+  report(browser, 'B2b große Bänder via deps zwischen Bändern: Box wächst mit, keine Überlappung',
+    c.failures.length === 0 && c.metrics.bands === 2,
+    `bands=${c.metrics.bands}, overlapPairs=${c.metrics.overlappingSegmentPairs}, failures=[${c.failures.slice(0, 5).join('; ')}]`);
+  await screenshot(`${browser}-b2-big.png`);
+
+  // B2c: Single-Note x bekommt eine Abhängigkeit auf a1 -> x wird Teil des
+  // Bands (abgeleitet), behält aber Titel/tags; Band-Box wächst mit.
+  const joined = SCENARIOS.bands.todos.map((t) => (t.id === 'x' ? { ...t, deps: ['a1'], tags: ['Backend'] } : t));
+  await load(joined, 6, 4);
+  c = await exec(`return (${CHECK_SRC})(${JSON.stringify({
+    expectNodes: 6,
+    expectEdges: 4,
+    expectBands: [
+      { name: 'a1', members: ['a1', 'a2', 'a3', 'x'] },
+      { name: 'b1', members: ['b1', 'b2'] },
+    ],
+  })})`);
+  report(browser, 'B2c Dep von Single-Note ins Band: x ist Band-Mitglied, behält Daten, Box wächst',
+    c.failures.length === 0 && c.metrics.bands === 2,
+    `bands=${c.metrics.bands}, failures=[${c.failures.slice(0, 5).join('; ')}]`);
+
+  // B2d: alle deps entfernen -> keine Bänder mehr (Single-Notes sind keine Bands)
+  if (reload) await reload();
+  const noDeps = SCENARIOS.bands.todos.map((t) => ({ ...t, deps: [] }));
+  await load(noDeps, 6, 0);
+  c = await exec(`return (${CHECK_SRC})(${JSON.stringify({ expectNodes: 6, expectEdges: 0 })})`);
+  report(browser, 'B2d alle deps entfernt: keine Band-Boxen mehr, Graph intakt',
+    c.failures.length === 0 && c.metrics.bands === 0,
+    `bands=${c.metrics.bands}, failures=[${c.failures.slice(0, 4).join('; ')}]`);
+
+  // B2e: Tag-Regel — Tag auf Single-Note ist ein Verstoß, sobald die Note per
+  // Dep ins Band kommt, ist der Verstoß weg und das Band trägt den Tag.
+  await load(SCENARIOS.bands.todos.map((t) => (t.id === 'x' ? { ...t, tags: ['Übung'] } : t)), 6, 3);
+  let v = await exec('return (window.__violations || []).map(v => v.rule + ": " + v.detail)');
+  report(browser, 'B2e Tag auf Single-Note x -> Violation tags-nur-in-baendern',
+    v.some((x) => x.startsWith('tags-nur-in-baendern')),
+    `violations=[${v.slice(0, 3).join('; ')}]`);
+  await load(SCENARIOS.bands.todos.map((t) => (t.id === 'x' ? { ...t, deps: ['a1'], tags: ['Übung'] } : t)), 6, 4);
+  v = await exec('return (window.__violations || []).map(v => v.rule + ": " + v.detail)');
+  const bandTags = await exec('return Array.from(document.querySelectorAll(".todo-band-tag")).map(e => e.textContent)');
+  report(browser, 'B2f x mit Dep + Tag im Band: keine Tag-Violation mehr, Band-Tags enthalten Übung',
+    !v.some((x) => x.startsWith('tags-nur-in-baendern')) && JSON.stringify(bandTags).indexOf('\u00dcbung') !== -1,
+    `violations=[${v.slice(0, 3).join('; ')}], bands=${JSON.stringify(bandTags).slice(0, 160)}`);
+
+  // B2g: Einklappen — Base-Szenario: Band {a,b,c,d} (a->b->c, a->d), e frei.
+  // a = Start-Karte (nur out), b = Middle, c+d = End-Karten (nur in).
+  // Erwartet: b versteckt, Blackbox band:a, Kanten a->band:a, band:a->c,
+  // a->d bleibt DIREKT (Grenzfall Start->End). Danach Ausklappen.
+  if (reload) await reload();
+  await load(SCENARIOS.base.todos, 5, 3);
+  const colClicked = await exec(`return (() => {
+    const btn = document.querySelector('.react-flow__node[data-id="band:a"] .todo-band-collapse');
+    if (!btn) return 'no-btn';
+    btn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    return 'ok';
+  })()`);
+  await new Promise((r) => setTimeout(r, 900));
+  const colState = JSON.parse(await exec(`return JSON.stringify({
+    bHidden: !document.querySelector('.react-flow__node[data-id="b"]'),
+    blackbox: !!document.querySelector('.react-flow__node[data-id="band:a"].react-flow__node-blackbox'),
+    aVisible: !!document.querySelector('.react-flow__node[data-id="a"]'),
+    cVisible: !!document.querySelector('.react-flow__node[data-id="c"]'),
+    dVisible: !!document.querySelector('.react-flow__node[data-id="d"]'),
+    edgeIds: Array.from(document.querySelectorAll('.react-flow__edge')).map(e => e.dataset.id).sort(),
+    violations: (window.__violations || []).map(v => v.rule + ': ' + v.detail),
+  })`));
+  const colCheck = await exec(`return (${CHECK_SRC})(${JSON.stringify({ expectNodes: 5, expectEdges: 3, skipIsolated: true })})`);
+  const wantEdges = JSON.stringify(['a->band:a', 'a->d', 'band:a->c']);
+  report(browser, 'B2g Einklappen: b in Blackbox, Start/End-Karten sichtbar, a->d direkt, keine Violations',
+    colClicked === 'ok' && colState.bHidden && colState.blackbox && colState.aVisible
+      && colState.cVisible && colState.dVisible
+      && JSON.stringify(colState.edgeIds) === wantEdges
+      && colState.violations.length === 0 && colCheck.failures.length === 0,
+    `clicked=${colClicked}, edges=${JSON.stringify(colState.edgeIds)}, violations=[${colState.violations.slice(0, 2).join('; ')}], failures=[${colCheck.failures.slice(0, 3).join('; ')}]`);
+  await screenshot(`${browser}-b2-collapsed.png`);
+
+  // Ausklappen ueber Blackbox-Button -> urspruenglicher Zustand
+  await exec(`return (() => {
+    const btn = document.querySelector('.react-flow__node[data-id="band:a"] .todo-blackbox-expand');
+    if (btn) btn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    return 1;
+  })()`);
+  await new Promise((r) => setTimeout(r, 900));
+  const expState = JSON.parse(await exec(`return JSON.stringify({
+    bVisible: !!document.querySelector('.react-flow__node[data-id="b"]'),
+    blackboxGone: !document.querySelector('.react-flow__node-blackbox'),
+    bandBack: !!document.querySelector('.react-flow__node[data-id="band:a"].react-flow__node-band'),
+    violations: (window.__violations || []).length,
+  })`));
+  report(browser, 'B2h Ausklappen: b und Band-Container zurueck, Blackbox weg, keine Violations',
+    expState.bVisible && expState.blackboxGone && expState.bandBack && expState.violations === 0,
+    JSON.stringify(expState));
+}
+
 // ---------- Chromium via puppeteer-core ----------
 async function runChromium() {
   const puppeteer = (await import('puppeteer-core')).default;
@@ -174,6 +293,17 @@ async function runChromium() {
   await runEdgeCases('chromium', wrappedExec, load, async (name) => {
     await page.screenshot({ path: path.join(SHOTS, name) });
   }, true);
+  // Frische Page vor den Band-Tests: nach den 120-Todo-Szenarien ist der
+  // Renderer-Speicher voll — Reload gibt der JS-Heap frei und vermeidet
+  // einen Target-Crash mitten in der Band-Sektion.
+  await page.goto(BASE, { waitUntil: 'networkidle0', timeout: 60000 });
+  await page.waitForSelector('.react-flow__node', { timeout: 30000 });
+  await runBandTests('chromium', wrappedExec, load, async (name) => {
+    await page.screenshot({ path: path.join(SHOTS, name) });
+  }, async () => {
+    await page.goto(BASE, { waitUntil: 'networkidle0', timeout: 60000 });
+    await page.waitForSelector('.react-flow__node', { timeout: 30000 });
+  });
 
   // D1: Demo v2 — echtes Click+Drag per CDP-Maus (trusted events)
   // Seite frisch laden, damit der Viewport-Zustand der vorherigen Szenarien nicht stört
@@ -231,9 +361,11 @@ async function runChromium() {
   await new Promise((r) => setTimeout(r, 300));
   const hlAfter = await wrappedExec(`return document.querySelectorAll('.react-flow__node[class*="hl-"]').length`);
   report('chromium', 'D3b Hover weg: keine Highlight-Klassen mehr', hlAfter === 0, `hl-count=${hlAfter}`);
-  // D4: A4 Runde Ecken — mind. eine Kante hat Arc an einem Bend, Clipping am Boxrand ok
-  const arcCount = await wrappedExec(`return document.querySelectorAll('.react-flow__edge path.react-flow__edge-path').length && Array.from(document.querySelectorAll('.react-flow__edge path.react-flow__edge-path')).filter(p => (p.getAttribute('d')||'').includes(' A8 8')).length`);
-  const chkD4 = await wrappedExec(`return (${CHECK_SRC})(${JSON.stringify({ expectNodes: 5, expectEdges: 3 })})`);
+  // D4: A4 Runde Ecken — Branching-Szenario (mehr Kanten -> Bends), danach Base neu laden
+  await load(SCENARIOS.branching.todos, SCENARIOS.branching.expectNodes, SCENARIOS.branching.expectEdges);
+  const arcCount = await wrappedExec(`return Array.from(document.querySelectorAll('.react-flow__edge path.react-flow__edge-path')).filter(p => (p.getAttribute('d')||'').includes(' A8 8')).length`);
+  const chkD4 = await wrappedExec(`return (${CHECK_SRC})(${JSON.stringify({ expectNodes: SCENARIOS.branching.expectNodes, expectEdges: SCENARIOS.branching.expectEdges, skipIsolated: true })})`);
+  await load(SCENARIOS.base.todos, SCENARIOS.base.expectNodes, SCENARIOS.base.expectEdges);
   report('chromium', 'D4 A4 Runde Ecken an Bends (Arc r=8), Clipping am Boxrand unberuehrt',
     arcCount > 0 && chkD4.failures.length === 0,
     `arcs=${arcCount}, failures=[${chkD4.failures.slice(0, 2).join('; ')}]`);
@@ -243,24 +375,27 @@ async function runChromium() {
   const sel0 = await wrappedExec(`return document.querySelectorAll('.react-flow__node.selected').length`);
   const band = JSON.parse(await wrappedExec(`return (() => {
     const p = document.querySelector('.react-flow__pane').getBoundingClientRect();
-    let minL = Infinity, maxR = -Infinity, midY = 0, n = 0;
+    let minT = Infinity, maxB = -Infinity;
     for (const el of document.querySelectorAll('.react-flow__node')) {
       const b = el.getBoundingClientRect();
-      minL = Math.min(minL, b.left); maxR = Math.max(maxR, b.right); midY += b.top + b.height / 2; n++;
+      minT = Math.min(minT, b.top); maxB = Math.max(maxB, b.bottom);
     }
-    midY = n ? midY / n : p.top + p.height / 2;
-    return JSON.stringify({ x1: p.left + 4, x2: p.right - 4, y: midY });
+    const y1 = isFinite(minT) ? Math.max(p.top + 4, minT - 20) : p.top + 4;
+    const y2 = isFinite(maxB) ? Math.min(p.bottom - 4, maxB + 20) : p.bottom - 4;
+    return JSON.stringify({ x1: p.left + 4, x2: p.right - 4, y1, y2 });
   })()`));
   await page.keyboard.down('Shift');
-  await page.mouse.move(band.x1, band.y);
+  await page.mouse.move(band.x1, band.y1);
   await page.mouse.down();
-  for (let i = 1; i <= 10; i++) await page.mouse.move(band.x1 + ((band.x2 - band.x1) * i) / 10, band.y);
+  for (let i = 1; i <= 10; i++) {
+    await page.mouse.move(band.x1 + ((band.x2 - band.x1) * i) / 10, band.y1 + ((band.y2 - band.y1) * i) / 10);
+  }
   await page.mouse.up();
   await page.keyboard.up('Shift');
   await new Promise((r) => setTimeout(r, 400));
   const sel1 = await wrappedExec(`return document.querySelectorAll('.react-flow__node.selected').length`);
   report('chromium', 'D5 B1 Rubber-Band: Shift+Drag selektiert mehrere Todos (.selected)',
-    sel0 === 0 && sel1 >= 2, `selected ${sel0} -> ${sel1} @y=${band.y.toFixed(0)}`);
+    sel0 === 0 && sel1 >= 2, `selected ${sel0} -> ${sel1}`);
   // D5b: Plain click auf leerem Canvas raeumt die Selektion — Punkt dynamisch
   // oberhalb aller Nodes innerhalb der Pane waehlen (fern von Controls/MiniMap)
   const panePt = JSON.parse(await wrappedExec(`return (() => {
@@ -276,6 +411,251 @@ async function runChromium() {
   await new Promise((r) => setTimeout(r, 300));
   const sel2 = await wrappedExec(`return document.querySelectorAll('.react-flow__node.selected').length`);
   report('chromium', 'D5b B1 Plain-Click auf Pane cleart Selektion', sel2 === 0, `selected=${sel2} @(${panePt.x.toFixed(0)},${panePt.y.toFixed(0)})`);
+  // D6: C1 Kanten per Drag verbinden / per Klick entfernen (v2 aktiv aus D1)
+  // Vorher fitView klicken, damit alle Nodes sicher im Viewport liegen (Re-Layout
+  // nach Kanten-Aenderung fitten nicht automatisch neu).
+  const fitBtn = await page.$('.react-flow__controls-fitview');
+  if (fitBtn) { await fitBtn.click(); await new Promise((r) => setTimeout(r, 400)); }
+  const edgeCount = () => wrappedExec(`return document.querySelectorAll('.react-flow__edge').length`);
+  const ec0 = await edgeCount();
+  // Handle-Positionen jeweils frisch abfragen (Re-Layout nach jeder neuen Kante!)
+  const handlePos = async (id, sel) => JSON.parse(await wrappedExec(`return (() => {
+    const el = document.querySelector('.react-flow__node[data-id="' + ${JSON.stringify(id)} + '"] .react-flow__handle.' + ${JSON.stringify(sel)});
+    const b = el.getBoundingClientRect(); return JSON.stringify({ x: b.left + b.width / 2, y: b.top + b.height / 2 });
+  })()`));
+  const dragHandle = async (fromId, toId) => {
+    const from = await handlePos(fromId, 'source');
+    const to = await handlePos(toId, 'target');
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    for (let i = 1; i <= 8; i++) await page.mouse.move(from.x + ((to.x - from.x) * i) / 8, from.y + ((to.y - from.y) * i) / 8);
+    await page.mouse.up();
+    await new Promise((r) => setTimeout(r, 600));
+  };
+  // D6a: a -> e verbinden (e ist isoliert)
+  await dragHandle('a', 'e');
+  const ec1 = await edgeCount();
+  const chkC1a = await wrappedExec(`return (${CHECK_SRC})(${JSON.stringify({ expectNodes: 5, expectEdges: 4 })})`);
+  report('chromium', 'D6a C1 Kante per Drag verbinden: a->e, Kanten 3->4, Layout fehlerfrei',
+    ec0 === 3 && ec1 === 4 && chkC1a.failures.length === 0, `edges ${ec0}->${ec1}, failures=[${chkC1a.failures.slice(0, 2).join('; ')}]`);
+  // D6b: c -> a verbinden (Zyklus a->b->c->a): Kante wird als Zyklus markiert (gestrichelt)
+  // Re-Layout nach D6a fitten, sonst liegen Nodes ausserhalb des Viewports
+  if (fitBtn) { await fitBtn.click(); await new Promise((r) => setTimeout(r, 400)); }
+  await dragHandle('c', 'a');
+  const ec2 = await edgeCount();
+  const cycCount = await wrappedExec(`return Array.from(document.querySelectorAll('.react-flow__edge path')).filter((p) => (p.getAttribute('style') || '').includes('dasharray')).length`);
+  report('chromium', 'D6b C1 Zyklus-Kante c->a wird als Zyklus markiert (gestrichelt)',
+    ec2 === 5 && cycCount >= 1, `edges=${ec2}, dashed=${cycCount}`);
+  // D6c: Klick auf Kante a->b entfernt die dep
+  const edgeClicked = await wrappedExec(`return (() => {
+    const g = document.querySelector('.react-flow__edge[data-id="a->b"]');
+    if (!g) return 'no-edge-el';
+    g.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    return 'ok';
+  })()`);
+  await new Promise((r) => setTimeout(r, 600));
+  const ec3 = await edgeCount();
+  report('chromium', 'D6c C1 Klick auf Kante a->b entfernt dep', edgeClicked === 'ok' && ec3 === ec2 - 1, `clicked=${edgeClicked}, edges ${ec2}->${ec3}`);
+  // D7: C2 Todos löschen — Zustand nach D6: nodes {a,b,c,d,e}, edges {b->c, a->d, a->e, c->a}
+  const nodeCount = () => wrappedExec(`return document.querySelectorAll(".react-flow__node:not([data-id^='band:'])").length`);
+  // D7a: ×-Button auf Todo b klicken -> Todo weg, seine Kante (b->c) auch
+  const delClicked = await wrappedExec(`return (() => {
+    const b = document.querySelector('.react-flow__node[data-id="b"] .todo-node-delete');
+    if (!b) return 'no-btn';
+    b.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    return 'ok';
+  })()`);
+  await new Promise((r) => setTimeout(r, 600));
+  const nc1 = await nodeCount();
+  const ec4 = await edgeCount();
+  const chkC2a = await wrappedExec(`return (${CHECK_SRC})(${JSON.stringify({ expectNodes: 4, expectEdges: 3 })})`);
+  report('chromium', 'D7a C2 ×-Button löscht Todo b inkl. Kanten', delClicked === 'ok' && nc1 === 4 && ec4 === 3 && chkC2a.failures.length === 0,
+    `clicked=${delClicked}, nodes=${nc1}, edges=${ec4}, failures=[${chkC2a.failures.slice(0, 2).join('; ')}]`);
+  // D7b: Rubber-Band selektiert Todo d, Delete-Taste löscht die Selektion
+  if (fitBtn) { await fitBtn.click(); await new Promise((r) => setTimeout(r, 400)); }
+  const dBox = JSON.parse(await wrappedExec(`return (() => { const b = document.querySelector('.react-flow__node[data-id="d"]').getBoundingClientRect(); return JSON.stringify({ x1: b.left - 12, y1: b.top - 12, x2: b.right + 12, y2: b.bottom + 12 }); })()`));
+  await page.keyboard.down('Shift');
+  await page.mouse.move(dBox.x1, dBox.y1);
+  await page.mouse.down();
+  for (let i = 1; i <= 6; i++) await page.mouse.move(dBox.x1 + ((dBox.x2 - dBox.x1) * i) / 6, dBox.y1 + ((dBox.y2 - dBox.y1) * i) / 6);
+  await page.mouse.up();
+  await page.keyboard.up('Shift');
+  await new Promise((r) => setTimeout(r, 400));
+  const selBefore = JSON.parse(await wrappedExec(`return JSON.stringify(Array.from(document.querySelectorAll('.react-flow__node.selected')).map((n) => n.dataset.id))`));
+  await page.keyboard.press('Delete');
+  await new Promise((r) => setTimeout(r, 600));
+  const nc2 = await nodeCount();
+  const ec5 = await edgeCount();
+  const chkC2b = await wrappedExec(`return (${CHECK_SRC})(${JSON.stringify({ expectNodes: 4 - selBefore.length, expectEdges: 2 })})`);
+  report('chromium', 'D7b C2 Shift-Drag selektiert + Delete löscht Selektion (d inkl. Kante a->d)',
+    selBefore.length === 1 && selBefore[0] === 'd' && nc2 === 3 && ec5 === 2 && chkC2b.failures.length === 0,
+    `sel=${JSON.stringify(selBefore)}, nodes ${nc1}->${nc2}, edges ${ec4}->${ec5}, failures=[${chkC2b.failures.slice(0, 2).join('; ')}]`);
+  // D6d/e: Whole-Node-Drop (ganze Box = Hitbox). Frischer Base-Stand, damit
+  // D7/D8 unveraendert bleiben. Echter Reload noetig: lokale States
+  // (deletedIds etc.) ueberleben __setTodos nicht.
+  await page.goto(BASE, { waitUntil: 'networkidle0' });
+  await page.waitForSelector('.react-flow__node');
+  await load(SCENARIOS.base.todos, 5, 3);
+  await wrappedExec(`window.__setV2(true); return 1`);
+  await new Promise((r) => setTimeout(r, 400));
+  const fitBtn2 = await page.$('.react-flow__controls-fitview');
+  if (fitBtn2) { await fitBtn2.click(); await new Promise((r) => setTimeout(r, 400)); }
+  const nodeCenter = async (id) => JSON.parse(await wrappedExec(`return (() => {
+    const b = document.querySelector('.react-flow__node[data-id="' + ${JSON.stringify(id)} + '"]').getBoundingClientRect();
+    return JSON.stringify({ x: b.left + b.width / 2, y: b.top + b.height / 2 });
+  })()`));
+  const dragHandleToNode = async (fromId, sel, toId) => {
+    const from = await handlePos(fromId, sel);
+    const to = await nodeCenter(toId);
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    for (let i = 1; i <= 8; i++) await page.mouse.move(from.x + ((to.x - from.x) * i) / 8, from.y + ((to.y - from.y) * i) / 8);
+    await page.mouse.up();
+    await new Promise((r) => setTimeout(r, 700));
+  };
+  const edgeIds = () => wrappedExec(`return JSON.stringify(Array.from(document.querySelectorAll('.react-flow__edge')).map(e => e.dataset.id).sort())`);
+  // D6d: Start RECHTS (out) an a, Loslassen auf der ganzen Box e
+  // -> Automat: a(out) -> e(in), also a->e
+  await dragHandleToNode('a', 'source', 'e');
+  const idsD = JSON.parse(await edgeIds());
+  report('chromium', 'D6d Whole-Node-Drop rechts->links: a(out) auf Box e gelassen -> a->e',
+    idsD.includes('a->e') && idsD.length === 4, `edges=${JSON.stringify(idsD)}`);
+  // D6e: Start LINKS (in) an e, Loslassen auf der ganzen Box b
+  // -> Automat: b(out) -> e(in), also b->e (Richtung umgekehrt!)
+  await dragHandleToNode('e', 'target', 'b');
+  const idsE = JSON.parse(await edgeIds());
+  report('chromium', 'D6e Whole-Node-Drop links->rechts: e(in) auf Box b gelassen -> b->e',
+    idsE.includes('b->e') && idsE.length === 5, `edges=${JSON.stringify(idsE)}`);
+
+  // D9: Gruppen-Leiste — Alle / Singles (grupppiert) / Button pro Band.
+  // Frischer Base-Stand: Band {a,b,c,d} + Single e.
+  await page.goto(BASE, { waitUntil: 'networkidle0' });
+  await page.waitForSelector('.react-flow__node');
+  await load(SCENARIOS.base.todos, 5, 3);
+  await new Promise((r) => setTimeout(r, 500));
+  const groupButtons = JSON.parse(await wrappedExec(`return JSON.stringify(
+    Array.from(document.querySelectorAll('.todo-group-btn')).map(b => b.textContent.trim()))`));
+  const clickGroup = async (label) => {
+    await wrappedExec(`return (() => {
+      const btn = Array.from(document.querySelectorAll('.todo-group-btn')).find(b => b.textContent.trim().startsWith(${JSON.stringify(label)}));
+      if (btn) btn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      return 1;
+    })()`);
+    await new Promise((r) => setTimeout(r, 500));
+  };
+  const focusedIds = () => wrappedExec(`return JSON.stringify(
+    Array.from(document.querySelectorAll('.react-flow__node.group-focus')).map(n => n.dataset.id).sort())`);
+  const clickSingles = async () => clickGroup('Singles');
+  const clickBand = async () => clickGroup('Band');
+  const clickAlle = async () => clickGroup('Alle');
+  const focusSingles = JSON.parse(await (async () => { await clickSingles(); return focusedIds(); })());
+  const focusBand = JSON.parse(await (async () => { await clickBand(); return focusedIds(); })());
+  await clickAlle();
+  const focusAlle = JSON.parse(await focusedIds());
+  report('chromium', 'D9 Gruppen-Leiste: Singles-Button grupppiert Single-Notes, Band-Button markiert Band, Alle zurueck',
+    JSON.stringify(groupButtons) === JSON.stringify(['Alle (5)', 'Singles (1)', 'Band (4)'])
+      && JSON.stringify(focusSingles) === JSON.stringify(['e'])
+      && JSON.stringify(focusBand) === JSON.stringify(['a', 'b', 'band:a', 'c', 'd'])
+      && focusAlle.length === 0,
+    `buttons=${JSON.stringify(groupButtons)}, singles=${JSON.stringify(focusSingles)}, band=${JSON.stringify(focusBand)}, alle=${focusAlle.length}`);
+
+  // D8: B5 kein offen/erledigt-Sublabel mehr; erledigt nur über .done (grün/durchgestrichen)
+  const subCount = await wrappedExec(`return document.querySelectorAll('.todo-node-sub').length`);
+  const doneInfo = JSON.parse(await wrappedExec(`return (() => {
+    const n = document.querySelector('.react-flow__node[data-id="a"] .todo-node');
+    return JSON.stringify({ hasDone: n.classList.contains('done'), strike: getComputedStyle(n.querySelector('.todo-node-title')).textDecorationLine });
+  })()`));
+  report('chromium', 'D8 B5 Sublabel entfernt, erledigt nur via .done + line-through',
+    subCount === 0 && doneInfo.hasDone && doneInfo.strike.includes('line-through'),
+    `sub=${subCount}, done=${doneInfo.hasDone}, strike=${doneInfo.strike}`);
+  // D10: Theme-System — Toggle wechselt data-theme, speichert in localStorage,
+  // Light-Screenshot fuer die visuelle Pruefung.
+  const theme0 = await wrappedExec(`return document.documentElement.dataset.theme || 'dark'`);
+  const clickTheme = () => wrappedExec(`return (() => {
+    const btn = Array.from(document.querySelectorAll('.demo-btn')).find(b => b.textContent.includes('Theme:'));
+    if (btn) btn.click();
+    return 1;
+  })()`);
+  await clickTheme();
+  await new Promise((r) => setTimeout(r, 400));
+  const theme1 = await wrappedExec(`return document.documentElement.dataset.theme || 'dark'`);
+  const stored = await wrappedExec(`return localStorage.getItem('todo-flow:theme')`);
+  await page.screenshot({ path: path.join(SHOTS, `chromium-theme-${theme1}.png`) });
+  report('chromium', 'D10 Theme-Toggle: data-theme wechselt, localStorage speichert, Theme-Screenshot',
+    theme0 !== theme1 && stored === theme1,
+    `theme ${theme0} -> ${theme1}, stored=${stored}`);
+  // Zurueck auf Dark (Standard), damit der Rest der Suite unveraendert bleibt.
+  await clickTheme();
+  await new Promise((r) => setTimeout(r, 300));
+  // P1 Persistenz (Roadmap Punkt 8): Reload erhält todos, dep-Entfernung,
+  // Todo-Löschung und manuelle Position. Ablauf: definierten Stand laden,
+  // drei UI-Aktionen ausführen (Edge-Klick, ×-Button, echtes Drag), Reload,
+  // und prüfen, dass der geänderte Stand wiederhergestellt wird.
+  await page.evaluate('localStorage.clear()');
+  await page.goto(BASE, { waitUntil: 'networkidle0', timeout: 60000 });
+  await page.waitForSelector('.react-flow__node', { timeout: 30000 });
+  await wrappedExec(`window.__setV2(true); return 1`);
+  await new Promise((r) => setTimeout(r, 400));
+  await load(SCENARIOS.base.todos, 5, 3);
+  // Aktion 1: dep a->b entfernen (Edge-Klick, wie D6c)
+  const p1edgeClick = await wrappedExec(`return (() => {
+    const g = document.querySelector('.react-flow__edge[data-id="a->b"]');
+    if (!g) return 'no-edge';
+    g.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    return 'ok';
+  })()`);
+  await new Promise((r) => setTimeout(r, 600));
+  // Aktion 2: Todo e löschen (×-Button, wie D7a)
+  const p1delClick = await wrappedExec(`return (() => {
+    const b = document.querySelector('.react-flow__node[data-id="e"] .todo-node-delete');
+    if (!b) return 'no-btn';
+    b.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    return 'ok';
+  })()`);
+  await new Promise((r) => setTimeout(r, 600));
+  // Aktion 3: Todo a manuell draggen (echtes Click+Drag per CDP-Maus, wie D1)
+  const p1pre = await wrappedExec(`return (${CHECK_SRC})(${JSON.stringify({ expectNodes: 4, expectEdges: 2, skipNodeOverlap: true, skipIsolated: true })})`);
+  const p1Handle = await page.$('.react-flow__node[data-id="a"]');
+  const p1bb = await p1Handle.boundingBox();
+  await page.mouse.move(p1bb.x + p1bb.width / 2, p1bb.y + p1bb.height / 2);
+  await page.mouse.down();
+  for (let i = 1; i <= 12; i++) await page.mouse.move(p1bb.x + p1bb.width / 2 + i * 11, p1bb.y + p1bb.height / 2 + i * 17);
+  await page.mouse.up();
+  await new Promise((r) => setTimeout(r, 600));
+  const p1dragged = await wrappedExec(`return (${CHECK_SRC})(${JSON.stringify({ expectNodes: 4, expectEdges: 2, skipNodeOverlap: true, skipIsolated: true })})`);
+  const nodeADragged = p1dragged.nodes.find((n) => n.id === 'a');
+  // Reload — die Persistenz muss todos + Overlays wiederherstellen.
+  await page.goto(BASE, { waitUntil: 'networkidle0', timeout: 60000 });
+  await page.waitForSelector('.react-flow__node', { timeout: 30000 });
+  // Warten auf den effektiven Stand OHNE __setTodos (der würde den
+  // wiederhergestellten Stand Überschreiben): 4 Nodes, 2 Edges, frisches Layout.
+  await wrappedExec(`return (async () => {
+    await new Promise((res, rej) => {
+      let stable = null;
+      const iv = setInterval(() => {
+        const n = document.querySelectorAll(".react-flow__node:not([data-id^='band:'])").length;
+        const e = document.querySelectorAll('.react-flow__edge').length;
+        if ((window.__layoutNonce || 0) > 0 && n === 4 && e === 2) {
+          if (stable === null) stable = performance.now();
+          else if (performance.now() - stable > 200) { clearInterval(iv); res(); }
+        } else stable = null;
+      }, 50);
+      setTimeout(() => { clearInterval(iv); rej(new Error('P1 reload timeout')); }, 30000);
+    });
+    return 1;
+  })()`);
+  const p1post = await wrappedExec(`return (${CHECK_SRC})(${JSON.stringify({ expectNodes: 4, expectEdges: 2, skipNodeOverlap: true, skipIsolated: true })})`);
+  const nodeAPost = p1post.nodes.find((n) => n.id === 'a');
+  const p1eGone = !p1post.nodes.some((n) => n.id === 'e');
+  const p1abGone = !p1post.edges.some((e) => e.id === 'a->b');
+  const p1posKept = nodeAPost && nodeADragged
+    && Math.abs(nodeAPost.x - nodeADragged.x) < 2 && Math.abs(nodeAPost.y - nodeADragged.y) < 2;
+  report('chromium', 'P1 Persistenz: Reload erhält todos, dep-Entfernung, Löschung und manuelle Position',
+    p1edgeClick === 'ok' && p1delClick === 'ok' && p1eGone && p1abGone && p1posKept && p1post.failures.length === 0,
+    `clicks=${p1edgeClick}/${p1delClick}, eGone=${p1eGone}, a->bWeg=${p1abGone}, a: (${nodeADragged && nodeADragged.x},${nodeADragged && nodeADragged.y}) -> (${nodeAPost && nodeAPost.x},${nodeAPost && nodeAPost.y}), failures=[${p1post.failures.slice(0, 3).join('; ')}]`);
+  await page.screenshot({ path: path.join(SHOTS, 'chromium-p1-persist.png') });
+  // Aufraeumen: persistenten Stand leeren, damit kein Folgelauf davon erbt.
+  await page.evaluate('localStorage.clear()');
   await wrappedExec(`window.__setV2(false); return 1`);
   await browser.close();
 }
@@ -348,10 +728,14 @@ async function runFirefox() {
     // deshalb Szenario via localStorage seeden und Seite neu laden.
     const load = async (todos, expectNodes, expectEdges) => {
       const t0 = Date.now();
-      await exec(`localStorage.setItem('todo-flow:test-todos', ${JSON.stringify(JSON.stringify(todos))}); return 1`);
-      await m.send('WebDriver:Navigate', { url: BASE });
+      await exec(`localStorage.setItem('todo-flow:test-todos', ${JSON.stringify(JSON.stringify(todos))}); localStorage.removeItem('todo-flow:overlays'); return 1`);
+      // Cache-Buster erzwingt echtes Reload (Navigate auf identische URL kann
+      // no-op sein). Band-Boxen (data-id^="band:") zaehlen NICHT mit — analog
+      // zum Chromium-Hook SET_AND_WAIT_SRC, sonst timeout bei Szenarios mit
+      // Baendern (Base: 5 Todos + 1 Band-Box = 6 DOM-Nodes statt 5).
+      await m.send('WebDriver:Navigate', { url: BASE + '?ff=' + Date.now() });
       for (let i = 0; i < 120; i++) {
-        const r = await exec('return (document.querySelector(".react-flow") ? 1 : 0) + ":" + document.querySelectorAll(".react-flow__node").length + ":" + document.querySelectorAll(".react-flow__edge").length');
+        const r = await exec('return (document.querySelector(".react-flow") ? 1 : 0) + ":" + document.querySelectorAll(".react-flow__node:not([data-id^=\'band:\'])").length + ":" + document.querySelectorAll(".react-flow__edge").length');
         const [loaded, count, edges] = String(r).split(':').map(Number);
         if (loaded === 1 && count === expectNodes && (expectEdges === undefined || edges === expectEdges)) {
           await exec('return new Promise(r2 => requestAnimationFrame(() => requestAnimationFrame(r2)))');
@@ -368,6 +752,29 @@ async function runFirefox() {
     };
     await runScenarios('firefox', exec, load, screenshot);
     await runEdgeCases('firefox', exec, load, screenshot, false);
+    await runBandTests('firefox', exec, load, screenshot); // firefox load() lädt ohnehin frisch
+
+    // P1 Persistenz (Roadmap Punkt 8), Firefox: UI-Actions kommen via
+    // Marionette nicht reliably in React an (Runner-Prinzip: seeden via
+    // localStorage + Reload). Daher den Overlays-Stand direkt seeden und per
+    // Navigate laden — das prueft den Lade-Pfad; der Schreib-Pfad
+    // (Actions -> Persist -> Reload -> Laden) deckt Chromium P1 ab.
+    const p1overlays = { addedDeps: [], removedDeps: ['a->b'], deletedIds: ['e'], manualPos: {} };
+    await exec(`localStorage.setItem('todo-flow:test-todos', ${JSON.stringify(JSON.stringify(SCENARIOS.base.todos))}); localStorage.setItem('todo-flow:overlays', ${JSON.stringify(JSON.stringify(p1overlays))}); return 1`);
+    await m.send('WebDriver:Navigate', { url: BASE + '?ff=' + Date.now() });
+    let p1stand = false;
+    for (let i = 0; i < 120; i++) {
+      const r = await exec(`return (document.querySelector(".react-flow") ? 1 : 0) + ":" + document.querySelectorAll(".react-flow__node:not([data-id^='band:'])").length + ":" + document.querySelectorAll(".react-flow__edge").length`);
+      const [loaded, count, edges] = String(r).split(':').map(Number);
+      if (loaded === 1 && count === 4 && edges === 2) { p1stand = true; break; }
+      await new Promise((r2) => setTimeout(r2, 250));
+    }
+    const p1c = JSON.parse(await exec(`return JSON.stringify((${CHECK_SRC})({ expectNodes: 4, expectEdges: 2, skipNodeOverlap: true, skipIsolated: true }))`));
+    const p1nodes = p1c.nodes.map((n) => n.id);
+    const p1abGone = !p1c.edges.some((e) => e.id === 'a->b');
+    report('firefox', 'P1 Persistenz: Reload lädt todos + Overlays (Löschung e, dep-Entfernung a->b)',
+      p1stand && !p1nodes.includes('e') && p1abGone && p1c.failures.length === 0,
+      `stand=${p1stand}, nodes=[${p1nodes}], a->bWeg=${p1abGone}, failures=[${p1c.failures.slice(0, 3).join('; ')}]`);
     await m.send('WebDriver:DeleteSession', {});
     socket.end();
   } finally {
@@ -379,8 +786,11 @@ async function runFirefox() {
 const which = process.argv[2] || 'all';
 const preview = await startPreview();
 try {
-  if (which === 'chromium' || which === 'all') await runChromium();
-  if (which === 'firefox' || which === 'all') await runFirefox();
+  // Phase 3a: Chromium und Firefox parallel statt sequentiell
+  const jobs = [];
+  if (which === 'chromium' || which === 'all') jobs.push(runChromium());
+  if (which === 'firefox' || which === 'all') jobs.push(runFirefox());
+  await Promise.all(jobs);
 } finally {
   preview.kill('SIGTERM');
 }

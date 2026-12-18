@@ -4,6 +4,7 @@
 // Importiert denselben Generator wie die App (src/.../demoScenario.js), daher
 // ist jeder Seed 1:1 reproduzierbar.
 import { spawn } from 'node:child_process';
+import { startStaticServer } from './static-server.mjs';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,7 +12,7 @@ import { CHECK_SRC, SET_AND_WAIT_SRC } from './shared.mjs';
 import { buildDemoTodos, DEMO_TODO_COUNT } from '../src/features/todoFlow/demoScenario.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const PORT = 5201;
+const PORT = 5401;
 const BASE = `http://127.0.0.1:${PORT}/`;
 const cleanEnv = { ...process.env };
 delete cleanEnv.LD_LIBRARY_PATH;
@@ -33,8 +34,8 @@ async function waitPort(port, timeoutMs = 30000) {
 async function main() {
   const arg = process.argv[2] || 'fuzz';
   const arg2 = process.argv[3];
-  const preview = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort'], { cwd: ROOT, env: cleanEnv, stdio: 'ignore' });
-  await waitPort(PORT);
+  const srv = await startStaticServer(PORT, path.join(ROOT, 'dist'));
+  const preview = { kill: () => srv.close() };
   const puppeteer = (await import('puppeteer-core')).default;
   const browser = await puppeteer.launch({
     executablePath: '/usr/bin/chromium',
@@ -53,13 +54,16 @@ async function main() {
     if (arg === 'fuzzdrag') {
       // N Seeds: Demo laden, v2 an, 3 zufällige Nodes per Maus ziehen, dann Checks
       // (manuelle Kollisionen erlaubt -> skipNodeOverlap, aber Kanten müssen am Rand clippen)
+      // Pro Seed ein Reload: manuelle Positionen duerfen NICHT ueber Szenarios
+      // hinweg geleakt werden (jeder Seed ist ein unabhaengiges Szenario).
       const N = parseInt(arg2 || '30', 10);
-      await page.goto(BASE, { waitUntil: 'networkidle0', timeout: 60000 });
-      await page.waitForSelector('.react-flow__node', { timeout: 30000 });
-      await exec(`window.__setV2(true); return 1`);
-      await new Promise((r) => setTimeout(r, 400));
+      const seed0 = parseInt(process.argv[4] || '1', 10); // optionaler Start-Seed: fuzzdrag <N> [seed0]
       const failures = [];
-      for (let seed = 1; seed <= N; seed++) {
+      for (let seed = seed0; seed < seed0 + N; seed++) {
+        await page.goto(BASE, { waitUntil: 'networkidle0', timeout: 60000 });
+        await page.waitForSelector('.react-flow__node', { timeout: 30000 });
+        await exec(`window.__setV2(true); return 1`);
+        await new Promise((r) => setTimeout(r, 400));
         const todos = buildDemoTodos(seed);
         const edges = todos.reduce((s, t) => s + t.deps.length, 0);
         await exec(`return (${SET_AND_WAIT_SRC})(${JSON.stringify(todos)}, ${DEMO_TODO_COUNT}, ${edges})`);
@@ -71,10 +75,39 @@ async function main() {
           const bb = await h.boundingBox();
           const dx = (k % 2 === 0 ? -1 : 1) * (60 + ((seed * 31 + k * 17) % 120));
           const dy = (k % 3 - 1) * (40 + ((seed * 13 + k * 29) % 100));
+          // Ziel muss frei sein (in FLOW-Koordinaten, viewport-unabhaengig):
+          // Ein Drag AUF EINE ANDERE BOX waere ein unloesbarer Szenario-Fall
+          // (Handle liegt dann in der fremden Box, jede Kante muss sie kreuzen).
+          // Band-Container zaehlen nicht (umschliessen ihre Kinder absichtlich).
+          // ABSOLUTE Flow-Koordinaten via getBoundingClientRect + Viewport +
+          // RF-Container-Offset: style.transform ist bei Band-Kindern
+          // child-relativ und waere fuer den blocked()-Check inkonsistent.
+          const flowBoxes = await exec(`return (() => {
+            const vp = window.__getViewport();
+            const rf = document.querySelector('.react-flow').getBoundingClientRect();
+            return [...document.querySelectorAll('.react-flow__node:not(.react-flow__node-band)')].map((el) => {
+              const r = el.getBoundingClientRect();
+              return { id: el.dataset.id, x: (r.left - rf.left - vp.x) / vp.zoom, y: (r.top - rf.top - vp.y) / vp.zoom, w: r.width / vp.zoom, h: r.height / vp.zoom };
+            });
+          })()`);
+          const vp = await exec('return (window.__getViewport ? window.__getViewport() : { zoom: 1 })');
+          const zoom = vp && vp.zoom ? vp.zoom : 1;
+          const me = flowBoxes.find((b) => b.id === id);
+          if (!me) continue;
+          const blocked = (nx, ny) => flowBoxes.some((o) => o.id !== id &&
+            nx < o.x + o.w - 2 && o.x < nx + me.w - 2 && ny < o.y + o.h - 2 && o.y < ny + me.h - 2);
+          let fx = dx, fy = dy;
+          if (blocked(me.x + fx / zoom, me.y + fy / zoom)) { fx /= 2; fy /= 2; }
+          if (blocked(me.x + fx / zoom, me.y + fy / zoom)) continue;
           await page.mouse.move(bb.x + bb.width / 2, bb.y + bb.height / 2);
           await page.mouse.down();
-          for (let i = 1; i <= 6; i++) await page.mouse.move(bb.x + bb.width / 2 + (dx * i) / 6, bb.y + bb.height / 2 + (dy * i) / 6);
+          // Dummy-Move: React Flow verliert sonst das erste Move-Delta
+          // (Drag kommt nur ~5/6 der Distanz an) — der blocked()-Check
+          // prueft das Ziel, die Node muss dort auch landen.
+          await page.mouse.move(bb.x + bb.width / 2 + 1, bb.y + bb.height / 2 + 1);
+          for (let i = 1; i <= 6; i++) await page.mouse.move(bb.x + bb.width / 2 + (fx * i) / 6, bb.y + bb.height / 2 + (fy * i) / 6);
           await page.mouse.up();
+          await new Promise((r) => setTimeout(r, 250));
         }
         await new Promise((r) => setTimeout(r, 350));
         const c = await exec(`return (${CHECK_SRC})(${JSON.stringify({ expectNodes: DEMO_TODO_COUNT, expectEdges: edges, skipNodeOverlap: true, skipIsolated: true })})`);
@@ -94,7 +127,22 @@ async function main() {
       for (let seed = 1; seed <= N; seed++) {
         const todos = buildDemoTodos(seed);
         const edges = todos.reduce((s, t) => s + t.deps.length, 0);
-        await exec(`return (${SET_AND_WAIT_SRC})(${JSON.stringify(todos)}, ${DEMO_TODO_COUNT}, ${edges})`);
+        try {
+          await exec(`return (${SET_AND_WAIT_SRC})(${JSON.stringify(todos)}, ${DEMO_TODO_COUNT}, ${edges})`);
+        } catch (e) {
+          // Runner-Robustheit: ein haengender Seed bricht den Lauf nicht ab,
+          // sondern wird mit Diagnose als Failure vermerkt.
+          const diag = await exec(`return JSON.stringify({
+            nodes: document.querySelectorAll(".react-flow__node:not([data-id^='band:'])").length,
+            edges: document.querySelectorAll('.react-flow__edge').length,
+            layoutNonce: window.__layoutNonce || 0,
+            setNonce: window.__setNonce || 0,
+            overlays: localStorage.getItem('todo-flow:overlays'),
+          })`).catch(() => '{}');
+          console.log(`  seed=${seed} WAIT-TIMEOUT: ${e.message} | diag=${diag}`);
+          failures.push({ seed, failures: ['wait-timeout: ' + e.message] });
+          continue;
+        }
         const c = await exec(`return (${CHECK_SRC})(${JSON.stringify({ expectNodes: DEMO_TODO_COUNT, expectEdges: edges })})`);
         if (c.failures.length > 0) {
           failures.push({ seed, failures: c.failures, metrics: c.metrics });

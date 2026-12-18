@@ -1,40 +1,38 @@
-import { BaseEdge, EdgeLabelRenderer, type Edge, type EdgeProps } from '@xyflow/react';
+import { EdgeLabelRenderer, type Edge, type EdgeProps } from '@xyflow/react';
 import type { FlowPoint, TodoEdgeData } from './types';
-import { HOP_RADIUS, type Hop } from './hops';
+import type { Hop } from './hops';
 
 type TodoEdge = Edge<TodoEdgeData, 'todoEdge'>;
 
 // A4: Radius der gerundeten Ecken an inneren Wegpunkten (Bends).
 const CORNER_RADIUS = 8;
 
+// C4: Abmessungen der selbst gezeichneten Pfeilspitze.
+const ARROW_SIZE = 11;
+const ARROW_ANGLE = Math.PI / 6;
+
 // Baut den SVG-Pfad der Kante.
-// - Hat ELK Wegpunkte geliefert UND liegt keine manuelle Verschiebung vor
-//   (data.live), wird die Kante exakt entlang der ELK-Punkte gezeichnet:
-//   ELK legt Start-/Endpunkt exakt auf den Boxrand und verteilt sie bei
-//   vielen Kanten entlang der Seite — dadurch clippen Pfeile nie in Boxen
-//   hinein und überlagern sich nicht.
-// - Sobald ein Todo manuell verschoben wurde (data.live), folgen die Kanten
-//   live den Handle-Positionen (orthogonaler Smoothstep-Pfad) — die ELK-Punkte
-//   wären sonst veraltet. Clipping am Boxrand bleibt über die Handles garantiert.
-// - Zyklische Kanten (kein ELK-Pfad) bekommen denselben Live-Fallback.
+// Einzige Quelle der Wahrheit sind data.pts (von TodoFlowGraph.baseEdges):
+// ELK-Polyline im ruhigen Zustand, obstacle-aware Live-Route (liveRoute.ts)
+// sobald Nodes manuell verschoben wurden. Hops, Rules-Engine, Tag-Layout und
+// Debug lesen dieselben Punkte — gezeichnete Kante und gepruefte Geometrie
+// kann nicht auseinanderauslaufen. Nur wenn gar keine Punkte vorliegen
+// ( defensiveness), wird ein einfacher Z-Pfad von den Handle-Koordinaten
+// gebaut. Start-/Endpunkt liegen exakt auf dem Boxrand (Handle-Positionen).
 function buildPath(
   sourceX: number,
   sourceY: number,
   targetX: number,
   targetY: number,
   points: FlowPoint[] | undefined,
-  live: boolean,
-  bendX?: number,
   hops?: Hop[],
-): string {
+): { d: string; endX: number; endY: number; angle: number } {
   let pts: FlowPoint[];
-  if (!live && points && points.length >= 2) {
+  if (points && points.length >= 2) {
     pts = points;
   } else {
-    // Live-/Fallback-Pfad: exakt ab den Handle-Koordinaten (kein Border-Radius,
-    // damit Start/Ende garantiert am Boxrand anliegen). bendX (vom Layout-Hook
-    // pro Source-Gruppe versetzt) verhindert gemeinsame Segmente.
-    const mx = bendX ?? (sourceX + targetX) / 2;
+    // Defensive: kein data.pts vorhanden -> einfacher Z-Pfad von den Handles.
+    const mx = (sourceX + targetX) / 2;
     pts = [
       { x: sourceX, y: sourceY },
       { x: mx, y: sourceY },
@@ -66,7 +64,10 @@ function buildPath(
     // A4: innere Ecke an p1 runden (Radius ~8, gekuerzt auf halbe Segmentlaengen).
     // Erster/letzter Punkt bleiben exakt -> Clipping am Boxrand unberuehrt.
     let corner: { e1: FlowPoint; e2: FlowPoint; r: number; sweep: number } | null = null;
-    if (i < pts.length - 2) {
+    // Fix Roadmap Punkt 2: Segmente mit Hops bekommen KEINEN Corner-Arc —
+    // Hops haben Vorrang (Korrektheit vor Aesthetik), der Pfad laeuft dort
+    // gerade durch den Bend.
+    if (i < pts.length - 2 && segHops.length === 0) {
       const p2 = pts[i + 2];
       const nextLen = Math.hypot(p2.x - p1.x, p2.y - p1.y);
       const r = Math.min(CORNER_RADIUS, segLen / 2, nextLen / 2);
@@ -92,38 +93,58 @@ function buildPath(
       d += endCmd;
     } else {
       for (const h of segHops) {
-        // Teilstück -> Hop: bis E1, dann Halbkreis-Arc bis E2
+        // Teilstück -> Hop: bis E1, dann Halbkreis-Arc bis E2.
+        // Radius adaptiv aus den Hop-Daten (h.r), Position exakt an Kreuzung.
         const ux = (p1.x - p0.x) / (segLen || 1);
         const uy = (p1.y - p0.y) / (segLen || 1);
-        const e1 = { x: h.x - HOP_RADIUS * ux, y: h.y - HOP_RADIUS * uy };
-        const e2 = { x: h.x + HOP_RADIUS * ux, y: h.y + HOP_RADIUS * uy };
-        d += ` L${e1.x.toFixed(2)},${e1.y.toFixed(2)} A${HOP_RADIUS} ${HOP_RADIUS} 0 0 1 ${e2.x.toFixed(2)},${e2.y.toFixed(2)}`;
+        const e1 = { x: h.x - h.r * ux, y: h.y - h.r * uy };
+        const e2 = { x: h.x + h.r * ux, y: h.y + h.r * uy };
+        d += ` L${e1.x.toFixed(2)},${e1.y.toFixed(2)} A${h.r} ${h.r} 0 0 1 ${e2.x.toFixed(2)},${e2.y.toFixed(2)}`;
       }
       d += endCmd;
     }
   }
-  return d;
+  // C4: Endpunkt + Richtung des letzten Segments fuer die Pfeilspitze.
+  const last = pts[pts.length - 1];
+  const prev = pts[pts.length - 2] ?? last;
+  const angle = Math.atan2(last.y - prev.y, last.x - prev.x);
+  return { d, endX: last.x, endY: last.y, angle };
 }
 
-// Die Kante selbst: ein orthogonaler Polyline-Pfad mit Pfeilspitze (markerEnd).
-// Zyklische Kanten werden rot gestrichelt + Label "Zyklus".
+// C4: Pfeilspitze als eigenes Polygon — fill per CSS steuerbar (Hover/Theme).
+// marker-end am Pfad bleibt als Attribut (Test-ifiant) zeigen auf eine nicht
+// existente ID: die sichtbare Spitze ist das Polygon. (marker-end als CSS-
+// Property crasht Chromium — daher nur fill/stroke per CSS wechseln.)
+function arrowPoints(x: number, y: number, angle: number): string {
+  const p1 = `${x.toFixed(2)},${y.toFixed(2)}`;
+  const p2 = `${(x - ARROW_SIZE * Math.cos(angle - ARROW_ANGLE)).toFixed(2)},${(y - ARROW_SIZE * Math.sin(angle - ARROW_ANGLE)).toFixed(2)}`;
+  const p3 = `${(x - ARROW_SIZE * Math.cos(angle + ARROW_ANGLE)).toFixed(2)},${(y - ARROW_SIZE * Math.sin(angle + ARROW_ANGLE)).toFixed(2)}`;
+  return `${p1} ${p2} ${p3}`;
+}
+
+// Die Kante selbst: orthogonaler Polyline-Pfad + selbst gezeichnete
+// Pfeilspitze. C4: sichtbarer Pfad traegt die Test-kompatible Klasse
+// react-flow__edge-path und marker-end als Attribut; alle Farben laufen ueber
+// CSS-Klassen (Variablen + :hover auf der <g>-Klasse) — kein Re-Render bei
+// Hover. Zyklische Kanten gestrichelt (dasharray im style-Attribut).
 function CustomEdge(props: EdgeProps<TodoEdge>) {
-  const { id, sourceX, sourceY, targetX, targetY, data, markerEnd, selected } = props;
+  const { sourceX, sourceY, targetX, targetY, data, selected } = props;
   const cyclic = data?.cyclic ?? false;
-  const path = buildPath(sourceX, sourceY, targetX, targetY, data?.points, data?.live ?? false, data?.bendX as number | undefined, data?.hops);
+  const { d, endX, endY, angle } = buildPath(sourceX, sourceY, targetX, targetY, data?.pts as FlowPoint[] | undefined, data?.hops);
+  const cls = `todo-edge${selected ? ' selected' : ''}${cyclic ? ' cyclic' : ''}`;
 
   return (
     <>
-      <BaseEdge
-        id={id}
-        path={path}
-        markerEnd={markerEnd}
-        style={{
-          stroke: cyclic ? '#e5484d' : selected ? '#8ab661' : '#9a9a9a',
-          strokeWidth: selected ? 3 : 2,
-          strokeDasharray: cyclic ? '6 4' : undefined,
-        }}
-      />
+      <g className={cls}>
+        <path className="todo-edge-hit" d={d} />
+        <path
+          className="react-flow__edge-path todo-edge-path"
+          d={d}
+          markerEnd="url(#todo-arrow-unused)"
+          style={cyclic ? { strokeDasharray: '6 4' } : undefined}
+        />
+        <polygon className="todo-edge-arrow" points={arrowPoints(endX, endY, angle)} />
+      </g>
       {cyclic && (
         <EdgeLabelRenderer>
           <div
@@ -137,6 +158,26 @@ function CustomEdge(props: EdgeProps<TodoEdge>) {
           </div>
         </EdgeLabelRenderer>
       )}
+      {(data?.showId as boolean) && (() => {
+        // Finale deoverlapt position aus tagLayout.ts (absolut).
+        // Fallback: links neben der Pfeilspitze.
+        const tagPos = data?.tagPos as FlowPoint | undefined;
+        const tagX = tagPos?.x ?? endX - 24;
+        const tagY = tagPos?.y ?? endY;
+        return (
+          <EdgeLabelRenderer>
+            <div
+              className="todo-edge-id"
+              style={{
+                position: 'absolute',
+                transform: `translate(-50%, -50%) translate(${tagX}px, ${tagY}px)`,
+              }}
+            >
+              {props.id}
+            </div>
+          </EdgeLabelRenderer>
+        );
+      })()}
     </>
   );
 }

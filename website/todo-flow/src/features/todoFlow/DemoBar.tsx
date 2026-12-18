@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import type { Theme } from './theme';
 
 interface DemoBarProps {
   dragging?: boolean;
@@ -6,6 +7,8 @@ interface DemoBarProps {
   todoCount: number;
   edgeCount: number;
   v2: boolean;
+  theme: Theme;
+  onToggleTheme: () => void;
   onToggleV2: () => void;
   onRandom: () => void;
   onLoadSeed: (seed: number) => void;
@@ -15,7 +18,7 @@ interface DemoBarProps {
 // Demo-Steuerung: Zufalls-Szenarien erzeugen, Seed (Szenario-Key) laden/anzeigen.
 // Der Seed steht auch in der URL (#seed=...), damit ein Szenario per Link
 // oder Key exakt reproduzierbar ist.
-export default function DemoBar({ dragging = false, seed, todoCount, edgeCount, v2, onToggleV2, onRandom, onLoadSeed, onReset }: DemoBarProps) {
+export default function DemoBar({ dragging = false, seed, todoCount, edgeCount, v2, theme, onToggleTheme, onToggleV2, onRandom, onLoadSeed, onReset }: DemoBarProps) {
   const [seedInput, setSeedInput] = useState('');
   const [fps, setFps] = useState<number | null>(null);
   const rafRef = useRef<number | null>(null);
@@ -86,6 +89,9 @@ export default function DemoBar({ dragging = false, seed, todoCount, edgeCount, 
       </button>
       <button className={`demo-btn${v2 ? ' primary' : ''}`} onClick={onToggleV2} title="Demo v2: Todos per Click+Drag verschieben">
         {v2 ? 'v2: Ziehen an' : 'v2: Ziehen aus'}
+      </button>
+      <button className="demo-btn" onClick={onToggleTheme} title="Farbschema wechseln (wird gespeichert)">
+        Theme: {theme === 'dark' ? 'Dark' : 'Light'}
       </button>
     </div>
   );

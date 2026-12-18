@@ -78,11 +78,12 @@
 
 # Flowchart-Todo (`website/todo-flow/`) — Teil 2: Fehlende Funktionen 1
 
-- [ ] **B1 [P1] Bug: Selection-Window lässt sich ziehen, selektiert aber nichts (`TodoFlowGraph.tsx`)** — Gruppe: Bug/Interaktion
+- [x] **B1 [P1] Bug: Selection-Window lässt sich ziehen, selektiert aber nichts (`TodoFlowGraph.tsx`)** — Gruppe: Bug/Interaktion — erledigt in `feat/todo-flow-s1`
   - Rubber-Band-Selection implementieren/fixen: Drag auf leerem Canvas zeichnet Rechteck, alle Todos im Rechteck werden selektiert (visuell markiert), Drag auf einem Todo verschiebt weiterhin nur dieses. Test: Drag über mehrere Nodes → Selection-Klasse gesetzt.
 
-- [ ] **B2 [P2] Gruppieren in Bänder (`TodoFlowGraph.tsx`, neues `Band`-Konzept; Sections erstmal weg)** — Gruppe: Bänder/Gruppierung
+- [x] **B2 [P2] Gruppieren in Bänder (`TodoFlowGraph.tsx`, neues `Band`-Konzept; Sections erstmal weg)** — erledigt 2026-02-17 (Branch feat/todo-flow-s2)
   - Band = benannte Gruppe von Todos, visuell als umschließende Box/Region. Band-Zugehörigkeit per Todo-Feld (z. B. `band`), per Drag oder Kontextmenü zuweisbar. **Ausführlich testen:** große Bänder erzeugen, indem Abhängigkeiten zwischen Todos verschiedener (großer) Bänder hinzugefügt werden — Band-Box muss mitwachsen/alle Mitglieder umschließen, keine Überlappung mit anderen Bändern, Kanten dürfen Band-Grenzen kreuzen ohne Band-Box zu schneiden. ELK-Layout mit Hierarchie (compound graph) oder Band-Boxen nachträglich um die ELK-Positionen.
+  - **Erledigt:** Feld `band` am Todo; ELK-Compound-Layout (`hierarchyHandling: INCLUDE_CHILDREN`, Band als Container) — Band-Box wächst mit, keine Band-Überlappung garantiert; React-Flow-Parent-Nodes (`parentId`) mit zIndex 0/1; Kanten zwischen Bändern kreuzen Grenzen (Edge-Punkte um Container-Offset korrigiert); Zuweisung per Kontextmenü (Rechtsklick Todo/Pane, inkl. "Neues Band"); ReactFlow remountet bei Band-Struktur-Wechsel (Ghost-Node-Fix). Tests B2a–B2d in test/run.mjs (Chromium 34/34 PASS, fuzz 200/200, fuzzdrag 40/40).
 
 - [ ] **B3 [P2] Serien hinzufügen (Bulk-Create)** — Gruppe: Bänder/Gruppierung (Erzeugung)
   - Dialog „Serie anlegen": Titel mit `{n}`, Von/Bis, Schritt → erzeugt n Todos (optional mit gegenseitigen deps als Kette oder unabhängig), ggf. direkt einem Band zugeordnet. Siehe `website/demo-todo-graph-v8.html` (`POST /api/todos/bulk`) als Vorlage.
@@ -90,7 +91,7 @@
 - [ ] **B4 [P3] Start-Todos von Bändern hervorheben** — Gruppe: Darstellung/Highlight
   - `start` = keine Prerequisites, `single` = start ohne Dependents (wie v8: blauer/pinker Rand). Innerhalb eines Bands die Start-Todos markieren. Visuell konsistent zu `done`/`selected`.
 
-- [ ] **B5 [P3] „offen/erledigt"-Hinweis in der Todo-Box entfernen (`CustomNode.tsx`)** — Gruppe: Darstellung
+- [x] **B5 [P3] „offen/erledigt"-Hinweis in der Todo-Box entfernen (`CustomNode.tsx`)** — Gruppe: Darstellung — erledigt in `feat/todo-flow-s1`
   - Sub-Label raus; Erledigt-Zustand weiterhin über Grün/durchgestrichen erkennbar.
 
 - [ ] **B6 [P3] Suchfunktion** — Gruppe: Suche
@@ -98,20 +99,22 @@
 
 # Flowchart-Todo (`website/todo-flow/`) — Teil 3: Fehlende Funktionen 2
 
-- [ ] **C1 [P2] Manuelles Pfeile ziehen (Todos verbinden/lösen per Drag vom Handle) (`TodoFlowGraph.tsx`, `CustomNode.tsx`)** — Gruppe: Interaktion
+- [x] **C1 [P2] Manuelles Pfeile ziehen (Todos verbinden/lösen per Drag vom Handle) (`TodoFlowGraph.tsx`, `CustomNode.tsx`)** — Gruppe: Interaktion — erledigt in `feat/todo-flow-s1`
   - `nodesConnectable` aktivieren, `onConnect` → dep hinzufügen (mit Zyklusprüfung, Zyklus ablehnen oder als Zyklus markieren), Doppelklick/Klick auf Pfeil → dep entfernen. Handles nutzbar machen (Hover sichtbar).
 
-- [ ] **C2 [P2] Löschen von Todos** — Gruppe: Interaktion
+- [x] **C2 [P2] Löschen von Todos** — Gruppe: Interaktion — erledigt in `feat/todo-flow-s1` (Commit 4693617f1)
   - Delete-Taste / Kontextmenü / ×-Button auf der Box; inkl. Kanten automatisch mit entfernen; Undo optional (v8 hatte 30-Schritte-Undo).
 
 - [ ] **C3 [P2] Bänder einklappbar — reduziert auf Start- und End-Todos (`TodoFlowGraph.tsx`, Band-Komponente)** — Gruppe: Bänder
   - Collapse-Button am Band-Label: Band zeigt nur noch Start-Todos (keine Prereqs) und End-Todos (keine Dependents); Kanten auf eingeklappte Todos werden ausgeblendet/gebündelt, nichts darf brechen (vgl. v8-Collapse). Ausklappen stellt alles wieder her.
 
-- [ ] **C4 [P3] Hover über Pfeil hebt Pfeil farblich hervor (`CustomEdge.tsx`)** — Gruppe: Darstellung/Theme
+- [x] **C4 [P3] Hover über Pfeil hebt Pfeil farblich hervor (`CustomEdge.tsx`)** — erledigt 2026-12-17 (feat/todo-flow-s3)
   - Hover → kräftigere Farbe + evtl. etwas dicker; Farbe muss in hellem und dunklem Theme funktionieren.
+  - Umsetzung: Farben als CSS-Variablen auf `:root` (`--edge`, `--edge-hover`, `--edge-selected`, `--edge-cyclic`, `--edge-cyclic-hover`); Hover per CSS auf der `<g class="todo-edge">` (kein Re-Render). Pfeilspitze ist ein eigenes `<polygon class="todo-edge-arrow">` — `marker-end` als CSS-Property crasht Chromium, daher fill-Wechsel am Polygon. Sichtbarer Pfad behält Klasse `react-flow__edge-path` + `marker-end`-Attribut (Test-kompatibel).
 
-- [ ] **C5 [P3] Dauerregel: Theme & Textlesbarkeit bei jeder Farbänderung** — Gruppe: Darstellung/Theme (gilt für A2, A3, C4 und alle künftigen Farbregeln)
+- [x] **C5 [P3] Dauerregel: Theme & Textlesbarkeit bei jeder Farbänderung** — erledigt 2026-12-17 (feat/todo-flow-s3)
   - Kontrast prüfen (helles + dunkles Theme), Text auf farbigen Flächen lesbar halten, Akzentfarbe (#8ab661) konsistent nutzen.
+  - Umsetzung: als Dauerregel G4 (siehe Globale Regeln) + im Skill `todo-flow-dev`.
 
 - [ ] **C6 [P3] Deadlines an Todos** — Gruppe: Daten
   - Datumsfeld pro Todo (Format wie v8: `tt.mm` / `tt.mm.jjjj`), Anzeige in der Box, Vererbung an abhängige Todos optional (v8: `effective_deadline`).
@@ -133,3 +136,9 @@
 
 - [x] **G3: Monochrome Icons.** — Gruppe: UX-Regel (global)
   - Bedienelemente nutzen monochrome SVG-Icons (`currentColor`, Klasse `.monoIcon`), keine Emoji-Icons. Im Webdash umgesetzt (Edit-Modal: Stift/Löschen/Speichern/Uhr/Leeren als SVG); projektweit (App, Add-on, Overlay) noch auszurollen.
+
+- [x] **G4: Dauerregel Theme & Textlesbarkeit (gilt für A2, A3, C4 und alle künftigen Farbregeln).** — Gruppe: Darstellung/Theme (global)
+  - Farben als CSS-Variablen auf `:root` definieren; ein heller Theme-Switch überschreibt sie per `[data-theme='light']`, nie hartkodierte Einzelfarben in Komponenten.
+  - Akzentfarbe `#8ab661` konsistent für Hover/Selektion; Zyklus-Rot `#e5484d` (Hover `#ff6b70`).
+  - Kontrast in hellem UND dunklem Theme prüfen; Text auf farbigen Flächen lesbar halten.
+  - SVG-Pfeilspitzen: `marker-end` als CSS-Property crasht Chromium — Spitzen als eigenes Polygon mit `fill` per CSS.

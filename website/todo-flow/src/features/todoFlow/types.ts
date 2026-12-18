@@ -7,6 +7,10 @@ export interface TodoItem {
   title: string;
   done: boolean;
   deps: string[];
+  // Tags gehören zum Band (siehe computeBands): eine Notiz trägt ihre Tags,
+  // das Band zeigt die Union der Tags seiner Notizen. Eine einzelne Notiz
+  // ohne Abhängigkeiten ist kein Band — Tags darauf sind ein Regelverstoß.
+  tags?: string[];
 }
 
 // Eine gerichtete Abhängigkeit: source muss vor target erledigt sein.
@@ -28,6 +32,7 @@ export const NODE_HEIGHT = 72;
 export interface TodoNodeData {
   title: string;
   done: boolean;
+  tags?: string[];
   // Anzahl Handles links/rechts — je eine pro Kante, damit sich Kanten
   // auch an den Boxrändern nicht denselben Punkt teilen müssen.
   inCount?: number;
@@ -35,6 +40,8 @@ export interface TodoNodeData {
   // A3: Hover-Highlight — 'self' = gehoverte Box, 'prereq' = direktes
   // Prerequisite (muss zuerst erledigt sein), 'dependent' = direkt abhaengig
   highlight?: 'self' | 'prereq' | 'dependent';
+  // Debug: finale Tag-Position (absolut, aus tagLayout.ts deoverlapt)
+  tagPos?: FlowPoint;
   [key: string]: unknown;
 }
 
@@ -48,15 +55,25 @@ export interface FlowPoint {
 }
 
 // Daten, die eine Kante an ihren Custom-Edge übergeben bekommt.
+// Ein Hop (Halbkreis-Bogen an einer Kreuzung). r ist adaptiv: der Radius
+// wird an die verfuegbare Segmentlaenge angepasst, die Position bleibt
+// exakt auf der Kreuzung.
+export interface Hop {
+  x: number;
+  y: number;
+  r: number;
+}
+
 export interface TodoEdgeData {
   points?: FlowPoint[];
+  // Finale Route (ELK-Polyline oder obstacle-aware Live-Route) — einzige
+  // Quelle der Wahrheit fuer Drawing, Rules-Engine, Hops und Debug.
+  pts?: FlowPoint[];
   cyclic?: boolean;
-  // true, wenn source oder target manuell verschoben wurde -> Live-Routing
-  live?: boolean;
-  // versetzter X-Bend für Live-Kanten (verhindert gemeinsame Segmente)
-  bendX?: number;
   // A2: Kreuzungspunkte auf dieser Kante, an denen ein Halbkreis-Bogen
   // ("Hubel") gezeichnet wird, damit klar ist, dass sich die Linien nicht berühren
-  hops?: { x: number; y: number }[];
+  hops?: Hop[];
+  // Debug: finale Tag-Position (absolut, aus tagLayout.ts deoverlapt)
+  tagPos?: FlowPoint;
   [key: string]: unknown;
 }
