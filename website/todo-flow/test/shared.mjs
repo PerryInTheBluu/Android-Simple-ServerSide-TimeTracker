@@ -256,9 +256,11 @@ export const CHECK_SRC = `function checkGraph(opts) {
 // Rückgabe: { layoutMs } — Zeit von State-Übergabe bis alle Nodes gerendert.
 export const SET_AND_WAIT_SRC = `async function setTodosAndWait(todos, expectNodes, expectEdges) {
   const t0 = performance.now();
+  const startLayout = window.__layoutNonce || 0;
   const nonce = (window.__setNonce || 0) + 1;
   window.__setTodos(todos);
   const matches = () => (window.__setNonce || 0) >= nonce
+    && (window.__layoutNonce || 0) > startLayout
     && document.querySelectorAll(".react-flow__node:not([data-id^='band:'])").length === expectNodes
     && (expectEdges === undefined || document.querySelectorAll('.react-flow__edge').length === expectEdges);
   await new Promise((res, rej) => {

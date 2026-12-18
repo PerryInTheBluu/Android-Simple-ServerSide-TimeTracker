@@ -316,6 +316,11 @@ export function useElkLayout(todos: TodoItem[], collapsedIds: ReadonlySet<string
             };
           });
         setResult({ nodes, edges, bands: bandBoxes, blackboxes, collapsed, ready: true });
+        // Test-Hook: Layout-Nonce erhoehen, damit SET_AND_WAIT auf ein FRISCHES
+        // Layout warten kann — nicht auf Zaehler-Gleichstand des alten Graphen
+        // (Race: Checker traf sonst das kurze Edge-Flacker-Fenster).
+        const w = window as unknown as { __layoutNonce?: number };
+        w.__layoutNonce = (w.__layoutNonce ?? 0) + 1;
       })
       .catch((err) => {
         console.error('ELK layout failed:', err);

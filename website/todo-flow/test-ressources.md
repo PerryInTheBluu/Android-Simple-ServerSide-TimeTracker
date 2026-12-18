@@ -133,3 +133,17 @@ node test/repro.mjs fuzzdrag 40     # 40 Seeds mit Maus-Drags
   gemessene Werte: summierte Worker-Arbeitszeit bzw. summierte Test-Dauern
   geteilt durch Wall-Clock (parallel.mjs, full-test.mjs, phase3-complete.mjs).
 - B2g ist auf feat/test-optimization in beiden Browsern gruen (run.mjs all).
+
+## 11. SET_AND_WAIT: Fresh-Layout-Wartebedingung (Race-Fix)
+
+- useElkLayout erhoeht `window.__layoutNonce` bei jedem Layout-Result.
+- SET_AND_WAIT_SRC (shared.mjs + wait-helper.mjs) verlangt jetzt:
+  `__layoutNonce > startLayout` (frisches Layout nach __setTodos) UND
+  Zaehler-Gleichstand UND 200ms Stabilitaet.
+- Vorher konnte der Wait auf Zaehler-Gleichstand des ALTEN Graphen aufloesen
+  (z. B. zwei Seeds mit gleichen Node-/Kanten-Zahlen); der Checker traf dann
+  das ~20ms-Edge-Flacker-Fenster beim ناechsten Layout-Result.
+- Bisect: Seed 108 bestand auf a0107c6bc und 67108cd55, schlug auf 8e429e5ca
+  (Punkt 3) fehl — Punkt 3 verschob das Timing, der Race selbst ist aelter.
+  Das Edge-Flackern beim Layout-Result ist React-Flow-Verhalten und bleibt
+  bestehen (kosmetisch, ~20ms); der Test ist jetzt davor gefeit.
