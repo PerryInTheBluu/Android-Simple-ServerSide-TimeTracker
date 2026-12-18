@@ -215,15 +215,25 @@ body,
 }
 
 /* C2 + UX: Button-Group oben rechts auf der Todo-Box — Selektions-Kreis
-   (links) und Loeschen × (ganz rechts). × nur on hover sichtbar wie bisher;
-   Selektions-Kreis ist immer sichtbar (Selektion muss moeglich sein). */
+   (links) und Loeschen × (direkt daneben). Beide Buttons sind nur bei Hover
+   über der Karte sichtbar und klickbar. */
 .todo-node-actions {
   position: absolute;
   top: 4px;
   right: 6px;
   display: flex;
-  gap: 4px;
+  gap: 0;
   align-items: center;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.15s, visibility 0.15s;
+}
+
+.todo-node:hover .todo-node-actions {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
 }
 
 .todo-node-select {
@@ -266,13 +276,7 @@ body,
   font-size: 14px;
   line-height: 1;
   cursor: pointer;
-  opacity: 0;
-  transition: opacity 0.15s;
   padding: 0;
-}
-
-.todo-node:hover .todo-node-delete {
-  opacity: 1;
 }
 
 .todo-node-delete:hover {

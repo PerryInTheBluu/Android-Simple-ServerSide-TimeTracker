@@ -57,6 +57,7 @@ try {
 
   // ---- T1: Selektions-Button toggelt Selection ----
   const selectBtn = await page.$('.react-flow__node[data-id="a"] .todo-node-select');
+  await page.hover('.react-flow__node[data-id="a"]');
   if (selectBtn) await selectBtn.click(); else await exec(`return (() => { document.querySelector('.react-flow__node[data-id="a"] .todo-node-select')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); return 1; })()`);
   await sleep(400);
   const sel1 = await selectedIds();
