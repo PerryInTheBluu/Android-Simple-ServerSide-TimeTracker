@@ -36,7 +36,7 @@ git worktree add /tmp/wt-<thema> feat/<thema>
 1. **Haupt-Worktree bleibt auf `dev`** — keine Branch-Switches im Haupt-Fenster
 2. **Jeder Agent owns einen Worktree** unter `/tmp/wt-<thema>` mit eigenem Branch
 3. **Agents mergen NICHT selbst in `dev`** — sie pushen nur ihren Branch
-4. **Coordinator merged am Ende** — ein einzelner Durchgang merged alle Branches in `dev`
+4. **Coordinator merged am Ende** — via Pull Request auf GitHub (`dev` ist durch Repository-Rule vor direktem Push geschuetzt; Merge-Commits sind erlaubt)
 5. **Klare Ownership** — jeder Agent owns genau ein Thema/Verzeichnis
 
 ### Branch-Zustandsprüfung vor Arbeitsbeginn (Subagents)
@@ -49,13 +49,19 @@ Vor jeder Arbeitsaufnahme prüft der Agent Branch **und** Worktree:
 
 ### Aufräumen nach Merge (Coordinator-Pflicht)
 
-Der Coordinator (Haupt-Agent) integriert nach Abschluss: Feature-Branch in `dev` mergen, dann Branch und Worktree entfernen, damit der naechste Agent sauber anfangen kann:
+Der Coordinator (Haupt-Agent) integriert nach Abschluss **via Pull Request**: PR `feat/<thema>` → `dev` auf GitHub oeffnen und mergen, dann Branch und Worktree entfernen, damit der naechste Agent sauber anfangen kann:
 
 ```bash
 git worktree remove /tmp/wt-<thema>
 git branch -d feat/<thema>
 git push origin --delete feat/<thema>   # remote nur nach Freigabe
 ```
+
+### Mehrere Maschinen (Laptop/PC)
+
+- Vor der Arbeit auf **jeder** Maschine: `git pull` (dev aktuell) und `git status` — Working Tree sauber halten, nichts Uncommitted liegen lassen.
+- `/tmp`-Worktrees sind **maschinenlokal und fluechtig** (Reboot loescht sie haeufig). Gemeinsame Basis sind die Branches auf GitHub.
+- Branches wandern per Push/Pull mit; Worktrees werden pro Maschine neu angelegt: `git fetch` + `git worktree add /tmp/wt-<thema> feat/<thema>`.
 
 Beispiel-Themen:
 - `feat/cleanup-test-fix` — Test-Anpassungen
@@ -66,9 +72,7 @@ Beispiel-Themen:
 
 Vor jedem Merge: `COORDINATOR-HINWEIS.md` lesen (falls vorhanden) und offene Punkte pruefen.
 
-### Aktiv (Stand 2026-12-18)
+### Aktiv
 
-- **Auto-Close Debugging**: Website-Fix deployed mit Debug-Buttons (nur bei `?stt_autoclose=1`).
-  Add-on-Fix auf `feat/autoclose-token-fix` (Commit `6a01742d5`) — Merge in dev erst nach Verifizierung.
-  Nach Verifizierung: Debug-Buttons aus `website/index.html` entfernen + redeployen.
-- **Untracked nicht anfassen**: `website/todo-flow/agent-auftrag-{a-node-ui,b-graph-logic}.md`, `agent-ressources.md`.
+- Keine offenen Coordinator-Punkte (Stand 2026-12-19). Auto-Close ist verifiziert und gemerged (siehe `COORDINATOR-HINWEIS.md`).
+- `COORDINATOR-HINWEIS.md` und die Agent-Auftrag-Dateien unter `website/todo-flow/` sind committet.
