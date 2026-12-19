@@ -64,9 +64,7 @@ class ActionResolverImpl @Inject constructor(
             Intent(
                 Intent.ACTION_VIEW,
                 (MARKET_LINK + params.packageName).toUri(),
-            ).apply {
-                intent.setPackage(MARKET_PACKAGE)
-            }.let {
+            ).let {
                 activity?.startActivity(it)
             }
         }

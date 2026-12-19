@@ -13,6 +13,7 @@ import com.example.util.simpletimetracker.core.viewData.CommentFilterTypeViewDat
 import com.example.util.simpletimetracker.domain.extension.addOrRemove
 import com.example.util.simpletimetracker.domain.prefs.interactor.PrefsInteractor
 import com.example.util.simpletimetracker.domain.record.interactor.AddRunningRecordMediator
+import com.example.util.simpletimetracker.domain.record.interactor.FillGapModeInteractor
 import com.example.util.simpletimetracker.domain.record.model.RecordBase
 import com.example.util.simpletimetracker.domain.recordTag.interactor.AddTagToTypeIfNotExistMediator
 import com.example.util.simpletimetracker.domain.recordTag.interactor.NeedTagValueSelectionInteractor
@@ -59,6 +60,7 @@ class RecordTagSelectionViewModel @Inject constructor(
     private val router: Router,
     private val viewDataInteractor: RecordTagSelectionViewDataInteractor,
     private val addRunningRecordMediator: AddRunningRecordMediator,
+    private val fillGapModeInteractor: FillGapModeInteractor,
     private val prefsInteractor: PrefsInteractor,
     private val recordTagInteractor: RecordTagInteractor,
     private val addTagToTypeIfNotExistMediator: AddTagToTypeIfNotExistMediator,
@@ -200,12 +202,20 @@ class RecordTagSelectionViewModel @Inject constructor(
     }
 
     private suspend fun saveClicked() {
+        val timeStartedMs = extra.timeStartedMs
         addRunningRecordMediator.startTimer(
             typeId = extra.typeId,
             tags = newTags,
             comment = newComment,
+            timeStarted = timeStartedMs
+                ?.let(AddRunningRecordMediator.StartTime::Timestamp)
+                ?: AddRunningRecordMediator.StartTime.TakeCurrent,
+            checkDefaultDuration = timeStartedMs == null,
             useSelectedTags = true,
         )
+        if (timeStartedMs != null) {
+            fillGapModeInteractor.deactivate()
+        }
         addTagToTypeIfNotExistMediator.execute(
             typeId = extra.typeId,
             tagIds = newTags.map(RecordBase.Tag::tagId),

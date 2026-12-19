@@ -3,6 +3,13 @@ import com.example.util.simpletimetracker.applyAndroidLibrary
 import com.malinskiy.marathon.config.vendor.android.ScreenRecordConfiguration
 import com.malinskiy.marathon.config.vendor.android.ScreenshotConfiguration
 import com.malinskiy.marathon.config.vendor.android.VideoConfiguration
+import java.util.Properties
+
+val versionProps = Properties().apply {
+    rootProject.file("version.properties").inputStream().use { load(it) }
+}
+val appVersionCode = versionProps.getProperty("versionCode").trim().toInt()
+val appVersionName = versionProps.getProperty("versionName").trim()
 
 plugins {
     alias(libs.plugins.gradleApplication)
@@ -14,22 +21,54 @@ plugins {
 
 applyAndroidLibrary()
 
+fun signingProp(vararg keys: String): String? {
+    for (key in keys) {
+        val fromGradle = (project.findProperty(key) as? String)?.trim()
+        if (!fromGradle.isNullOrEmpty()) return fromGradle
+        val fromEnv = System.getenv(key)?.trim()
+        if (!fromEnv.isNullOrEmpty()) return fromEnv
+    }
+    return null
+}
+
+val releaseStorePath = signingProp("TIMETRACKER_RELEASE_STORE_FILE", "ANDROID_RELEASE_STORE_FILE")
+    ?.let { raw -> if (raw.startsWith("~/")) System.getProperty("user.home") + raw.substring(1) else raw }
+val releaseStoreFileObj = releaseStorePath?.let(::file)?.takeIf { it.isFile }
+val releaseStorePassword = signingProp("TIMETRACKER_RELEASE_STORE_PASSWORD", "ANDROID_RELEASE_STORE_PASSWORD")
+val releaseKeyAlias = signingProp("TIMETRACKER_RELEASE_KEY_ALIAS", "ANDROID_RELEASE_KEY_ALIAS")
+val releaseKeyPassword = signingProp("TIMETRACKER_RELEASE_KEY_PASSWORD", "ANDROID_RELEASE_KEY_PASSWORD")
+val hasReleaseSigning = releaseStoreFileObj != null &&
+    !releaseStorePassword.isNullOrEmpty() &&
+    !releaseKeyAlias.isNullOrEmpty() &&
+    !releaseKeyPassword.isNullOrEmpty()
+
 android {
     namespace = Base.namespace
 
     defaultConfig {
         applicationId = Base.applicationId
-        versionCode = Base.versionCode
-        versionName = Base.versionName
+        versionCode = appVersionCode
+        versionName = appVersionName
 
         testInstrumentationRunner = "com.example.util.simpletimetracker.utils.CustomTestRunner"
 
         buildConfigField("String", "WEAR_API_VERSION", "\"${Base.wearApiVersion}\"")
     }
 
+    if (hasReleaseSigning) {
+        signingConfigs {
+            create("release") {
+                storeFile = releaseStoreFileObj
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         debug {
-            applicationIdSuffix = ".debug"
+            applicationIdSuffix = ".dev"
             isMinifyEnabled = false
             isCrunchPngs = false
             proguardFiles(
@@ -37,22 +76,18 @@ android {
                 "proguard-debug-rules.pro",
             )
             testProguardFile("proguard-test-rules.pro")
+            buildConfigField("String", "VERSION_NAME", "\"${defaultConfig.versionName}\"")
         }
         release {
             isMinifyEnabled = true
             isCrunchPngs = false
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android.txt"),
                 "proguard-rules.pro",
             )
-        }
-    }
-
-    buildTypes {
-        debug {
-            buildConfigField("String", "VERSION_NAME", "\"${defaultConfig.versionName}\"")
-        }
-        release {
             buildConfigField("String", "VERSION_NAME", "\"${defaultConfig.versionName}\"")
         }
     }
@@ -128,6 +163,7 @@ dependencies {
     implementation(project(":feature_records_filter"))
     implementation(project(":feature_records_filter:api"))
     implementation(project(":feature_goals"))
+    implementation(project(":feature_todos"))
     implementation(project(":feature_pomodoro"))
     implementation(project(":feature_complex_rules"))
     implementation(project(":feature_suggestions"))
@@ -157,6 +193,8 @@ dependencies {
     implementation(libs.androidx.hiltWork)
     ksp(libs.androidx.hiltWorkCompiler)
     kspAndroidTest(libs.kapt.dagger)
+
+    testImplementation(libs.test.junit)
 
     androidTestImplementation(libs.uitest.junit)
     androidTestImplementation(libs.uitest.espresso)

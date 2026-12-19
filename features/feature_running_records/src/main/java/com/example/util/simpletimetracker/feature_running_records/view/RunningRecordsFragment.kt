@@ -1,10 +1,12 @@
 package com.example.util.simpletimetracker.feature_running_records.view
 
+import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.ViewGroup
 import androidx.fragment.app.activityViewModels
 import androidx.fragment.app.viewModels
 import androidx.recyclerview.widget.RecyclerView
+import androidx.recyclerview.widget.SimpleItemAnimator
 import com.example.util.simpletimetracker.core.base.BaseFragment
 import com.example.util.simpletimetracker.core.di.BaseViewModelFactory
 import com.example.util.simpletimetracker.feature_dialogs.api.OnTagSelectedListener
@@ -119,6 +121,11 @@ class RunningRecordsFragment :
     override fun initUi(): Unit = with(binding) {
         parentFragment?.postponeEnterTransition()
 
+        // Pull to refresh: triggers an immediate sync without debounce and keeps the spinner visible until done.
+        swipeRunningRecordsRefresh.setOnRefreshListener {
+            viewModel.onRefresh()
+        }
+
         rvRunningRecordsList.apply {
             layoutManager = FlexboxLayoutManager(requireContext()).apply {
                 flexDirection = FlexDirection.ROW
@@ -127,6 +134,7 @@ class RunningRecordsFragment :
             }
             adapter = runningRecordsAdapter
             setHasFixedSize(false)
+            (itemAnimator as? SimpleItemAnimator)?.supportsChangeAnimations = false
         }
 
         view?.doOnApplyWindowInsetsListener {
@@ -158,6 +166,7 @@ class RunningRecordsFragment :
     override fun initViewModel() {
         with(viewModel) {
             runningRecords.observe(::onRunningRecordsUpdate)
+            isRefreshing.observe { binding.swipeRunningRecordsRefresh.isRefreshing = it }
             resetScreen.observe { resetScreen() }
             previewUpdate.observe(::onPreviewUpdate)
         }
@@ -206,6 +215,10 @@ class RunningRecordsFragment :
     }
 
     companion object {
-        fun newInstance() = RunningRecordsFragment()
+        fun newInstance(uniMode: Boolean = false) = RunningRecordsFragment().apply {
+            arguments = Bundle().apply {
+                putBoolean(RunningRecordsViewModel.ARG_UNI_MODE, uniMode)
+            }
+        }
     }
 }

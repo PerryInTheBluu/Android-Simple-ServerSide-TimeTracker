@@ -180,6 +180,7 @@ class ChangeRecordViewDelegateImpl(
             timeStartedAdjustmentItems.observe(binding.containerChangeRecordTimeStartedAdjust.adapter::replace)
             timeEndedAdjustmentItems.observe(binding.containerChangeRecordTimeEndedAdjust.adapter::replace)
             chooserState.observe { updateChooserState(it, binding) }
+            commentFieldVisibility.observe { updateChooserState(chooserState.value ?: return@observe, binding) }
             keyboardVisibility.observe { onKeyboardVisibility(binding, it) }
             actionsViewData.observe(::setActionsViewData)
             commentsDelegate.initViewModel(this)
@@ -250,6 +251,10 @@ class ChangeRecordViewDelegateImpl(
         )
 
         val isClosed = state.current is Closed
+        val commentsVisible = viewModel.commentFieldVisibility.value == true
+        if (!commentsVisible) {
+            rvChangeRecordComments.isVisible = false
+        }
         spaceChangeRecordFieldsTop.isVisible = !isClosed
         containerChangeRecordTime.isVisible = isClosed
         btnChangeRecordStatistics.isVisible =
@@ -261,7 +266,7 @@ class ChangeRecordViewDelegateImpl(
         // Chooser fields
         fieldChangeRecordType.isVisible = isClosed || state.current is Activity
         fieldChangeRecordCategory.isVisible = isClosed || state.current is Tag
-        fieldChangeRecordComment.isVisible = isClosed || state.current is Comment
+        fieldChangeRecordComment.isVisible = commentsVisible && (isClosed || state.current is Comment)
         fieldChangeRecordAction.isVisible = isClosed || state.current is Action
     }
 

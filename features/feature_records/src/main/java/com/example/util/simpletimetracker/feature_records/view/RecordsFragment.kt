@@ -10,7 +10,12 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import com.example.util.simpletimetracker.core.base.BaseFragment
 import com.example.util.simpletimetracker.core.di.BaseViewModelFactory
 import com.example.util.simpletimetracker.feature_dialogs.api.ChartFilterDialogListener
+import com.example.util.simpletimetracker.feature_dialogs.api.OptionsListDialogListener
+import com.example.util.simpletimetracker.feature_dialogs.api.DateTimeDialogListener
+import com.example.util.simpletimetracker.feature_dialogs.api.TextInputListener
 import com.example.util.simpletimetracker.feature_dialogs.api.RecordQuickActionDialogListener
+import android.os.Parcelable
+import com.example.util.simpletimetracker.feature_dialogs.api.TimetableSlotDialogListener
 import com.example.util.simpletimetracker.core.sharedViewModel.MainTabsViewModel
 import com.example.util.simpletimetracker.core.sharedViewModel.RemoveRecordViewModel
 import com.example.util.simpletimetracker.core.utils.InsetConfiguration
@@ -28,17 +33,21 @@ import com.example.util.simpletimetracker.feature_base_adapter.record.createReco
 import com.example.util.simpletimetracker.feature_base_adapter.recordSelected.createRecordSelectedAdapterDelegate
 import com.example.util.simpletimetracker.feature_base_adapter.runningRecord.createRunningRecordAdapterDelegate
 import com.example.util.simpletimetracker.feature_base_adapter.runningRecordSelected.createRunningRecordSelectedAdapterDelegate
+import com.example.util.simpletimetracker.feature_base_adapter.timetableEvent.createTimetableAdapterDelegate
 import com.example.util.simpletimetracker.feature_records.R
 import com.example.util.simpletimetracker.feature_records.databinding.RecordsFragmentShareBinding
 import com.example.util.simpletimetracker.feature_records.extra.RecordsExtra
 import com.example.util.simpletimetracker.feature_records.model.RecordsShareState
+import com.example.util.simpletimetracker.feature_records.model.TimetableAction
 import com.example.util.simpletimetracker.feature_records.model.RecordsState
+import com.example.util.simpletimetracker.feature_records.customView.RecordsCalendarViewData
 import com.example.util.simpletimetracker.feature_records.viewModel.RecordsViewModel
 import com.example.util.simpletimetracker.feature_views.TransitionNames
 import com.example.util.simpletimetracker.feature_views.extension.animateAlpha
 import com.example.util.simpletimetracker.feature_views.extension.getThemedAttr
 import com.example.util.simpletimetracker.feature_views.extension.visible
 import com.example.util.simpletimetracker.navigation.params.screen.RecordsParams
+import com.example.util.simpletimetracker.navigation.params.screen.OptionsListParams
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 import com.example.util.simpletimetracker.feature_records.databinding.RecordsFragmentBinding as Binding
@@ -47,7 +56,11 @@ import com.example.util.simpletimetracker.feature_records.databinding.RecordsFra
 class RecordsFragment :
     BaseFragment<Binding>(),
     RecordQuickActionDialogListener,
-    ChartFilterDialogListener {
+    ChartFilterDialogListener,
+    OptionsListDialogListener,
+    DateTimeDialogListener,
+    TextInputListener,
+    TimetableSlotDialogListener {
 
     override val inflater: (LayoutInflater, ViewGroup?, Boolean) -> Binding =
         Binding::inflate
@@ -86,6 +99,9 @@ class RecordsFragment :
     override fun initUx() {
         binding.viewRecordsCalendar.root.setClickListener(viewModel::onCalendarClick)
         binding.viewRecordsCalendar.root.setLongClickListener(viewModel::onCalendarLongClick)
+        binding.viewRecordsCalendar.root.setSlotClickListener(viewModel::onTimetableSlotClick)
+        binding.viewRecordsCalendar.root.setSlotLongClickListener(viewModel::onTimetableSlotLongClick)
+        binding.viewRecordsCalendar.root.setEmptyLongPressListener(viewModel::onCalendarEmptyLongPress)
     }
 
     override fun initViewModel() {
@@ -136,6 +152,50 @@ class RecordsFragment :
         viewModel.onNeedUpdate()
     }
 
+    override fun onOptionsItemClick(id: OptionsListParams.Item.Id) {
+        // Several day pages of the pager are alive at once and all
+        // receive the dialog result; only the visible page handles it.
+        if (!isResumed) return
+        if (id is TimetableAction) {
+            viewModel.onTimetableAction(id)
+        }
+    }
+
+    override fun onDateTimeSet(timestamp: Long, tag: String?) {
+        // Several day pages of the pager are alive at once and all
+        // receive the dialog result; only the visible page handles it.
+        if (!isResumed) return
+        viewModel.onSlotTimeSet(timestamp, tag)
+    }
+
+    override fun onTextInput(text: String, tag: String?) {
+        // Several day pages of the pager are alive at once and all
+        // receive the dialog result; only the visible page handles it.
+        if (!isResumed) return
+        viewModel.onSlotRoomInput(text, tag)
+    }
+
+    override fun onSlotNachtragen(slot: Parcelable) {
+        // Several day pages of the pager are alive at once and all
+        // receive the dialog result; only the visible page handles it.
+        if (!isResumed) return
+        (slot as? RecordsCalendarViewData.Slot)?.let(viewModel::onTimetableSlotNachtragen)
+    }
+
+    override fun onSlotTrackNow(slot: Parcelable) {
+        // Several day pages of the pager are alive at once and all
+        // receive the dialog result; only the visible page handles it.
+        if (!isResumed) return
+        (slot as? RecordsCalendarViewData.Slot)?.let(viewModel::onSlotTrackNow)
+    }
+
+    override fun onSlotTodoToggle(todoId: Long) {
+        // Several day pages of the pager are alive at once and all
+        // receive the dialog result; only the visible page handles it.
+        if (!isResumed) return
+        viewModel.onSlotTodoToggle(todoId)
+    }
+
     private fun switchState(isCalendarView: Boolean) = with(binding) {
         groupRecordsList.isVisible = !isCalendarView
         groupRecordsCalendar.isVisible = isCalendarView
@@ -156,8 +216,14 @@ class RecordsFragment :
                 viewRecordsCalendar.root.alpha = 0f
             }
             is RecordsState.CalendarData.Data -> {
-                loaderRecordsCalendar.root.animateAlpha(isVisible = false, duration = 200)
-                viewRecordsCalendar.root.animateAlpha(isVisible = true, duration = 100)
+                // The alpha animations are only needed for the first
+                // load; on regular updates the views already have their
+                // final alpha and starting animators every update would
+                // keep the UI busy for nothing.
+                if (viewRecordsCalendar.root.alpha != 1f) {
+                    loaderRecordsCalendar.root.animateAlpha(isVisible = false, duration = 200)
+                    viewRecordsCalendar.root.animateAlpha(isVisible = true, duration = 100)
+                }
                 viewRecordsCalendar.root.setData(state.data)
             }
         }
@@ -235,6 +301,7 @@ class RecordsFragment :
             createLoaderAdapterDelegate(),
             createHintAdapterDelegate(),
             createHintBigAdapterDelegate(),
+            createTimetableAdapterDelegate(),
         )
     }
 

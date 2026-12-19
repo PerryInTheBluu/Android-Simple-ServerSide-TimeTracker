@@ -9,17 +9,18 @@ import com.example.util.simpletimetracker.core.base.BaseActivity
 import com.example.util.simpletimetracker.core.manager.ThemeManager
 import com.example.util.simpletimetracker.core.provider.ContextProvider
 import com.example.util.simpletimetracker.navigation.Router
+import com.example.util.simpletimetracker.navigation.RouterProvider
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 import com.example.util.simpletimetracker.feature_widget.databinding.WidgetStatisticsActivityBinding as Binding
 
 @AndroidEntryPoint
-class WidgetStatisticsActivity : BaseActivity<Binding>() {
+class WidgetStatisticsActivity : BaseActivity<Binding>(), RouterProvider {
 
     override val inflater: (LayoutInflater) -> Binding = Binding::inflate
 
     @Inject
-    lateinit var router: Router
+    override lateinit var router: Router
 
     @Inject
     override lateinit var themeManager: ThemeManager
@@ -32,6 +33,11 @@ class WidgetStatisticsActivity : BaseActivity<Binding>() {
         // Set the result to CANCELED.  This will cause the widget host to cancel
         // out of the widget placement if they press the back button.
         setResult(RESULT_CANCELED)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        router.bind(this)
     }
 
     override fun initUi() {

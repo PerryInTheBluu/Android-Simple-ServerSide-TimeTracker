@@ -8,7 +8,10 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.viewpager2.widget.ViewPager2
 import com.example.util.simpletimetracker.core.utils.getLifecycleObserverAdapter
 import com.example.util.simpletimetracker.domain.base.Coordinates
-import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 inline fun <T, R> T.allowDiskWrite(block: T.() -> R): R {
@@ -44,12 +47,16 @@ fun BroadcastReceiver.goAsync(
     block: suspend () -> Unit,
 ) {
     val result = goAsync()
-    allowDiskRead { MainScope() }.launch {
+    // Use a dedicated scope instead of MainScope() so the coroutine can be
+    // cancelled deterministically when the work finishes.
+    val scope = allowDiskRead { CoroutineScope(SupervisorJob() + Dispatchers.Main) }
+    scope.launch {
         try {
             block()
         } finally {
-            // Always call finish(), even if the coroutineScope was cancelled
+            // Always call finish(), even if the coroutine was cancelled.
             result.finish()
+            scope.cancel()
         }
     }
 }

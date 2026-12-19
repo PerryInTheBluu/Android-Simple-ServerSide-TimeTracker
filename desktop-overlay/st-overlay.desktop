@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=ST Overlay
+Comment=Mini Timer-Overlay (immer oben)
+Exec=python3 __REPO__/desktop-overlay/overlay.py
+Icon=st-overlay
+Terminal=false
+Categories=Utility;
+StartupNotify=false

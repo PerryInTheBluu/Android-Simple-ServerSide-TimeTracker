@@ -3,6 +3,7 @@ package com.example.util.simpletimetracker.feature_notification.scheduledReminde
 import com.example.util.simpletimetracker.domain.base.CurrentTimestampProvider
 import com.example.util.simpletimetracker.domain.category.interactor.RecordTypeCategoryInteractor
 import com.example.util.simpletimetracker.domain.notifications.interactor.ScheduledReminderNotificationInteractor
+import com.example.util.simpletimetracker.domain.prefs.interactor.PrefsInteractor
 import com.example.util.simpletimetracker.domain.record.model.RecordTimerEvent
 import com.example.util.simpletimetracker.domain.scheduledReminder.interactor.ScheduledReminderOccurrenceCalculator
 import com.example.util.simpletimetracker.domain.scheduledReminder.interactor.ScheduledRemindersDataUpdateInteractor
@@ -23,6 +24,7 @@ class ScheduledReminderNotificationInteractorImpl @Inject constructor(
     private val currentTimestampProvider: CurrentTimestampProvider,
     private val scheduledRemindersDataUpdateInteractor: ScheduledRemindersDataUpdateInteractor,
     private val recordTypeCategoryInteractor: RecordTypeCategoryInteractor,
+    private val prefsInteractor: PrefsInteractor,
 ) : ScheduledReminderNotificationInteractor {
 
     override suspend fun schedule(reminderId: Long) {
@@ -75,7 +77,7 @@ class ScheduledReminderNotificationInteractorImpl @Inject constructor(
             return
         }
 
-        if (conditionEvaluator.shouldShow(reminder.condition)) {
+        if (!prefsInteractor.isVacationToday() && conditionEvaluator.shouldShow(reminder.condition)) {
             manager.show(
                 reminderId = reminder.id,
                 text = reminder.text,
@@ -101,6 +103,7 @@ class ScheduledReminderNotificationInteractorImpl @Inject constructor(
         activityId: Long,
         tagIds: List<Long>,
     ) {
+        if (prefsInteractor.isVacationToday()) return
         val categoryIds = recordTypeCategoryInteractor.getCategories(activityId)
         repo.getAll()
             .asSequence()

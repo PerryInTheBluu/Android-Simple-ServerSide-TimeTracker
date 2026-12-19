@@ -53,10 +53,12 @@ class SettingsDisplayViewModelDelegate @Inject constructor(
         this.parent = parent
     }
 
-    override suspend fun getViewData(): SettingsDelegate.ViewData {
+    override suspend fun getViewData(forceExpand: Boolean): SettingsDelegate.ViewData {
         return SettingsDelegate.ViewData(
             key = Companion,
-            data = settingsDisplayViewDataInteractor.execute(isCollapsed = isCollapsed),
+            data = settingsDisplayViewDataInteractor.execute(
+                isCollapsed = if (forceExpand) false else isCollapsed,
+            ),
         )
     }
 
@@ -92,6 +94,7 @@ class SettingsDisplayViewModelDelegate @Inject constructor(
             SettingsBlock.DisplayAllowMultipleActivityFilters -> onAllowMultipleActivityFiltersClicked()
             SettingsBlock.DisplayShowCategoriesAsPredefinedFilters -> onShowCategoriesAsPredefinedFiltersClicked()
             SettingsBlock.DisplayGoalsOnSeparateTabs -> onShowGoalsSeparatelyClicked()
+            SettingsBlock.DisplayShowUniTab -> onShowUniTabClicked()
             SettingsBlock.DisplayNavBarAtTheBottom -> onShowNavBarAtTheBottomClicked()
             SettingsBlock.DisplayMilitaryFormat -> onUseMilitaryTimeClicked()
             SettingsBlock.DisplayMonthDayFormat -> onUseMonthDayTimeClicked()
@@ -207,9 +210,15 @@ class SettingsDisplayViewModelDelegate @Inject constructor(
     }
 
     private fun onCardOrderManualClick() {
-        settingsOrderChangeInteractor.openOrderDialog(
-            type = CardOrderDialogParams.Type.RecordType(CardOrder.MANUAL),
-        )
+        delegateScope.launch {
+            val currentOrder = prefsInteractor.getCardOrder()
+            settingsOrderChangeInteractor.openOrderDialog(
+                type = CardOrderDialogParams.Type.RecordType(
+                    order = currentOrder,
+                    allowReorder = currentOrder == CardOrder.MANUAL,
+                ),
+            )
+        }
     }
 
     private fun onCategoryOrderManualClick() {
@@ -398,6 +407,14 @@ class SettingsDisplayViewModelDelegate @Inject constructor(
             prefsInteractor.setShowGoalsSeparately(newValue)
             parent?.updateContent()
             router.restartApp()
+        }
+    }
+
+    private fun onShowUniTabClicked() {
+        delegateScope.launch {
+            val newValue = !prefsInteractor.getShowUniTab()
+            prefsInteractor.setShowUniTab(newValue)
+            parent?.updateContent()
         }
     }
 

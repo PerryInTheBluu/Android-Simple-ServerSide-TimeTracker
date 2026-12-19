@@ -3,11 +3,13 @@ package com.example.util.simpletimetracker.feature_settings.view
 import android.view.LayoutInflater
 import android.view.ViewGroup
 import android.view.WindowManager
+import androidx.core.widget.doAfterTextChanged
 import androidx.fragment.app.activityViewModels
 import androidx.fragment.app.viewModels
 import androidx.lifecycle.LiveData
 import com.example.util.simpletimetracker.core.base.BaseFragment
 import com.example.util.simpletimetracker.core.di.BaseViewModelFactory
+import com.example.util.simpletimetracker.feature_dialogs.api.CustomRangeSelectionDialogListener
 import com.example.util.simpletimetracker.feature_dialogs.api.DataExportSettingsDialogListener
 import com.example.util.simpletimetracker.feature_dialogs.api.DateTimeDialogListener
 import com.example.util.simpletimetracker.feature_dialogs.api.DurationDialogListener
@@ -16,13 +18,16 @@ import com.example.util.simpletimetracker.feature_dialogs.api.StandardDialogList
 import com.example.util.simpletimetracker.feature_dialogs.api.TypesSelectionDialogListener
 import com.example.util.simpletimetracker.core.sharedViewModel.MainTabsViewModel
 import com.example.util.simpletimetracker.core.utils.InsetConfiguration
+import com.example.util.simpletimetracker.domain.record.model.Range
 import com.example.util.simpletimetracker.domain.record.model.RecordBase
 import com.example.util.simpletimetracker.feature_base_adapter.BaseRecyclerAdapter
 import com.example.util.simpletimetracker.feature_base_adapter.ViewHolderType
 import com.example.util.simpletimetracker.feature_base_adapter.dayOfWeek.DayOfWeekViewData
+import com.example.util.simpletimetracker.feature_base_adapter.empty.createEmptyAdapterDelegate
 import com.example.util.simpletimetracker.feature_settings.api.SettingsBlock
 import com.example.util.simpletimetracker.feature_settings.model.SettingsOptionsBlockClickListener
 import com.example.util.simpletimetracker.feature_settings.syncServer.model.SyncServerDialogListener
+import com.example.util.simpletimetracker.feature_settings.calendarSubscription.model.CalendarSubscriptionDialogListener
 import com.example.util.simpletimetracker.feature_settings.viewModel.SettingsViewModel
 import com.example.util.simpletimetracker.feature_settings.views.getSettingsAdapterDelegates
 import com.example.util.simpletimetracker.navigation.params.screen.DataExportSettingsResult
@@ -38,10 +43,13 @@ class SettingsFragment :
     DurationDialogListener,
     DateTimeDialogListener,
     DataExportSettingsDialogListener,
+    CustomRangeSelectionDialogListener,
     TypesSelectionDialogListener,
     OptionsListDialogListener,
     SettingsOptionsBlockClickListener,
-    SyncServerDialogListener {
+    SyncServerDialogListener,
+    CalendarSubscriptionDialogListener,
+    com.example.util.simpletimetracker.feature_settings.syncConflicts.model.SyncConflictsDialogListener {
 
     override val inflater: (LayoutInflater, ViewGroup?, Boolean) -> Binding =
         Binding::inflate
@@ -57,6 +65,7 @@ class SettingsFragment :
 
     private val contentAdapter: BaseRecyclerAdapter by lazy {
         BaseRecyclerAdapter(
+            createEmptyAdapterDelegate(),
             *getSettingsAdapterDelegates(
                 onBlockClicked = viewModel::onBlockClicked,
                 onBlockClickedThrottled = throttle(viewModel::onBlockClicked),
@@ -71,10 +80,19 @@ class SettingsFragment :
         rvSettingsContent.itemAnimator = null
     }
 
+    override fun initUx(): Unit = with(binding) {
+        etSettingsSearchField.doAfterTextChanged {
+            viewModel.onSearchChange(it?.toString().orEmpty())
+        }
+    }
+
     override fun initViewModel(): Unit = with(binding) {
         viewModel.content.observe(contentAdapter::replaceAsNew)
         viewModel.resetScreen.observe {
             rvSettingsContent.smoothScrollToPosition(0)
+            if (!etSettingsSearchField.text.isNullOrEmpty()) {
+                etSettingsSearchField.setText("")
+            }
             viewModel.onResetScreen()
             mainTabsViewModel.onHandled()
         }
@@ -98,6 +116,10 @@ class SettingsFragment :
 
     override fun onPositiveClick(tag: String?, data: Any?) {
         viewModel.onPositiveClick(tag)
+    }
+
+    override fun onCustomRangeSelected(range: Range) {
+        viewModel.onCustomRangeSelected(range)
     }
 
     override fun onDurationSet(durationSeconds: Long, tag: String?) {
@@ -129,8 +151,20 @@ class SettingsFragment :
         viewModel.onOptionsItemClick(id)
     }
 
-    override fun onSyncServerSaved(url: String) {
-        viewModel.onSyncServerSaved(url)
+    override fun onSyncServerSaved(url: String, username: String, password: String) {
+        viewModel.onSyncServerSaved(url, username, password)
+    }
+
+    override fun onCalendarSubscriptionSaved(id: String, name: String, url: String, color: String, enabled: Boolean) {
+        viewModel.onCalendarSubscriptionSaved(id, name, url, color, enabled)
+    }
+
+    override fun onCalendarSubscriptionDeleted(id: String) {
+        viewModel.onCalendarSubscriptionDeleted(id)
+    }
+
+    override fun onSyncConflictsCleared() {
+        viewModel.onSyncConflictsCleared()
     }
 
     override fun getOptionsContent(): LiveData<List<ViewHolderType>> {

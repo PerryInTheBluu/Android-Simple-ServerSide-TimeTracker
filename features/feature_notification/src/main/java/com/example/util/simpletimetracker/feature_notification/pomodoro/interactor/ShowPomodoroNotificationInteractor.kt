@@ -21,6 +21,7 @@ class ShowPomodoroNotificationInteractor @Inject constructor(
         cycleTypeExtra: Long?,
     ) {
         manager.hide()
+        if (prefsInteractor.isVacationToday()) return
         val cycleType = mapper.mapCycleType(cycleTypeExtra)
         NotificationPomodoroParams(
             title = resourceRepo.getString(R.string.running_records_pomodoro),

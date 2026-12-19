@@ -1267,4 +1267,36 @@ class AddRunningRecordMediatorTest {
             updateNotificationSwitch = eq(true),
         )
     }
+
+    @Test
+    fun tryStartTimerWithTimestampAndDisabledDefaultDuration(): Unit = runBlocking {
+        // Given
+        val tagSelectionResult: ((RecordDataSelectionDialogResult) -> Unit) = mock()
+        val retroactiveStart = AddRunningRecordMediator.StartTime.Timestamp(123_456L)
+
+        `when`(runningRecordInteractor.get(typeId)).thenReturn(null)
+        `when`(shouldShowRecordDataSelectionInteractor.execute(any(), any())).thenReturn(
+            RecordDataSelectionDialogResult(emptyList(), emptyList(), emptyList()),
+        )
+
+        // When
+        subject.tryStartTimer(
+            typeId = typeId,
+            timeStarted = retroactiveStart,
+            checkDefaultDuration = false,
+            onNeedToShowTagSelection = { tagSelectionResult.invoke(it) },
+        )
+
+        // Then
+        verify(tagSelectionResult, never()).invoke(any())
+        verify(subject).startTimer(
+            typeId = eq(typeId),
+            tags = eq(emptyList()),
+            comment = eq(""),
+            timeStarted = eq(retroactiveStart),
+            updateNotificationSwitch = eq(true),
+            checkDefaultDuration = eq(false),
+            useSelectedTags = eq(false),
+        )
+    }
 }

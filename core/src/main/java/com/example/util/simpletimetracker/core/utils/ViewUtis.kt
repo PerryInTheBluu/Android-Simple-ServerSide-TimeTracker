@@ -44,7 +44,7 @@ fun updateRunningRecordPreview(
         ?.let {
             it.itemTimer = update.timer
 
-            if (it.itemTimerTotal.isNotEmpty() && update.timerTotal.isNotEmpty()) {
+            if (update.updateTotalDuration || (it.itemTimerTotal.isNotEmpty() && update.timerTotal.isNotEmpty())) {
                 it.itemTimerTotal = update.timerTotal
             }
 

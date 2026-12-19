@@ -21,4 +21,6 @@ dependencies {
     implementation(project(":feature_dialogs:api"))
     implementation(libs.google.dagger)
     ksp(libs.kapt.dagger)
+
+    testImplementation(libs.test.junit)
 }

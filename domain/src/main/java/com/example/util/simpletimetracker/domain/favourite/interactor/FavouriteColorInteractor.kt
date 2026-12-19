@@ -2,6 +2,7 @@ package com.example.util.simpletimetracker.domain.favourite.interactor
 
 import com.example.util.simpletimetracker.domain.recordType.interactor.SortCardsInteractor
 import com.example.util.simpletimetracker.domain.color.model.AppColor
+import com.example.util.simpletimetracker.domain.notifications.interactor.LocalDataChangedBus
 import com.example.util.simpletimetracker.domain.favourite.repo.FavouriteColorRepo
 import com.example.util.simpletimetracker.domain.favourite.model.FavouriteColor
 import javax.inject.Inject
@@ -20,11 +21,12 @@ class FavouriteColorInteractor @Inject constructor(
     }
 
     suspend fun add(color: FavouriteColor): Long {
-        return repo.add(color)
+        return repo.add(color).also { LocalDataChangedBus.publish() }
     }
 
     suspend fun remove(id: Long) {
         repo.remove(id)
+        LocalDataChangedBus.publish()
     }
 
     fun sort(

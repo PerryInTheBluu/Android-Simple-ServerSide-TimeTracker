@@ -82,12 +82,14 @@ class Activity(Base):
     __tablename__ = "activities"
     __table_args__ = (
         Index("ix_activities_updated_at", "updated_at"),
+        Index("ix_activities_user_updated", "user_id", "updated_at"),
     )
 
     id = Column(String, primary_key=True, default=new_id)
     user_id = Column(String, nullable=False, index=True)
     name = Column(String, nullable=False)
     color = Column(String, default="", nullable=False)
+    color_id = Column(Integer, default=0, nullable=False)
     icon = Column(String, default="", nullable=False)
     sort_order = Column(Integer, default=0, nullable=False)
     archived = Column(Boolean, default=False, nullable=False)
@@ -106,6 +108,8 @@ class TimeEntry(Base):
     __table_args__ = (
         Index("ix_time_entries_updated_at", "updated_at"),
         Index("ix_time_entries_user_started", "user_id", "started_at"),
+        Index("ix_time_entries_user_updated", "user_id", "updated_at"),
+        Index("ix_time_entries_user_running", "user_id", "ended_at", "deleted_at"),
     )
 
     id = Column(String, primary_key=True, default=new_id)
@@ -127,6 +131,7 @@ class Goal(Base):
     __tablename__ = "goals"
     __table_args__ = (
         Index("ix_goals_updated_at", "updated_at"),
+        Index("ix_goals_user_updated", "user_id", "updated_at"),
     )
 
     id = Column(String, primary_key=True, default=new_id)
@@ -134,6 +139,76 @@ class Goal(Base):
     activity_id = Column(String, ForeignKey("activities.id"), nullable=False)
     goal_type = Column(String, default="seconds_per_week", nullable=False)
     goal_value = Column(Float, default=0, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+    deleted_at = Column(DateTime(timezone=True), nullable=True)
+
+
+class SyncCategory(Base):
+    """Generic sync storage for categories; data holds the app owned json payload."""
+
+    __tablename__ = "sync_categories"
+    __table_args__ = (
+        Index("ix_sync_categories_user_updated", "user_id", "updated_at"),
+    )
+
+    id = Column(String, primary_key=True)
+    user_id = Column(String, nullable=False, index=True)
+    data = Column(Text, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+    deleted_at = Column(DateTime(timezone=True), nullable=True)
+
+
+class SyncTag(Base):
+    """Generic sync storage for record tags; data holds the app owned json payload."""
+
+    __tablename__ = "sync_tags"
+    __table_args__ = (
+        Index("ix_sync_tags_user_updated", "user_id", "updated_at"),
+    )
+
+    id = Column(String, primary_key=True)
+    user_id = Column(String, nullable=False, index=True)
+    data = Column(Text, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+    deleted_at = Column(DateTime(timezone=True), nullable=True)
+
+
+class SyncTimetable(Base):
+    """Generic sync storage for timetable entities; data holds the app owned json payload."""
+
+    __tablename__ = "sync_timetable"
+
+    id = Column(String, primary_key=True)
+    user_id = Column(String, nullable=False, index=True)
+    entity_type = Column(String, nullable=False, index=True)
+    data = Column(Text, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+    deleted_at = Column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        Index("ix_sync_timetable_updated_at", "updated_at"),
+        Index("ix_sync_timetable_type_id", "entity_type", "id"),
+        Index("ix_sync_timetable_user_updated", "user_id", "updated_at"),
+        Index("ix_sync_timetable_user_type", "user_id", "entity_type"),
+    )
+
+
+class SyncAppConfig(Base):
+    """Per-user sync storage for full app preferences and Room config extras."""
+
+    __tablename__ = "sync_app_config"
+    __table_args__ = (
+        Index("ix_sync_app_config_user_updated", "user_id", "updated_at"),
+    )
+
+    user_id = Column(String, primary_key=True, nullable=False, index=True)
+    entity_type = Column(String, primary_key=True, nullable=False)
+    id = Column(String, primary_key=True, nullable=False)
+    data = Column(Text, nullable=False, default="{}")
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
     updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
     deleted_at = Column(DateTime(timezone=True), nullable=True)
@@ -161,6 +236,23 @@ class ConflictLog(Base):
     resolution = Column(String, nullable=False)
     detail = Column(Text, default="", nullable=False)
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class SiteUsageDaily(Base):
+    """Per-user, per-site, per-day, per-device active watch/usage time in seconds."""
+
+    __tablename__ = "site_usage_daily"
+    __table_args__ = (
+        Index("ix_site_usage_daily_user_date", "user_id", "usage_date"),
+        Index("ix_site_usage_daily_user_site_date", "user_id", "site", "usage_date"),
+    )
+
+    user_id = Column(String, ForeignKey("users.id"), primary_key=True, nullable=False)
+    site = Column(String, primary_key=True, nullable=False)
+    usage_date = Column(String, primary_key=True, nullable=False)
+    device_id = Column(String, primary_key=True, default="default", nullable=False)
+    watched_seconds = Column(Integer, default=0, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
 
 
 def init_db() -> None:

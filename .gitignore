@@ -11,6 +11,11 @@ build/
 # Build artifacts must never be committed.
 *.apk
 *.aab
+*.zip
+
+# Firefox add-on signed packages and local inspiration dumps
+firefox-addon/*.xpi
+firefox-addon/addon-inspiration/
 
 # Logs and crash dumps.
 *.log
@@ -33,3 +38,10 @@ __pycache__/
 
 # Lokale Build-, ADB- und Kaltstart-Logs
 /logs/
+website/todo-flow/piusd/
+piusd/
+
+# Editor und Tool-Caches
+.vscode/
+.pytest_cache/
+node_modules/

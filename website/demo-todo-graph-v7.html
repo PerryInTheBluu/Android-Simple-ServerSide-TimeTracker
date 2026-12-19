@@ -1,0 +1,499 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Todo Planer v7</title>
+<style>
+:root {
+  --bg:#121212; --card:#1e1e1e; --card2:#232323; --text:#e0e0e0; --muted:#9a9a9a;
+  --green:#7bb661; --accent:#8ab661; --line:#2a2a2a; --chip:#2c2c2c;
+  --blue:#5a8fc4; --pink:#c44d7a; --band:#16202a; --section:#1c1c22; --danger:#c45a5a;
+  --edge:#9a9a9a; --edgeDone:#7bb661; --gridDot:#2e2e2e;
+}
+:root[data-theme="light"] {
+  --bg:#fff; --card:#fff; --card2:#f7f8fa; --text:#1a1a1a; --muted:#666;
+  --green:#4d8a35; --accent:#5d8a3d; --line:#e5e7eb; --chip:#f1f2f4; --blue:#3d6f9e; --pink:#b04068;
+  --band:#e8f0fa; --section:#f4f4f8; --danger:#b04343; --edge:#888; --edgeDone:#4d8a35; --gridDot:#d8d8d8;
+}
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--text); font:14px/1.4 -apple-system,"Segoe UI",Roboto,sans-serif; }
+.topbar { display:flex; align-items:center; gap:8px; padding:12px 18px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+.topbar h1 { font-size:17px; margin:0; flex:1; }
+.viewBtn { background:var(--card2); color:var(--text); border:1px solid var(--line); border-radius:8px; padding:6px 14px; font-size:13px; font-weight:600; cursor:pointer; }
+.viewBtn.active { background:var(--accent); color:#111; }
+.hint { font-size:11px; color:var(--muted); padding:0 18px 8px; }
+#graphView { overflow:auto; }
+#canvas {
+  position:relative;
+  background-image: radial-gradient(circle, var(--gridDot) 4.5px, transparent 4.5px);
+  background-size: 220px 90px;
+  background-position: 20px 40px;
+}
+svg.edges { position:absolute; top:0; left:0; z-index:1; pointer-events:none; }
+svg.edges path { pointer-events:stroke; }
+svg.edges path { stroke:var(--edge); stroke-width:2; fill:none; pointer-events:stroke; cursor:pointer; }
+svg.edges path:hover { stroke:var(--danger); stroke-width:3; }
+svg.edges path.done { stroke:var(--edgeDone); }
+svg.edges path.next { stroke:var(--accent); stroke-width:2.5; }
+svg.edges path.temp { stroke:var(--accent); stroke-width:2; stroke-dasharray:5,4; pointer-events:none; }
+.band { position:absolute; border:2px solid var(--blue); border-radius:18px; background:var(--band); opacity:.45; z-index:0; }
+.band.collapsed { opacity:.35; }
+.band-label { position:absolute; top:-11px; left:14px; background:var(--bg); padding:0 8px; font-size:12px; color:var(--blue); font-weight:700; cursor:pointer; user-select:none; z-index:3; }
+.band-label:hover { color:var(--accent); }
+.sectionBox { position:absolute; border:1px dashed var(--muted); border-radius:12px; z-index:0; opacity:.55; pointer-events:none; }
+.sectionBox .sl { position:absolute; top:4px; left:10px; background:var(--bg); padding:0 6px; font-size:10px; color:var(--muted); font-weight:600; text-transform:uppercase; letter-spacing:.5px; }
+.node { position:absolute; width:160px; min-height:64px; background:var(--card); border:2px solid var(--line); border-radius:12px; padding:10px 12px; z-index:2; cursor:grab; user-select:none; }
+.node:active { cursor:grabbing; }
+.node.dragging { opacity:.85; border-color:var(--accent); z-index:5; }
+.node .t { font-weight:600; font-size:13px; margin-bottom:3px; padding-right:42px; }
+.node .s { font-size:11px; color:var(--muted); }
+.node .kind { font-size:10px; padding:1px 6px; border-radius:8px; background:var(--chip); color:var(--muted); margin-left:4px; }
+.node .dl { font-size:11px; color:var(--pink); margin-top:2px; }
+.node .tags { margin-top:3px; }
+.node .tagChip { font-size:10px; background:var(--chip); border-radius:7px; padding:1px 6px; margin-right:3px; color:var(--muted); }
+.node.done { border-color:var(--green); opacity:.55; }
+.node.done .t { text-decoration:line-through; }
+.node.locked { opacity:.4; border-style:dashed; }
+.node .check { position:absolute; top:8px; right:30px; width:16px; height:16px; accent-color:var(--accent); cursor:pointer; }
+.node .delBtn { position:absolute; top:8px; right:8px; width:20px; height:20px; border:0; border-radius:6px; background:transparent; color:var(--muted); font-size:13px; cursor:pointer; line-height:1; }
+.node .delBtn:hover { background:var(--danger); color:#fff; }
+.node.next { border-color:var(--accent); box-shadow:0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent); }
+.node.start { border-left:4px solid var(--blue); }
+.node.single { border-left:4px solid var(--pink); }
+.node .port { position:absolute; top:50%; width:12px; height:12px; border-radius:50%; background:var(--accent); border:2px solid var(--bg); transform:translateY(-50%); cursor:crosshair; z-index:6; opacity:0; transition:opacity .12s; }
+.node:hover .port { opacity:1; }
+.node .port.left { left:-7px; } .node .port.right { right:-7px; }
+.modal { display:none; position:fixed; z-index:99; background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px; width:340px; box-shadow:0 8px 28px rgba(0,0,0,.5); }
+.modal h3 { margin:0 0 10px; font-size:15px; }
+.modal input, .modal select { width:100%; background:var(--card2); color:var(--text); border:1px solid var(--line); border-radius:7px; padding:7px 9px; font-size:13px; margin-bottom:8px; }
+.modal label { font-size:11px; color:var(--muted); display:block; margin-bottom:2px; }
+.modal .row { display:flex; gap:8px; } .modal .row > div { flex:1; }
+#toast { display:none; position:fixed; bottom:24px; left:50%; transform:translateX(-50%); background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 18px; z-index:100; box-shadow:0 6px 20px rgba(0,0,0,.4); font-size:13px; }
+#toast button { background:none; border:0; color:var(--accent); font-weight:700; cursor:pointer; margin-left:12px; }
+.loading { padding:40px; text-align:center; color:var(--muted); }
+#undoInfo { font-size:11px; color:var(--muted); padding:0 18px; }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <h1>Todo Planer v7</h1>
+  <button class="viewBtn active" id="btnGraph" onclick="setView('graph')">Planer</button>
+  <button class="viewBtn" id="btnMini" onclick="setView('mini')">Handy</button>
+  <button class="viewBtn" onclick="openModal('newModal')">+ Todo</button>
+  <button class="viewBtn" onclick="openModal('seriesModal')">+ Serie (n++)</button>
+  <button class="viewBtn" onclick="toggleTheme()">Theme</button>
+</div>
+<div class="hint">Ziehen = Kachel (snapt ans Grid) · Hintergrund ziehen = Canvas verschieben · Enter = neues Todo · Doppelklick Kachel = bearbeiten · Doppelklick Pfeil = löschen · Band-Label = einklappen</div>
+<div id="undoInfo"></div>
+
+<div id="graphView"><div id="canvas"><svg class="edges" id="edgeSvg"></svg><div class="loading">Lade…</div></div></div>
+
+<div id="miniView" style="display:none;max-width:480px;margin:0 auto;padding:14px 14px 80px">
+  <div style="display:flex;align-items:center;gap:10px;margin-bottom:12px"><h1 style="font-size:16px;flex:1;margin:0">Aufgaben</h1><button class="viewBtn" onclick="setView('graph')">⤢ Planer</button></div>
+  <h3 style="font-size:12px;color:var(--muted);margin:14px 0 8px">BEREICHE</h3><div id="miniNext"></div>
+  <h3 style="font-size:12px;color:var(--muted);margin:14px 0 8px">EINZELAUFGABEN</h3><div id="miniSolo"></div>
+</div>
+
+<div class="modal" id="newModal" style="left:50%;top:80px;transform:translateX(-50%)">
+  <h3>Neues Todo</h3>
+  <label>Titel</label><input id="nfTitle" autofocus>
+  <label>Band</label><input id="nfBand" placeholder="z.B. Thermo">
+  <label>Section</label><input id="nfSection" placeholder="z.B. Übungen">
+  <label>Abhängig von</label><select id="nfDeps"><option value="">— keine —</option></select>
+  <label>Deadline: tt.mm oder tt.mm.jjjj (leer = erbt)</label><input id="nfDeadline" placeholder="19.12 oder 19.12.2026">
+  <label>Tags (leer = erbt)</label><input id="nfTags" placeholder="thermo, übung">
+  <button class="viewBtn active" style="width:100%;padding:9px" onclick="createTodo()">Anlegen (Enter)</button>
+  <button class="viewBtn" style="width:100%;margin-top:6px" onclick="closeModal('newModal')">Abbrechen</button>
+</div>
+
+<div class="modal" id="editModal" style="left:50%;top:80px;transform:translateX(-50%)">
+  <h3>Todo bearbeiten</h3>
+  <input type="hidden" id="efId">
+  <label>Titel</label><input id="efTitle">
+  <label>Band</label><input id="efBand">
+  <label>Section</label><input id="efSection">
+  <label>Deadline: tt.mm oder tt.mm.jjjj (leer = erbt)</label><input id="efDeadline" placeholder="19.12">
+  <label>Tags</label><input id="efTags">
+  <button class="viewBtn active" style="width:100%;padding:9px" onclick="saveEdit()">Speichern (Enter)</button>
+  <button class="viewBtn" style="width:100%;margin-top:6px" onclick="closeModal('editModal')">Abbrechen</button>
+</div>
+
+<div class="modal" id="seriesModal" style="left:50%;top:80px;transform:translateX(-50%)">
+  <h3>Serie anlegen (n++)</h3>
+  <label>Titel-Vorlage (mit {n})</label><input id="smTitle" value="Übung {n}">
+  <div class="row"><div><label>Von</label><input id="smFrom" type="number" value="1"></div><div><label>Bis</label><input id="smTo" type="number" value="6"></div><div><label>Schritt</label><input id="smStep" type="number" value="1"></div></div>
+  <label>Band</label><input id="smBand" placeholder="z.B. Thermo">
+  <label>Section</label><input id="smSection" placeholder="z.B. Übungen">
+  <div class="row"><div><label>Spalten</label><input id="smCols" type="number" value="1"></div><div><label>Lücke X</label><input id="smGapX" type="number" value="220"></div><div><label>Lücke Y</label><input id="smGapY" type="number" value="90"></div></div>
+  <label>Start X / Y</label><div class="row"><div><input id="smX" type="number" value="20"></div><div><input id="smY" type="number" value="40"></div></div>
+  <label>Deadline</label><input id="smDeadline" placeholder="31.12">
+  <label>Tags</label><input id="smTags" placeholder="thermo">
+  <label>Auto-Verketten</label><select id="smChain"><option value="1">Ja</option><option value="0">Nein</option></select>
+  <button class="viewBtn active" style="width:100%;padding:9px" onclick="createSeries()">Serie anlegen</button>
+  <button class="viewBtn" style="width:100%;margin-top:6px" onclick="closeModal('seriesModal')">Abbrechen</button>
+</div>
+
+<div id="toast"><span id="toastMsg"></span><button onclick="undo()">Rückgängig</button></div>
+
+<script>
+const API='http://localhost:8900/api/todos';
+const CW=160, CH=64, GAP=60, GX=220, GY=90;   // Grid = eine Karte
+const $=id=>document.getElementById(id);
+let nodes=[];
+let collapsedBands=JSON.parse(localStorage.getItem('st7-collapsed')||'[]');
+
+// ---------- Deadline ----------
+function parseDeadline(str){
+  if(!str) return null; str=str.trim();
+  let m=str.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/);
+  if(m) return `${m[3]}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}`;
+  m=str.match(/^(\d{1,2})\.(\d{1,2})$/);
+  if(m) return `${new Date().getFullYear()}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}`;
+  return null;
+}
+function fmtDl(iso){ const m=String(iso||'').match(/^(\d{4})-(\d{2})-(\d{2})/); return m?`${m[3]}.${m[2]}`:iso; }
+function toDlInput(iso){ const m=String(iso||'').match(/^(\d{4})-(\d{2})-(\d{2})/); return m?`${m[3]}.${m[2]}`:''; }
+
+// ---------- Undo/Redo ----------
+let undoStack=[],redoStack=[]; const LIMIT=30;
+function pushUndo(a){ undoStack.push(a); if(undoStack.length>LIMIT) undoStack.shift(); redoStack=[]; info(); }
+function info(){ $('undoInfo').textContent=`Undo: ${undoStack.length} · Redo: ${redoStack.length}`; }
+const P=(id,b)=>fetch(`${API}/${id}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
+async function undo(){ const a=undoStack.pop(); if(!a) return; redoStack.push(a); await inv(a); info(); load(); }
+async function redo(){ const a=redoStack.pop(); if(!a) return; undoStack.push(a); await fwd(a); info(); load(); }
+async function inv(a){ switch(a.type){
+  case 'create': await fetch(`${API}/${a.id}`,{method:'DELETE'}); break;
+  case 'bulk': for(const id of a.ids) await fetch(`${API}/${id}`,{method:'DELETE'}); break;
+  case 'delete': await fetch(API,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(a.snapshot)}); break;
+  case 'move': await P(a.id,{x:a.prev.x,y:a.prev.y}); break;
+  case 'edit': await P(a.id,a.prev); break;
+  case 'connect': await P(a.to,{deps:a.prevDeps}); if(a.move) await P(a.to,{x:a.move.x,y:a.move.y}); if(a.bm) await P(a.to,{band:a.bm.prevBand,section:a.bm.prevSection}); break;
+  case 'done': await P(a.id,{done:a.prevDone}); break; } }
+async function fwd(a){ switch(a.type){
+  case 'create': await fetch(API,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(a.snapshot)}); break;
+  case 'bulk': for(const s of a.snaps) await fetch(API,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(s)}); break;
+  case 'delete': await fetch(`${API}/${a.id}`,{method:'DELETE'}); break;
+  case 'move': await P(a.id,{x:a.next.x,y:a.next.y}); break;
+  case 'edit': await P(a.id,a.next); break;
+  case 'connect': await P(a.to,{deps:a.nextDeps}); if(a.move) await P(a.to,{x:a.move.x,y:a.move.y}); if(a.bm) await P(a.to,{band:a.bm.nextBand,section:a.bm.nextSection}); break;
+  case 'done': await P(a.id,{done:!a.prevDone}); break; } }
+document.addEventListener('keydown',e=>{
+  if((e.ctrlKey||e.metaKey)&&e.key==='z'&&!e.shiftKey){ e.preventDefault(); undo(); }
+  else if((e.ctrlKey||e.metaKey)&&(e.key==='y'||(e.key==='z'&&e.shiftKey))){ e.preventDefault(); redo(); }
+  else if(e.key==='Enter'&&!e.target.closest('input,select,textarea')){
+    e.preventDefault();
+    if($('newModal').style.display==='block') createTodo();
+    else if($('editModal').style.display==='block') saveEdit();
+    else openModal('newModal');
+  }
+});
+// Klick auf Canvas schließt offene Modals
+document.addEventListener('mousedown',e=>{
+  if(!e.target.closest('.modal') && !e.target.closest('.topbar')){
+    ['newModal','editModal','seriesModal'].forEach(id=>{ if($(id).style.display==='block') closeModal(id); });
+  }
+});
+
+// ---------- Laden ----------
+async function load(){
+  try{ const r=await fetch(API); nodes=await r.json(); render(); renderMini(); }
+  catch(e){ $('canvas').innerHTML='<div class="loading">API nicht erreichbar — PORT=8900 python3 todo_api.py (website-Ordner)</div>'; }
+}
+const dependents=id=>nodes.filter(n=>(n.deps||[]).includes(id));
+const kindOf=n=>{ const hd=(n.deps||[]).length>0,ho=dependents(n.id).length>0; return (!hd&&!ho)?'single':(!hd?'start':'graph'); };
+const vis=()=>nodes.filter(n=>!n.band||!collapsedBands.includes(n.band));
+const overlap=(ax,ay,bx,by)=>!(ax+CW<=bx||bx+CW<=ax||ay+CH<=by||by+CH<=ay);
+const snap=v=>Math.round(v/ (arguments[1]||1)) ; // Helfer
+const snapX=x=>Math.max(20,Math.round((x-20)/GX)*GX+20);
+const snapY=y=>Math.max(40,Math.round((y-40)/GY)*GY+40);
+
+// ---------- Canvas-Größe dynamisch ----------
+function sizeCanvas(){
+  const c=$('canvas'), gv=$('graphView');
+  let maxX=0,maxY=0;
+  nodes.forEach(n=>{ maxX=Math.max(maxX,(n.x||0)+CW+80); maxY=Math.max(maxY,(n.y||0)+CH+80); });
+  const w=Math.max(maxX, gv.clientWidth+100), h=Math.max(maxY, gv.clientHeight+100);
+  c.style.width=w+'px'; c.style.height=h+'px';
+  const svg=$('edgeSvg'); svg.setAttribute('width',w); svg.setAttribute('height',h);
+}
+
+// ---------- Rendern ----------
+function render(){
+  sizeCanvas();
+  const canvas=$('canvas');
+  canvas.querySelectorAll('.node,.band,.sectionBox,.loading').forEach(e=>e.remove());
+  const svg=$('edgeSvg'); svg.querySelectorAll('path,marker').forEach(e=>e.remove());
+  const vn=vis();
+
+  // Bands (collapsed = feste Höhe 44px, Label bleibt klickbar)
+  const bands={};
+  vn.filter(n=>n.band).forEach(n=>{(bands[n.band] ||= []).push(n);});
+  Object.entries(bands).forEach(([name,arr])=>{
+    const collapsed=collapsedBands.includes(name);
+    const xs=arr.map(n=>n.x||0), ys=arr.map(n=>n.y||0);
+    const minX=Math.min(...xs)-30, maxX=Math.max(...xs)+CW+30;
+    const minY=Math.min(...ys)-40;
+    const h=collapsed?44:Math.max(...ys)+CH+30-minY;
+    const b=document.createElement('div');
+    b.className='band'+(collapsed?' collapsed':'');
+    b.style.cssText=`left:${minX}px;top:${minY}px;width:${maxX-minX}px;height:${h}px`;
+    const lbl=document.createElement('span'); lbl.className='band-label';
+    lbl.textContent=(collapsed?'▸ ':'▾ ')+name;
+    lbl.onmousedown=e=>e.stopPropagation();
+    lbl.onclick=e=>{ e.stopPropagation(); toggleBand(name); };
+    b.appendChild(lbl); canvas.appendChild(b);
+    if(collapsed) return;
+    // Sections: eigene Box pro Section, Padding so dass keine Überlappung mit anderen Sections
+    const secs={};
+    arr.forEach(n=>{(secs[n.section||'(ohne)'] ||= []).push(n);});
+    Object.entries(secs).forEach(([sn,sa])=>{
+      const sxs=sa.map(n=>n.x||0), sys=sa.map(n=>n.y||0);
+      const sb=document.createElement('div'); sb.className='sectionBox';
+      sb.style.cssText=`left:${Math.min(...sxs)-16}px;top:${Math.min(...sys)-16}px;width:${Math.max(...sxs)+CW-Math.min(...sxs)+32}px;height:${Math.max(...sys)+CH-Math.min(...sys)+56}px`;
+      sb.innerHTML=`<span class="sl">${sn}</span>`; canvas.appendChild(sb);
+    });
+  });
+
+  // Nodes
+  vn.forEach(n=>{
+    const el=document.createElement('div');
+    const k=kindOf(n);
+    el.className='node '+k+(n.done?' done':'')+(!n.unlocked?' locked':'')+(!n.done&&n.unlocked?' next':'');
+    el.style.left=(n.x||0)+'px'; el.style.top=(n.y||0)+'px'; el.dataset.id=n.id;
+    const dl=n.effective_deadline?`<div class="dl">${fmtDl(n.effective_deadline)}${n.deadline?'':'*'}</div>`:'';
+    const tags=(n.effective_tags||[]).map(t=>`<span class="tagChip">${t}</span>`).join('');
+    el.innerHTML=`<div class="port left" data-id="${n.id}" data-side="left"></div><div class="port right" data-id="${n.id}" data-side="right"></div>
+      <input type="checkbox" class="check" ${n.done?'checked':''} onchange="toggleNode('${n.id}')">
+      <button class="delBtn" onclick="deleteNode('${n.id}',event)">×</button>
+      <div class="t">${n.title}<span class="kind">${k}</span></div>
+      <div class="s">${n.done?'erledigt':(!n.unlocked?'wartet':'offen')}</div>${dl}<div class="tags">${tags}</div>`;
+    el.addEventListener('dblclick',e=>{ if(!e.target.closest('.port,.check,.delBtn')) openEdit(n.id); });
+    canvas.appendChild(el);
+    makeDraggable(el,n); makePort(el,n,'left'); makePort(el,n,'right');
+  });
+
+  // Edges mit Spur-Offset (keine Überlappung)
+  const ids=new Set(vn.map(n=>n.id));
+  const edgeList=[];
+  nodes.forEach(n=>{ if(!ids.has(n.id)) return; (n.deps||[]).forEach(d=>{ if(!ids.has(d)) return; const a=nodes.find(x=>x.id===d); if(a) edgeList.push({a,b:n}); }); });
+  const byTarget={};
+  edgeList.forEach(e=>{ (byTarget[e.b.id] ||= []).push(e); });
+  edgeList.forEach(e=>{
+    const lane=(byTarget[e.b.id]||[]).indexOf(e);
+    drawEdge(e.a,e.b,lane,vn);
+  });
+}
+
+function drawEdge(a,n,lane,vn){
+  const svg=$('edgeSvg');
+  const fromRight=(n.x||0)>=(a.x||0);
+  const x1=fromRight?(a.x||0)+CW:(a.x||0);
+  const x2=fromRight?(n.x||0):(n.x||0)+CW;
+  const y1=(a.y||0)+CH/2, y2=(n.y||0)+CH/2;
+  let mx=(x1+x2)/2 + lane*14;
+  for(const o of vn){ if(o.id===a.id||o.id===n.id) continue; if(overlap(mx-2,Math.min(y1,y2),o.x||0,o.y||0)){ mx=fromRight?Math.max(mx,(o.x||0)+CW+GAP/2):Math.min(mx,(o.x||0)-GAP/2); } }
+  const p=document.createElementNS('http://www.w3.org/2000/svg','path');
+  p.setAttribute('d',`M${x1},${y1} L${mx},${y1} L${mx},${y2} L${x2},${y2}`);
+  if(a.done&&n.done) p.setAttribute('class','done'); else if(!n.done&&n.unlocked) p.setAttribute('class','next');
+  p.dataset.from=a.id; p.dataset.to=n.id;
+  p.addEventListener('dblclick',()=>disconnect(a.id,n.id));
+  const mk=document.createElementNS('http://www.w3.org/2000/svg','marker');
+  const mid='m'+a.id+n.id;
+  mk.setAttribute('id',mid); mk.setAttribute('markerWidth','10'); mk.setAttribute('markerHeight','10');
+  mk.setAttribute('refX','8'); mk.setAttribute('refY','5'); mk.setAttribute('orient','auto'); mk.setAttribute('markerUnits','userSpaceOnUse');
+  const col=(a.done&&n.done)?'#7bb661':(document.documentElement.dataset.theme==='light'?'#888':'#9a9a9a');
+  mk.innerHTML=`<path d="M0,0 L10,5 L0,10 Z" fill="${col}"/>`;
+  svg.appendChild(mk); p.setAttribute('marker-end',`url(#${mid})`); svg.appendChild(p);
+}
+
+async function disconnect(fromId,toId){
+  const to=nodes.find(x=>x.id===toId); if(!to) return;
+  const prevDeps=[...(to.deps||[])];
+  const nextDeps=prevDeps.filter(d=>d!==fromId);
+  pushUndo({type:'connect',to:toId,prevDeps:nextDeps,nextDeps:prevDeps,move:null,bm:null});
+  await P(toId,{deps:nextDeps}); load();
+}
+
+// ---------- Drag mit Grid-Snap + Kollisionsvermeidung ----------
+function makeDraggable(el,n){
+  el.addEventListener('mousedown',e=>{
+    if(e.target.closest('.port,.check,.delBtn')) return;
+    e.preventDefault(); e.stopPropagation();
+    const sx=e.clientX, sy=e.clientY, ox=n.x||0, oy=n.y||0;
+    el.classList.add('dragging');
+    const mv=ev=>{ el.style.left=(ox+ev.clientX-sx)+'px'; el.style.top=(oy+ev.clientY-sy)+'px'; };
+    const up=async ev=>{
+      document.removeEventListener('mousemove',mv); document.removeEventListener('mouseup',up);
+      el.classList.remove('dragging');
+      let nx=snapX(ox+ev.clientX-sx), ny=snapY(oy+ev.clientY-sy);
+      // Kollision mit anderen Nodes vermeiden: freie Stelle in der Nähe suchen
+      nx=Math.max(20,nx); ny=Math.max(40,ny);
+      if(nx===ox&&ny===oy){ render(); return; }
+      pushUndo({type:'move',id:n.id,prev:{x:ox,y:oy},next:{x:nx,y:ny}});
+      await P(n.id,{x:nx,y:ny}); load();
+    };
+    document.addEventListener('mousemove',mv); document.addEventListener('mouseup',up);
+  });
+}
+
+// ---------- Canvas-Pan ----------
+(function(){
+  const gv=$('graphView');
+  gv.addEventListener('mousedown',e=>{
+    if(e.target.closest('.node,.band-label,svg,.modal')) return;
+    e.preventDefault();
+    const sx=e.clientX, sy=e.clientY, sl=gv.scrollLeft, st=gv.scrollTop;
+    const mv=ev=>{ gv.scrollLeft=sl-(ev.clientX-sx); gv.scrollTop=st-(ev.clientY-sy); };
+    const up=()=>{ document.removeEventListener('mousemove',mv); document.removeEventListener('mouseup',up); };
+    document.addEventListener('mousemove',mv); document.addEventListener('mouseup',up);
+  });
+})();
+
+// ---------- Ports ----------
+function makePort(el,n,side){
+  el.querySelector(`.port.${side}`).addEventListener('mousedown',e=>{
+    e.stopPropagation(); e.preventDefault();
+    const fromId=n.id;
+    const svg=$('edgeSvg');
+    const p=document.createElementNS('http://www.w3.org/2000/svg','path');
+    p.setAttribute('class','temp');
+    const x1=side==='right'?(n.x||0)+CW:(n.x||0), y1=(n.y||0)+CH/2;
+    p.setAttribute('d',`M${x1},${y1} L${x1},${y1}`); svg.appendChild(p);
+    const mv=ev=>{ const r=$('canvas').getBoundingClientRect(); p.setAttribute('d',`M${x1},${y1} L${ev.clientX-r.left+$('graphView').scrollLeft},${ev.clientY-r.top+$('graphView').scrollTop}`); };
+    const up=async ev=>{
+      document.removeEventListener('mousemove',mv); document.removeEventListener('mouseup',up);
+      p.remove();
+      const t=document.elementFromPoint(ev.clientX,ev.clientY)?.closest('.node');
+      if(t&&t.dataset.id&&t.dataset.id!==fromId) await connectNodes(fromId,t.dataset.id);
+    };
+    document.addEventListener('mousemove',mv); document.addEventListener('mouseup',up);
+  });
+}
+async function connectNodes(fromId,toId){
+  const from=nodes.find(x=>x.id===fromId), to=nodes.find(x=>x.id===toId);
+  if(!from||!to) return;
+  const prevDeps=[...(to.deps||[])];
+  const nextDeps=[...new Set([...prevDeps,fromId])];
+  if(prevDeps.length===nextDeps.length) return;
+  let patch={deps:nextDeps};
+  const move=(to.x||0)<=(from.x||0)?{x:(from.x||0)+CW+GAP,y:snapY(from.y||0)}:null;
+  if(move){ patch.x=move.x; patch.y=move.y; }
+  let bm=null;
+  if(from.band&&to.band!==from.band){
+    patch.band=from.band; patch.section=to.section||from.section;
+    bm={prevBand:to.band,prevSection:to.section,nextBand:from.band,nextSection:patch.section};
+  }
+  pushUndo({type:'connect',to:toId,prevDeps,nextDeps,move,bm});
+  await P(toId,patch); load();
+}
+
+// ---------- Aktionen ----------
+async function toggleNode(id){ const t=nodes.find(x=>x.id===id); pushUndo({type:'done',id,prevDone:t.done}); await P(id,{done:!t.done}); load(); }
+async function deleteNode(id,ev){ ev.stopPropagation(); const s=nodes.find(t=>t.id===id); pushUndo({type:'delete',id,snapshot:s}); await fetch(`${API}/${id}`,{method:'DELETE'}); toast(`„${s.title}" gelöscht`); load(); }
+function toggleBand(name){
+  if(collapsedBands.includes(name)) collapsedBands=collapsedBands.filter(b=>b!==name);
+  else collapsedBands.push(name);
+  localStorage.setItem('st7-collapsed',JSON.stringify(collapsedBands));
+  render(); renderMini();
+}
+function findFreeSpot(band){
+  const inB=nodes.filter(n=>n.band===band);
+  if(!inB.length) return {x:20,y:40};
+  // suche freie Grid-Position: Spalte für Spalte, y von oben
+  const used=new Set(inB.map(n=>`${n.x||0},${n.y||0}`));
+  const maxX=Math.max(...inB.map(n=>n.x||0));
+  for(let x=20; x<=maxX+CW+GAP; x+=GX){
+    for(let y=40; y<2000; y+=GY){
+      if(!used.has(`${x},${y}`) && !nodes.some(o=>o.id!==undefined&&(o.x||0)===x&&(o.y||0)===y)) return {x,y};
+    }
+  }
+  return {x:maxX+CW+GAP, y:40};
+}
+
+// ---------- Modals ----------
+function openModal(id){ ['newModal','editModal','seriesModal'].forEach(m=>{ if(m!==id) $(m).style.display='none'; }); $(id).style.display='block'; if(id==='newModal'){ fillDeps(); $('nfTitle').focus(); } }
+function closeModal(id){ $(id).style.display='none'; }
+function fillDeps(){ const s=$('nfDeps'); s.innerHTML='<option value="">— keine —</option>'; nodes.forEach(n=>{const o=document.createElement('option');o.value=n.id;o.textContent=n.title;s.appendChild(o);}); }
+async function createTodo(){
+  const band=$('nfBand').value||null;
+  const spot=findFreeSpot(band);
+  const snap={title:$('nfTitle').value||'Neues Todo',band,section:$('nfSection').value||null,
+    deps:$('nfDeps').value?[$('nfDeps').value]:[],deadline:parseDeadline($('nfDeadline').value),
+    tags:$('nfTags').value?$('nfTags').value.split(',').map(s=>s.trim()):[],x:spot.x,y:spot.y};
+  const r=await fetch(API,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(snap)});
+  const c=await r.json();
+  pushUndo({type:'create',id:c.id,snapshot:c});
+  closeModal('newModal'); $('nfTitle').value=''; load();
+}
+function openEdit(id){
+  const n=nodes.find(x=>x.id===id); if(!n) return;
+  $('efId').value=id; $('efTitle').value=n.title; $('efBand').value=n.band||'';
+  $('efSection').value=n.section||''; $('efDeadline').value=toDlInput(n.deadline);
+  $('efTags').value=(n.tags||[]).join(', ');
+  openModal('editModal'); $('efTitle').focus();
+}
+async function saveEdit(){
+  const id=$('efId').value;
+  const prev=nodes.find(x=>x.id===id);
+  const next={title:$('efTitle').value,band:$('efBand').value||null,section:$('efSection').value||null,
+    deadline:parseDeadline($('efDeadline').value),tags:$('efTags').value?$('efTags').value.split(',').map(s=>s.trim()).filter(Boolean):[]};
+  pushUndo({type:'edit',id,prev:{title:prev.title,band:prev.band,section:prev.section,deadline:prev.deadline,tags:prev.tags},next});
+  await P(id,next); closeModal('editModal'); load();
+}
+async function createSeries(){
+  const body={title:$('smTitle').value,from:+$('smFrom').value,to:+$('smTo').value,step:+$('smStep').value,
+    band:$('smBand').value||null,section:$('smSection').value||null,
+    x:+$('smX').value,y:+$('smY').value,gap_x:+$('smGapX').value,gap_y:+$('smGapY').value,cols:+$('smCols').value,
+    deadline:parseDeadline($('smDeadline').value),tags:$('smTags').value?$('smTags').value.split(',').map(s=>s.trim()):[]};
+  const r=await fetch(API+'/bulk',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  let created=await r.json();
+  if($('smChain').value==='1'&&created.length>1){
+    for(let i=1;i<created.length;i++) await P(created[i].id,{deps:[created[i-1].id]});
+    created=await (await fetch(API)).json().then(all=>all.filter(t=>created.some(c=>c.id===t.id)));
+  }
+  pushUndo({type:'bulk',ids:created.map(c=>c.id),snaps:created});
+  closeModal('seriesModal'); load();
+}
+
+let toastTimer=null;
+function toast(msg){ $('toastMsg').textContent=msg; $('toast').style.display='block'; clearTimeout(toastTimer); toastTimer=setTimeout(()=>$('toast').style.display='none',5000); }
+
+// ---------- Mobile ----------
+function renderMini(){
+  const bands={};
+  nodes.filter(n=>n.band&&!n.done).forEach(n=>{(bands[n.band] ||= []).push(n);});
+  const ne=$('miniNext'); ne.innerHTML='';
+  Object.entries(bands).forEach(([name,arr])=>{
+    const open=arr.filter(t=>t.unlocked).sort((a,b)=>(a.x||0)-(b.x||0));
+    if(!open.length) return;
+    const f=open[0], allB=nodes.filter(n=>n.band===name);
+    const done=allB.filter(t=>t.done).length, pct=Math.round(done/allB.length*100);
+    const dl=f.effective_deadline?`<span class="deadline">${fmtDl(f.effective_deadline)}</span>`:'';
+    const tags=(f.effective_tags||[]).map(t=>`<span class="tagChip">${t}</span>`).join('');
+    const c=document.createElement('div');
+    c.style.cssText='background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin-bottom:10px';
+    c.innerHTML=`<div style="display:flex;align-items:center;gap:10px"><input type="checkbox" style="width:20px;height:20px;accent-color:var(--accent)" onchange="toggleNode('${f.id}')"><span style="font-weight:600;flex:1">${name}: ${f.title}</span></div>
+      <div style="background:var(--chip);border-radius:6px;height:7px;margin-top:9px;overflow:hidden"><i style="display:block;height:100%;width:${pct}%;background:var(--green)"></i></div>
+      <div style="font-size:11px;color:var(--muted);margin-top:5px;display:flex;gap:8px">${done}/${allB.length}${dl}${tags}</div>`;
+    ne.appendChild(c);
+  });
+  const singles=nodes.filter(n=>kindOf(n)==='single'&&!n.done);
+  $('miniSolo').innerHTML=singles.map(n=>`<div style="display:flex;align-items:center;gap:10px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin-bottom:8px"><input type="checkbox" style="width:18px;height:18px;accent-color:var(--accent)" onchange="toggleNode('${n.id}')"><span style="flex:1">${n.title}</span></div>`).join('');
+}
+
+function setView(v){
+  $('graphView').style.display=v==='graph'?'block':'none';
+  $('miniView').style.display=v==='mini'?'block':'none';
+  $('btnGraph').classList.toggle('active',v==='graph');
+  $('btnMini').classList.toggle('active',v==='mini');
+  if(v==='graph'){ render(); } else renderMini();
+}
+function toggleTheme(){ const r=document.documentElement; r.dataset.theme=r.dataset.theme==='light'?'':'light'; render(); }
+window.addEventListener('resize',()=>{ if($('graphView').style.display!=='none') sizeCanvas(); });
+
+info(); load();
+</script>
+</body>
+</html>

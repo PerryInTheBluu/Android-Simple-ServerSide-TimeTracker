@@ -7,6 +7,7 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
@@ -99,6 +100,19 @@ class RecordsCalendarView @JvmOverloads constructor(
     private val paddingBetweenDays: Float = 1.dpToPx().toFloat()
     private val multiSelectedRecordIndicatorWidth: Float = 8.dpToPx().toFloat()
     private val dayInMillis = TimeUnit.DAYS.toMillis(1)
+    private var endOfDayShift: Long = 0L
+
+    /**
+     * Length of the visible window from the shifted day start. The
+     * endOfDayShift is the absolute end of day in milliseconds from
+     * midnight; 0 means the full day.
+     */
+    private val axisLen: Long
+        get() {
+            if (endOfDayShift <= 0L) return dayInMillis
+            val window = ((endOfDayShift - startOfDayShift) % dayInMillis + dayInMillis) % dayInMillis
+            return if (window > 0L) window else dayInMillis
+        }
     private val hourInMillis = TimeUnit.HOURS.toMillis(1)
     private var selectedRecord: RecordsCalendarViewData.Point.Data? = null
     private var selectedRecordColor: Int = 0
@@ -106,7 +120,7 @@ class RecordsCalendarView @JvmOverloads constructor(
     private var isMilitary: Boolean = false
 
     // Hour number to full hour text, ex. 03 to 03:00 / 03 to 03 am
-    private var hours: List<Pair<String, String>> = emptyList()
+    private var hours: List<HourLegend> = emptyList()
 
     private val recordPaint: Paint = Paint()
     private val legendTextPaint: Paint = Paint()
@@ -119,6 +133,17 @@ class RecordsCalendarView @JvmOverloads constructor(
     private val bounds: Rect = Rect(0, 0, 0, 0)
     private val textBounds: Rect = Rect(0, 0, 0, 0)
     private val recordBounds: RectF = RectF(0f, 0f, 0f, 0f)
+    private val slotPaint: Paint = Paint().apply { alpha = SLOT_ALPHA }
+    private val slotBounds: RectF = RectF(0f, 0f, 0f, 0f)
+    private val slotTextPaint: Paint = Paint().apply {
+        isAntiAlias = true
+        isFakeBoldText = true
+    }
+    private val slotSymbolPaint: Paint = Paint().apply {
+        isAntiAlias = true
+        style = Paint.Style.STROKE
+        strokeWidth = 3f
+    }
     private var data: List<Column> = emptyList()
     private val dataSize: Int get() = data.size.takeUnless { it == 0 } ?: 1
     private var shouldDrawTopLegends: Boolean = false
@@ -127,6 +152,12 @@ class RecordsCalendarView @JvmOverloads constructor(
     private var viewData: RecordsCalendarViewData? = null
     private val iconView: IconView = IconView(ContextThemeWrapper(context, R.style.AppTheme))
     private var clickListener: (ViewHolderType) -> Unit = {}
+    private var slotClickListener: (RecordsCalendarViewData.Slot) -> Unit = {}
+    private var slotLongClickListener: (RecordsCalendarViewData.Slot) -> Unit = {}
+    private var emptyLongPressListener: () -> Unit = {}
+    private val slotBoxes: MutableList<Pair<RectF, RecordsCalendarViewData.Slot>> = mutableListOf()
+    private val slotDecorations: MutableList<Pair<RecordsCalendarViewData.Slot, RectF>> = mutableListOf()
+    private val slotSymbolPath: Path = Path()
     private var longClickListener: (ViewHolderType) -> Unit = {}
 
     private val nameTextView: AppCompatTextView by lazy {
@@ -229,7 +260,13 @@ class RecordsCalendarView @JvmOverloads constructor(
         calculateDimensions(w, h)
         drawTopLegend(canvas)
         drawSideLegend(canvas)
+        slotBoxes.clear()
         data.forEachIndexed { index, column ->
+            drawSlots(
+                canvas = canvas,
+                slots = column.slots,
+                index = index,
+            )
             drawData(
                 canvas = canvas,
                 data = column.data,
@@ -260,11 +297,24 @@ class RecordsCalendarView @JvmOverloads constructor(
         this.longClickListener = listener
     }
 
+    fun setSlotClickListener(listener: (RecordsCalendarViewData.Slot) -> Unit) {
+        this.slotClickListener = listener
+    }
+
+    fun setSlotLongClickListener(listener: (RecordsCalendarViewData.Slot) -> Unit) {
+        this.slotLongClickListener = listener
+    }
+
+    fun setEmptyLongPressListener(listener: () -> Unit) {
+        this.emptyLongPressListener = listener
+    }
+
     fun setData(viewData: RecordsCalendarViewData) {
         if (this.viewData == viewData) return
         this.viewData = viewData
         currentTime = viewData.currentTime
         startOfDayShift = viewData.startOfDayShift
+        endOfDayShift = viewData.endOfDayShift
         reverseOrder = viewData.reverseOrder
         shouldDrawTopLegends = viewData.shouldDrawTopLegends
         isMilitary = viewData.isMilitary
@@ -358,6 +408,14 @@ class RecordsCalendarView @JvmOverloads constructor(
             color = legendTextColor
             textSize = legendTextSize * 0.8f
         }
+        slotTextPaint.apply {
+            isAntiAlias = true
+            isFakeBoldText = true
+            // The constructor time legend height is not resolved yet, so
+            // the title size is set here; a slot title is slightly bigger
+            // than the legend text.
+            textSize = legendTextSize * 1.1f
+        }
         linePaint.apply {
             isAntiAlias = true
             color = legendLineColor
@@ -400,6 +458,197 @@ class RecordsCalendarView @JvmOverloads constructor(
         chartHeight = chartBottomBound - chartTopBound
     }
 
+    /**
+     * Timetable slots are drawn as translucent bands behind the record
+     * bars: an attended lecture is covered by its record, a missed one
+     * stays visible as an empty band.
+     */
+    private fun drawSlots(
+        canvas: Canvas,
+        slots: List<RecordsCalendarViewData.Slot>,
+        index: Int,
+    ) {
+        // First pass: band fills and hit boxes. Texts and symbols are drawn
+        // in a second pass so overlapping bands never cover each other's
+        // decorations with their translucent fill.
+        slotDecorations.clear()
+        slots.forEach { slot ->
+            if (slot.start >= axisLen) return@forEach
+            val clampedEnd = slot.end.coerceAtMost(axisLen)
+            val boxHeight = chartHeight * (clampedEnd - slot.start) / axisLen
+            val boxShift = chartHeight * slot.start / axisLen
+            val boxLeft = chartLeftBound + columnWidth * index
+            val boxRight = boxLeft + columnWidth
+            val boxBottom = if (reverseOrder) {
+                chartTopBound + (boxShift + boxHeight) * scaleFactor
+            } else {
+                chartTopBound + (chartHeight - boxShift) * scaleFactor
+            }.let { it + panFactor }
+            val boxTop = boxBottom - boxHeight * scaleFactor
+
+            if (boxBottom < chartTopBound || boxTop > height) return@forEach
+
+            slotPaint.color = slot.color
+            // setColor replaces the paint alpha; reapply the band translucency.
+            slotPaint.alpha = SLOT_ALPHA
+            slotBounds.set(
+                boxLeft + (paddingBetweenDays / 2),
+                boxTop,
+                boxRight - (paddingBetweenDays / 2),
+                boxBottom,
+            )
+            canvas.drawRoundRect(
+                slotBounds,
+                recordCornerRadius,
+                recordCornerRadius,
+                slotPaint,
+            )
+            val boxCopy = RectF(slotBounds)
+            slotBoxes.add(boxCopy to slot)
+            slotDecorations.add(slot to boxCopy)
+        }
+
+        // Second pass: titles and status symbols, protected against
+        // overlaps between bands.
+        slotTextRects.clear()
+        slotDecorations.forEach { (slot, bounds) -> drawSlotText(canvas, slot, bounds) }
+    }
+
+    /** Rects already used by slot titles of the current column draw. */
+    private val slotTextRects: MutableList<RectF> = mutableListOf()
+
+    /**
+     * Name and short type label on the band and a status symbol at the
+     * right edge: circle = upcoming, check mark = attended, cross = missed.
+     */
+    private fun drawSlotText(
+        canvas: Canvas,
+        slot: RecordsCalendarViewData.Slot,
+        bounds: RectF,
+    ) {
+        // Status symbol on the right edge of the band.
+        val size = legendTextHeight * 1.6f
+        slotSymbolPaint.strokeWidth = size / 8f
+        val padding = recordHorizontalPadding
+        val centerX = bounds.right - padding - size / 2
+        val centerY = bounds.centerY()
+        when (slot.state) {
+            RecordsCalendarViewData.Slot.STATE_ATTENDED -> {
+                slotSymbolPaint.color = slot.color
+                // Check mark.
+                val half = size / 2
+                canvas.drawLine(
+                    centerX - half,
+                    centerY,
+                    centerX - half / 4,
+                    centerY + half / 2,
+                    slotSymbolPaint,
+                )
+                canvas.drawLine(
+                    centerX - half / 4,
+                    centerY + half / 2,
+                    centerX + half,
+                    centerY - half / 2,
+                    slotSymbolPaint,
+                )
+            }
+            RecordsCalendarViewData.Slot.STATE_MISSED -> {
+                slotSymbolPaint.color = slot.color
+                // Symmetric cross.
+                val half = size / 2
+                canvas.drawLine(
+                    centerX - half,
+                    centerY - half,
+                    centerX + half,
+                    centerY + half,
+                    slotSymbolPaint,
+                )
+                canvas.drawLine(
+                    centerX + half,
+                    centerY - half,
+                    centerX - half,
+                    centerY + half,
+                    slotSymbolPaint,
+                )
+            }
+            RecordsCalendarViewData.Slot.STATE_RUNNING -> {
+                slotSymbolPaint.color = slot.color
+                // Play triangle: the slot is currently running.
+                val half = size / 2.4f
+                slotSymbolPath.reset()
+                slotSymbolPath.moveTo(centerX - half * 0.7f, centerY - half)
+                slotSymbolPath.lineTo(centerX - half * 0.7f, centerY + half)
+                slotSymbolPath.lineTo(centerX + half, centerY)
+                slotSymbolPath.close()
+                canvas.drawPath(slotSymbolPath, slotSymbolPaint)
+            }
+            else -> {
+                slotSymbolPaint.color = slot.color
+                // Open circle.
+                canvas.drawCircle(centerX, centerY, size / 2, slotSymbolPaint)
+            }
+        }
+
+        // Title: name and short type label, drawn only if it fits the band
+        // and never on top of the title of another band of the same column.
+        val textSize = slotTextPaint.textSize
+        val minBandHeight = textSize * 1.6f
+        if (bounds.height() < minBandHeight) return
+
+        val symbolSpace = size + padding * 2
+        val maxTextWidth = bounds.width() - 2 * (recordHorizontalPadding + legendTextPadding) - symbolSpace
+        if (maxTextWidth <= 0) return
+
+        val fullText = "${slot.name} ${slot.typeLabel}".trim()
+        var text = ellipsize(fullText, maxTextWidth)
+        if (text.isEmpty()) return
+
+        val textHeight = textSize * 0.75f
+        var textTop = bounds.top + padding / 2
+        // Move the title below titles that are already drawn so
+        // overlapping bands never produce overlapping texts.
+        slotTextRects.forEach { used ->
+            while (textTop < used.bottom && textTop + textHeight > used.top &&
+                used.intersects(bounds.left, textTop, bounds.right, textTop + textHeight)
+            ) {
+                textTop = used.bottom + 1f
+            }
+        }
+        if (textTop + textHeight > bounds.bottom) return
+
+        val textX = bounds.left + recordHorizontalPadding + legendTextPadding
+        val textY = textTop + textHeight * 0.9f
+        // The band fill is translucent, so the band color is hard to read;
+        // titles use the same text color as the record names.
+        slotTextPaint.color = nameTextColor
+        canvas.save()
+        // The title never leaves its band, even when the text would be
+        // wider than the band.
+        canvas.clipRect(bounds)
+        canvas.drawText(text, textX, textY, slotTextPaint)
+        canvas.restore()
+        slotTextRects.add(
+            RectF(
+                bounds.left,
+                textTop,
+                bounds.left + slotTextPaint.measureText(text),
+                textTop + textHeight,
+            ),
+        )
+    }
+
+    /** Cuts the text with an ellipsis until it fits the given width in a single native breakText call. */
+    private fun ellipsize(text: String, maxWidth: Float): String {
+        if (slotTextPaint.measureText(text) <= maxWidth) return text
+        val ellipsis = "..."
+        val ellipsisWidth = slotTextPaint.measureText(ellipsis)
+        val available = maxWidth - ellipsisWidth
+        if (available <= 0f) return ""
+        val count = slotTextPaint.breakText(text, true, available, null)
+        if (count <= 0) return ""
+        return text.substring(0, count) + ellipsis
+    }
+
     private fun drawData(
         canvas: Canvas,
         data: List<Data>,
@@ -439,8 +688,9 @@ class RecordsCalendarView @JvmOverloads constructor(
             /************
              * Draw box *
              ************/
-            boxHeight = chartHeight * (item.point.end - item.point.start) / dayInMillis
-            boxShift = chartHeight * item.point.start / dayInMillis
+            if (item.point.start >= axisLen) return@forEach
+            boxHeight = chartHeight * (item.point.end.coerceAtMost(axisLen) - item.point.start) / axisLen
+            boxShift = chartHeight * item.point.start / axisLen
             boxWidth = columnWidth / item.columnCount
             boxLeft = chartLeftBound +
                 columnWidth * index +
@@ -458,6 +708,9 @@ class RecordsCalendarView @JvmOverloads constructor(
             item.boxTop = boxTop
             item.boxRight = boxRight
             item.boxBottom = boxBottom
+
+            // Skip drawing off-screen items when zoomed/panned.
+            if (boxBottom < chartTopBound || boxTop > height) return@forEach
 
             if (item.point.isSelected) {
                 isSelectedViewWidth = multiSelectedRecordIndicatorWidth
@@ -702,14 +955,8 @@ class RecordsCalendarView @JvmOverloads constructor(
 
     @SuppressLint("UseKtx")
     private fun drawSideLegend(canvas: Canvas) {
-        fun Float.checkReverse(): Float {
-            return if (reverseOrder) {
-                chartTopBound + chartHeight * scaleFactor - (this - chartTopBound)
-            } else {
-                this
-            }
-        }
-
+        // hourPosition already respects the reverse order, so no
+        // additional mirroring is needed here.
         fun Float.checkOverdraw(): Float {
             // If goes over the end - draw on top, and otherwise.
             return when {
@@ -719,86 +966,86 @@ class RecordsCalendarView @JvmOverloads constructor(
             }
         }
 
-        val lineStep = chartHeight / (hours.size - 1)
+        val lineStep = chartHeight * hourInMillis / axisLen
 
         val selectedMinutesRange = availableMinutesRanges.firstOrNull {
             (lineStep * scaleFactor / (it.size + 1)) > (legendMinutesTextHeight + 2 * legendMinutesTextPadding)
         }.orEmpty()
         val minuteLineStep = lineStep / (selectedMinutesRange.size + 1)
 
-        val shift: Float = chartHeight * startOfDayShift / dayInMillis
-
         canvas.save()
         canvas.translate(0f, panFactor)
 
         // Draw current time
         currentTime?.let { currentTime ->
-            val currentTimeY = (
-                chartTopBound +
-                    chartHeight * scaleFactor * (dayInMillis - currentTime) / dayInMillis
-                ).checkOverdraw()
+            if (currentTime > axisLen) return@let
+            val currentTimeY = hourPosition(currentTime).checkOverdraw()
 
             canvas.drawLine(
                 0f,
-                currentTimeY.checkReverse(),
+                currentTimeY,
                 chartRightBound + legendTextPadding,
-                currentTimeY.checkReverse(),
+                currentTimeY,
                 currentTimelinePaint,
             )
         }
 
-        hours.forEachIndexed { index, hour ->
-            val currentY = (
-                chartTopBound +
-                    index * lineStep * scaleFactor +
-                    shift * scaleFactor
-                ).checkOverdraw()
+        hours.forEach { hour ->
+            val currentY = hourPosition(hour.coordinate).checkOverdraw()
 
             // Draw hour line
             canvas.drawLine(
                 chartLeftBound,
-                currentY.checkReverse(),
+                currentY,
                 chartRightBound,
-                currentY.checkReverse(),
+                currentY,
                 linePaint,
             )
 
             // Draw hour text
-            val textCenterY: Float = (currentY.checkReverse() + legendTextHeight / 2)
+            val textCenterY: Float = (currentY + legendTextHeight / 2)
                 .coerceIn(
                     chartTopBound + legendTextHeight,
                     chartTopBound + chartHeight * scaleFactor,
                 )
             canvas.drawText(
-                hour.second,
+                hour.full,
                 chartRightBound + legendTextPadding,
                 textCenterY,
                 legendTextPaint,
             )
 
-            if (index == 0) return@forEachIndexed
-            // Draw minutes
+            // Draw minute ticks for every hour, including the first one;
+            // ticks outside the day window are dropped instead of being
+            // wrapped to the opposite side of the chart.
             selectedMinutesRange.forEachIndexed { minuteIndex, minute ->
-                val minuteCurrentY = (currentY - (minuteIndex + 1) * minuteLineStep * scaleFactor).checkOverdraw()
+                // Minutes lie between this hour and the next one.
+                val minuteCoordinate = hour.coordinate +
+                    (minuteIndex + 1) * hourInMillis / (selectedMinutesRange.size + 1)
+                if (minuteCoordinate >= axisLen) return@forEachIndexed
+                val minuteDirection = if (reverseOrder) 1f else -1f
+                val minuteCurrentY = (
+                    currentY + minuteDirection * (minuteIndex + 1) * minuteLineStep * scaleFactor
+                    ).checkOverdraw()
 
                 // Draw minute line
                 canvas.drawLine(
                     chartLeftBound,
-                    minuteCurrentY.checkReverse(),
+                    minuteCurrentY,
                     chartRightBound,
-                    minuteCurrentY.checkReverse(),
+                    minuteCurrentY,
                     lineSecondaryPaint,
                 )
 
                 // Draw minute text
-                val minuteTextCenterY: Float = (minuteCurrentY.checkReverse() + legendMinutesTextHeight / 2)
+                val minuteTextCenterY: Float = (minuteCurrentY + legendMinutesTextHeight / 2)
                     .coerceIn(
                         chartTopBound + legendMinutesTextHeight,
                         chartTopBound + chartHeight * scaleFactor,
                     )
                 val minuteText = minute.toString()
                     .padStart(2, '0')
-                val fullText = "${hour.first}:$minuteText"
+                val fullText = "${hour.short}:$minuteText"
                 canvas.drawText(
                     fullText,
                     chartRightBound + legendTextPadding,
@@ -890,6 +1137,7 @@ class RecordsCalendarView @JvmOverloads constructor(
             legend = data.legend,
             highlighted = data.highlighted,
             data = res,
+            slots = data.slots,
         )
     }
 
@@ -925,8 +1173,17 @@ class RecordsCalendarView @JvmOverloads constructor(
     }
 
     private fun onEventClick(event: MotionEvent) {
-        val selected = findDataPoint(x = event.x, y = event.y)
-            ?.point?.data ?: return
+        val selectedData = findDataPoint(x = event.x, y = event.y)?.point?.data
+        if (selectedData == null) {
+            // No record at this position: check the timetable slots.
+            val slot = slotBoxes.firstOrNull { (bounds, slotData) ->
+                event.x > bounds.left && event.x < bounds.right &&
+                    event.y > bounds.top && event.y < bounds.bottom
+            }?.second ?: return
+            slotClickListener(slot)
+            return
+        }
+        val selected = selectedData
         resetSelectedRecordRunnable?.let(::removeCallbacks)
         selectedRecord = selected
         selectedRecordColor = getSelectedColor(selected)
@@ -942,13 +1199,26 @@ class RecordsCalendarView @JvmOverloads constructor(
     }
 
     private fun onEventLongClick(event: MotionEvent) {
-        val selected = findDataPoint(x = event.x, y = event.y)
-            ?.point?.data ?: return
-        resetSelectedRecordRunnable?.let(::removeCallbacks)
-        resetSelectedRecordRunnable = null
-        selectedRecord = selected
-        animateSelectedRecord(selected)
-        longClickListener(selected.value)
+        // A long press on a timetable slot opens the per date exceptions.
+        val slot = slotBoxes.firstOrNull { (bounds, slotData) ->
+            event.x > bounds.left && event.x < bounds.right &&
+                event.y > bounds.top && event.y < bounds.bottom
+        }?.second
+        if (slot != null) {
+            slotLongClickListener(slot)
+            return
+        }
+        val selected = findDataPoint(x = event.x, y = event.y)?.point?.data
+        if (selected != null) {
+            resetSelectedRecordRunnable?.let(::removeCallbacks)
+            resetSelectedRecordRunnable = null
+            selectedRecord = selected
+            animateSelectedRecord(selected)
+            longClickListener(selected.value)
+            return
+        }
+        // A long press on an empty chart area opens the day exceptions.
+        emptyLongPressListener()
     }
 
     private fun onEventScaleStart() {
@@ -1066,29 +1336,64 @@ class RecordsCalendarView @JvmOverloads constructor(
     }
 
     private fun calculateHoursData() {
-        val hoursNumbers = (24 downTo 0)
-            .map { if (it == 24 && startOfDayShift != 0L) 0 else it }
-        hours = if (isMilitary) {
-            hoursNumbers.map { hour ->
-                val hourText = hour
-                    .toString().padStart(2, '0')
-                val hourTextFull = "$hourText:00"
-                hourText to hourTextFull
-            }
-        } else {
-            hoursNumbers.map { hour ->
-                val isAfterMidday = hour > 12
-                val hourText = (if (isAfterMidday) hour - 12 else hour)
-                    .toString().padStart(2, '0')
-                val hourTextFull = context.getString(
-                    R.string.separator_template,
-                    hourText,
-                    if (isAfterMidday) "pm" else "am",
+        // Visible hours with their coordinate in the day window
+        // (milliseconds from the shifted day start); hours outside the
+        // window are dropped.
+        val seenCoordinates = mutableSetOf<Long>()
+        val visible = (0..24).mapNotNull { hour ->
+            val coordinate = (hour * hourInMillis - startOfDayShift + dayInMillis) % dayInMillis
+            // The window end itself gets no label; it coincides with the
+            // chart border and would wrap around due to rounding.
+            if (coordinate >= axisLen || !seenCoordinates.add(coordinate)) {
+                null
+            } else {
+                HourLegend(
+                    short = hour.toString().padStart(2, '0'),
+                    full = formatHourLabel(hour),
+                    coordinate = coordinate,
                 )
-                hourText to hourTextFull
             }
         }
+
+        hours = if (reverseOrder) {
+            visible.sortedBy { it.coordinate }
+        } else {
+            visible.sortedByDescending { it.coordinate }
+        }
     }
+
+    private fun formatHourLabel(hour: Int): String {
+        return if (isMilitary) {
+            "${hour.toString().padStart(2, '0')}:00"
+        } else {
+            val isAfterMidday = hour > 12
+            val hourText = (if (isAfterMidday) hour - 12 else hour)
+                .toString().padStart(2, '0')
+            context.getString(
+                R.string.separator_template,
+                hourText,
+                if (isAfterMidday) "pm" else "am",
+            )
+        }
+    }
+
+    /**
+     * Y position of a window coordinate (milliseconds from day start)
+     * without pan; the legend canvas translation adds the pan.
+     */
+    private fun hourPosition(coordinate: Long): Float {
+        return if (reverseOrder) {
+            chartTopBound + chartHeight * scaleFactor * coordinate / axisLen
+        } else {
+            chartTopBound + chartHeight * scaleFactor * (axisLen - coordinate) / axisLen
+        }
+    }
+
+    private class HourLegend(
+        val short: String,
+        val full: String,
+        val coordinate: Long,
+    )
 
     private fun View.measureText(
         width: Int,
@@ -1106,6 +1411,7 @@ class RecordsCalendarView @JvmOverloads constructor(
         val legend: String,
         val highlighted: Boolean,
         val data: List<Data>,
+        val slots: List<RecordsCalendarViewData.Slot> = emptyList(),
     )
 
     private class Data(
@@ -1135,6 +1441,7 @@ class RecordsCalendarView @JvmOverloads constructor(
     )
 
     companion object {
+        private const val SLOT_ALPHA = 60
         private const val CLICK_ANIMATION_DURATION_MS: Long = 250L
     }
 }

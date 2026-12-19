@@ -7,21 +7,25 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from fastapi import Depends, HTTPException, Request, Response
-from passlib.context import CryptContext
 from sqlalchemy.orm import Session
+import bcrypt
 
 from app.config import Config
 from app.db import ApiToken, RefreshToken, SessionLocal, User, new_id, utcnow
 
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
-
 
 def hash_password(password: str) -> str:
-    return pwd_context.hash(password)
+    pwd_bytes = password.encode("utf-8")[:72]
+    salt = bcrypt.gensalt()
+    return bcrypt.hashpw(pwd_bytes, salt).decode("utf-8")
 
 
 def verify_password(password: str, password_hash: str) -> bool:
-    return pwd_context.verify(password, password_hash)
+    pwd_bytes = password.encode("utf-8")[:72]
+    try:
+        return bcrypt.checkpw(pwd_bytes, password_hash.encode("utf-8"))
+    except Exception:
+        return False
 
 
 def get_secret_key() -> str:
@@ -32,7 +36,10 @@ def get_secret_key() -> str:
             return f.read().strip()
     key = secrets.token_hex(32)
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w") as f:
+    # Write with 0600 permissions atomically so the secret is never
+    # world-readable, even for the brief moment between create and chmod.
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
         f.write(key)
     return key
 
@@ -96,11 +103,12 @@ def _aware(value: datetime) -> datetime:
     return value
 
 
-def authenticate_request(request: Request, db: Session) -> Optional[str]:
-    """Return user_id if a valid API token or refresh token is present."""
-    token = _bearer_token(request)
+def authenticate_token(token: Optional[str], db: Session) -> Optional[str]:
+    """Return user_id if a valid API token or refresh token string is present."""
     if not token:
         return None
+    if token.startswith("Bearer "):
+        token = token[len("Bearer "):].strip()
     hashed = token_hash(token)
     api_token = (
         db.query(ApiToken)
@@ -121,6 +129,12 @@ def authenticate_request(request: Request, db: Session) -> Optional[str]:
     if refresh_token is not None and _aware(refresh_token.expires_at) >= utcnow():
         return refresh_token.user_id
     return None
+
+
+def authenticate_request(request: Request, db: Session) -> Optional[str]:
+    """Return user_id if a valid API token or refresh token is present in the request."""
+    token = _bearer_token(request)
+    return authenticate_token(token, db)
 
 
 def require_user(request: Request, db: Session = Depends(get_db)) -> str:
@@ -144,6 +158,12 @@ class RequestContextMiddleware:
 
     def _allowed(self, store: dict, key: str, limit: int, window: int) -> bool:
         now = time.monotonic()
+        # Evict expired entries to prevent unbounded dict growth from
+        # many distinct client IPs (memory leak).
+        if len(store) > 10000:
+            expired = [k for k, v in store.items() if now - v[0] > window]
+            for k in expired:
+                del store[k]
         entry = store.get(key)
         if entry is None or now - entry[0] > window:
             store[key] = (now, 1)

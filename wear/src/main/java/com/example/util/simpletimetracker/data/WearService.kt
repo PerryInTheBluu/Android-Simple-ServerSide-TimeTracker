@@ -6,10 +6,14 @@
 package com.example.util.simpletimetracker.data
 
 import com.google.android.gms.tasks.Task
-import com.google.android.gms.tasks.Tasks
+import com.google.android.gms.tasks.TaskCompletionSource
 import com.google.android.gms.wearable.WearableListenerService
 import dagger.hilt.android.AndroidEntryPoint
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 /**
@@ -24,14 +28,28 @@ class WearService : WearableListenerService() {
     @Inject
     lateinit var wearMessenger: WearMessenger
 
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     override fun onRequest(
         nodeId: String,
         path: String,
         request: ByteArray,
     ): Task<ByteArray>? {
-        // Can block because service is on separate thread.
-        return runBlocking {
-            Tasks.forResult(wearMessenger.onRequest(path))
+        // Answer asynchronously so the binder thread is not blocked.
+        val taskSource = TaskCompletionSource<ByteArray>()
+        serviceScope.launch {
+            try {
+                val result = wearMessenger.onRequest(path)
+                taskSource.trySetResult(result)
+            } catch (e: Exception) {
+                taskSource.trySetException(e)
+            }
         }
+        return taskSource.task
+    }
+
+    override fun onDestroy() {
+        serviceScope.cancel()
+        super.onDestroy()
     }
 }

@@ -106,6 +106,18 @@
                 android:resource="@xml/widget_quick_settings_info" />
         </receiver>
 
+        <receiver
+            android:name=".clock.WidgetClockProvider"
+            android:exported="false"
+            android:label="@string/widget_clock_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_clock_info" />
+        </receiver>
+
     </application>
 
 </manifest>

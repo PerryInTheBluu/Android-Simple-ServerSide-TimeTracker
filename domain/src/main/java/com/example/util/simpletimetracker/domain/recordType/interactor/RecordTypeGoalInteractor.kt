@@ -1,5 +1,6 @@
 package com.example.util.simpletimetracker.domain.recordType.interactor
 
+import com.example.util.simpletimetracker.domain.notifications.interactor.LocalDataChangedBus
 import com.example.util.simpletimetracker.domain.recordType.model.RecordTypeGoal
 import com.example.util.simpletimetracker.domain.recordType.repo.RecordTypeGoalRepo
 import javax.inject.Inject
@@ -42,22 +43,27 @@ class RecordTypeGoalInteractor @Inject constructor(
 
     suspend fun add(recordTypeGoal: RecordTypeGoal) {
         repo.add(recordTypeGoal)
+        LocalDataChangedBus.publish()
     }
 
     suspend fun remove(id: Long) {
         repo.remove(id)
+        LocalDataChangedBus.publish()
     }
 
     suspend fun removeByType(typeId: Long) {
         repo.removeByType(typeId)
+        LocalDataChangedBus.publish()
     }
 
     suspend fun removeByCategory(categoryId: Long) {
         repo.removeByCategory(categoryId)
+        LocalDataChangedBus.publish()
     }
 
     suspend fun removeByTag(tagId: Long) {
         repo.removeByTag(tagId)
+        LocalDataChangedBus.publish()
     }
 
     private inline fun <reified T : RecordTypeGoal.IdData> List<RecordTypeGoal>.filterByIdData(): List<RecordTypeGoal> {

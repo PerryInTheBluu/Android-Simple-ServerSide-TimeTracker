@@ -7,8 +7,12 @@ import com.example.util.simpletimetracker.core.extension.set
 import com.example.util.simpletimetracker.core.repo.ResourceRepo
 import com.example.util.simpletimetracker.domain.extension.flip
 import com.example.util.simpletimetracker.domain.prefs.interactor.PrefsInteractor
+import com.example.util.simpletimetracker.domain.record.model.Range
+import com.example.util.simpletimetracker.domain.timetable.model.VacationPeriod
+import com.example.util.simpletimetracker.domain.notifications.interactor.LocalDataChangedBus
 import com.example.util.simpletimetracker.domain.notifications.interactor.UpdateExternalViewsInteractor
 import com.example.util.simpletimetracker.domain.record.interactor.RecordsContainerUpdateInteractor
+import com.example.util.simpletimetracker.domain.record.interactor.RecordsUpdateInteractor
 import com.example.util.simpletimetracker.feature_settings.R
 import com.example.util.simpletimetracker.feature_settings.api.OnSettingChangedInteractor
 import com.example.util.simpletimetracker.feature_settings.api.SettingsBlock
@@ -20,10 +24,14 @@ import com.example.util.simpletimetracker.navigation.Router
 import com.example.util.simpletimetracker.navigation.params.screen.ActivitySuggestionsParams
 import com.example.util.simpletimetracker.navigation.params.screen.ShortcutsParams
 import com.example.util.simpletimetracker.navigation.params.screen.ComplexRulesParams
+import com.example.util.simpletimetracker.navigation.params.screen.CustomRangeSelectionParams
 import com.example.util.simpletimetracker.navigation.params.screen.DataEditParams
 import com.example.util.simpletimetracker.navigation.params.screen.DurationDialogParams
+import com.example.util.simpletimetracker.navigation.params.screen.StandardDialogParams
 import com.example.util.simpletimetracker.navigation.params.screen.TypesSelectionDialogParams
 import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.ZoneId
 import javax.inject.Inject
 import kotlin.math.abs
 
@@ -37,6 +45,7 @@ class SettingsAdditionalViewModelDelegate @Inject constructor(
     private val onSettingChangedInteractor: OnSettingChangedInteractor,
     private val externalViewsInteractor: UpdateExternalViewsInteractor,
     private val recordsContainerUpdateInteractor: RecordsContainerUpdateInteractor,
+    private val recordsUpdateInteractor: RecordsUpdateInteractor,
 ) : SettingsDelegate, ViewModelDelegate() {
 
     val keepScreenOnCheckbox: LiveData<Boolean>
@@ -49,10 +58,12 @@ class SettingsAdditionalViewModelDelegate @Inject constructor(
         this.parent = parent
     }
 
-    override suspend fun getViewData(): SettingsDelegate.ViewData {
+    override suspend fun getViewData(forceExpand: Boolean): SettingsDelegate.ViewData {
         return SettingsDelegate.ViewData(
             key = Companion,
-            data = settingsAdditionalViewDataInteractor.execute(isCollapsed = isCollapsed),
+            data = settingsAdditionalViewDataInteractor.execute(
+                isCollapsed = if (forceExpand) false else isCollapsed,
+            ),
         )
     }
 
@@ -62,6 +73,11 @@ class SettingsAdditionalViewModelDelegate @Inject constructor(
             SettingsBlock.AdditionalIgnoreShort -> onIgnoreShortRecordsClicked()
             SettingsBlock.AdditionalShiftStartOfDay -> onStartOfDayClicked()
             SettingsBlock.AdditionalShiftStartOfDayButton -> onStartOfDaySignClicked()
+            SettingsBlock.AdditionalShiftEndOfDay -> onEndOfDayClicked()
+            SettingsBlock.AdditionalTimetablePrepLead -> onPrepLeadClicked()
+            SettingsBlock.AdditionalVacationMode -> onVacationModeClicked()
+            SettingsBlock.AdditionalVacationPeriods -> onVacationPeriodsClicked()
+            SettingsBlock.AdditionalVacationPeriodsRemove -> onVacationPeriodsRemoveClicked()
             SettingsBlock.AdditionalAutomatedTracking -> onAutomatedTrackingHelpClick()
             SettingsBlock.AdditionalShowTagSelection -> onShowRecordTagSelectionClicked()
             SettingsBlock.AdditionalCloseAfterOneTag -> onRecordTagSelectionCloseClicked()
@@ -75,6 +91,8 @@ class SettingsAdditionalViewModelDelegate @Inject constructor(
             SettingsBlock.AdditionalReceiveQueries -> onAutomatedTrackingReceiveQueriesClicked()
             SettingsBlock.AdditionalKeepScreenOn -> onKeepScreenOnClicked()
             SettingsBlock.AdditionalStartTimerByLongClick -> onStartTimerByLongClickClicked()
+            SettingsBlock.AdditionalStudyBtAudioAttenuation -> onStudyBtAudioAttenuationClicked()
+            SettingsBlock.AdditionalStudyAudioBluetoothOnly -> onStudyAudioBluetoothOnlyClicked()
             SettingsBlock.AdditionalDataEdit -> onDataEditClick()
             SettingsBlock.AdditionalComplexRules -> onComplexRulesClick()
             SettingsBlock.AdditionalActivitySuggestions -> onActivitySuggestionsClick()
@@ -89,6 +107,8 @@ class SettingsAdditionalViewModelDelegate @Inject constructor(
         when (block) {
             SettingsBlock.DisplayRepeatButtonMode -> onRepeatButtonSelected(position)
             SettingsBlock.AdditionalFirstDayOfWeek -> onFirstDayOfWeekSelected(position)
+            SettingsBlock.AdditionalStudyAudioGainDb -> onStudyAudioGainDbSelected(position)
+            SettingsBlock.AdditionalStudyAudioFadeDuration -> onStudyAudioFadeDurationSelected(position)
             else -> {
                 // Do nothing
             }
@@ -146,6 +166,88 @@ class SettingsAdditionalViewModelDelegate @Inject constructor(
                 showSeconds = false,
             ).let(router::navigate)
         }
+    }
+
+    private fun onEndOfDayClicked() {
+        delegateScope.launch {
+            DurationDialogParams(
+                tag = SettingsDialogTags.END_OF_DAY_DIALOG_TAG,
+                value = DurationDialogParams.Value.DurationSeconds(
+                    duration = prefsInteractor.getEndOfDayShift() / 1000,
+                ),
+                showSeconds = false,
+            ).let(router::navigate)
+        }
+    }
+
+    private fun onPrepLeadClicked() {
+        delegateScope.launch {
+            DurationDialogParams(
+                tag = SettingsDialogTags.TIMETABLE_PREP_LEAD_DIALOG_TAG,
+                value = DurationDialogParams.Value.DurationSeconds(
+                    duration = prefsInteractor.getTimetablePrepLead() / 1000,
+                ),
+                showSeconds = false,
+            ).let(router::navigate)
+        }
+    }
+
+    private fun onVacationModeClicked() {
+        delegateScope.launch {
+            val newValue = !prefsInteractor.getVacationMode()
+            prefsInteractor.setVacationMode(newValue)
+            // Pause or resume timetable & all notifications.
+            externalViewsInteractor.onVacationStateChanged()
+            recordsUpdateInteractor.send()
+            parent?.updateContent()
+        }
+    }
+
+    private fun onVacationPeriodsClicked() = delegateScope.launch {
+        val current = prefsInteractor.getVacationPeriods().firstOrNull()
+        val zone = ZoneId.systemDefault()
+        CustomRangeSelectionParams(
+            rangeStart = current?.start?.atStartOfDay(zone)?.toInstant()?.toEpochMilli(),
+            // The range dialog expects the day after the last vacation
+            // day as its exclusive end.
+            rangeEnd = current?.end?.plusDays(1)?.atStartOfDay(zone)?.toInstant()?.toEpochMilli(),
+        ).let(router::navigate)
+    }
+
+    private fun onVacationPeriodsRemoveClicked() = delegateScope.launch {
+        router.navigate(
+            StandardDialogParams(
+                tag = SettingsDialogTags.VACATION_PERIODS_REMOVE_DIALOG_TAG,
+                message = resourceRepo.getString(R.string.settings_vacation_periods_remove_dialog),
+                btnPositive = resourceRepo.getString(R.string.ok),
+                btnNegative = resourceRepo.getString(R.string.cancel),
+            ),
+        )
+    }
+
+    override fun onPositiveClick(tag: String?) {
+        if (tag == SettingsDialogTags.VACATION_PERIODS_REMOVE_DIALOG_TAG) {
+            delegateScope.launch {
+                prefsInteractor.setVacationPeriods(emptyList())
+                // Resume timetable & all notifications right away.
+                externalViewsInteractor.onVacationStateChanged()
+                recordsUpdateInteractor.send()
+                parent?.updateContent()
+            }
+        }
+    }
+
+    fun onCustomRangeSelected(range: Range) = delegateScope.launch {
+        val zone = ZoneId.systemDefault()
+        val start = Instant.ofEpochMilli(range.timeStarted).atZone(zone).toLocalDate()
+        // The range end is the start of the day after the vacation,
+        // so the period ends on the day before that.
+        val end = Instant.ofEpochMilli(range.timeEnded - 1).atZone(zone).toLocalDate()
+        if (end.isBefore(start)) return@launch
+        prefsInteractor.setVacationPeriods(listOf(VacationPeriod(start = start, end = end)))
+        externalViewsInteractor.onVacationStateChanged()
+        recordsUpdateInteractor.send()
+        parent?.updateContent()
     }
 
     private fun onStartOfDaySignClicked() {
@@ -326,6 +428,46 @@ class SettingsAdditionalViewModelDelegate @Inject constructor(
         }
     }
 
+    private fun onStudyBtAudioAttenuationClicked() {
+        delegateScope.launch {
+            val newValue = !prefsInteractor.getStudyBtAudioAttenuationEnabled()
+            prefsInteractor.setStudyBtAudioAttenuationEnabled(newValue)
+            LocalDataChangedBus.publish()
+            externalViewsInteractor.onStudyBtAudioAttenuationChange()
+            parent?.updateContent()
+        }
+    }
+
+    private fun onStudyAudioBluetoothOnlyClicked() {
+        delegateScope.launch {
+            val newValue = !prefsInteractor.getStudyAudioBluetoothOnly()
+            prefsInteractor.setStudyAudioBluetoothOnly(newValue)
+            LocalDataChangedBus.publish()
+            externalViewsInteractor.onStudyBtAudioAttenuationChange()
+            parent?.updateContent()
+        }
+    }
+
+    private fun onStudyAudioGainDbSelected(position: Int) {
+        delegateScope.launch {
+            val gainDb = SettingsAdditionalViewDataInteractor.toGainDb(position)
+            prefsInteractor.setStudyAudioGainDb(gainDb)
+            LocalDataChangedBus.publish()
+            externalViewsInteractor.onStudyBtAudioAttenuationChange()
+            parent?.updateContent()
+        }
+    }
+
+    private fun onStudyAudioFadeDurationSelected(position: Int) {
+        delegateScope.launch {
+            val seconds = SettingsAdditionalViewDataInteractor.toFadeDurationSec(position)
+            prefsInteractor.setStudyAudioFadeDurationSec(seconds)
+            LocalDataChangedBus.publish()
+            externalViewsInteractor.onStudyBtAudioAttenuationChange()
+            parent?.updateContent()
+        }
+    }
+
     private fun onDurationSetDelegate(tag: String?, duration: Long) = delegateScope.launch {
         when (tag) {
             SettingsDialogTags.IGNORE_SHORT_RECORDS_DIALOG_TAG -> {
@@ -339,6 +481,17 @@ class SettingsAdditionalViewModelDelegate @Inject constructor(
                 externalViewsInteractor.onStartOfDayChange()
                 parent?.updateContent()
                 recordsContainerUpdateInteractor.sendDateSelectorUpdate()
+            }
+            SettingsDialogTags.END_OF_DAY_DIALOG_TAG -> {
+                prefsInteractor.setEndOfDayShift(duration * 1000)
+                externalViewsInteractor.onStartOfDayChange()
+                parent?.updateContent()
+                recordsContainerUpdateInteractor.sendDateSelectorUpdate()
+            }
+            SettingsDialogTags.TIMETABLE_PREP_LEAD_DIALOG_TAG -> {
+                prefsInteractor.setTimetablePrepLead(duration * 1000)
+                externalViewsInteractor.onTimetablePrepLeadChange()
+                parent?.updateContent()
             }
         }
     }
@@ -354,6 +507,17 @@ class SettingsAdditionalViewModelDelegate @Inject constructor(
                 externalViewsInteractor.onStartOfDayChange()
                 parent?.updateContent()
                 recordsContainerUpdateInteractor.sendDateSelectorUpdate()
+            }
+            SettingsDialogTags.END_OF_DAY_DIALOG_TAG -> {
+                prefsInteractor.setEndOfDayShift(0)
+                externalViewsInteractor.onStartOfDayChange()
+                parent?.updateContent()
+                recordsContainerUpdateInteractor.sendDateSelectorUpdate()
+            }
+            SettingsDialogTags.TIMETABLE_PREP_LEAD_DIALOG_TAG -> {
+                prefsInteractor.setTimetablePrepLead(0)
+                externalViewsInteractor.onTimetablePrepLeadChange()
+                parent?.updateContent()
             }
         }
     }

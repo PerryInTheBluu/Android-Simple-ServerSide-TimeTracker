@@ -57,6 +57,33 @@ interface PrefsRepo {
 
     var startOfDayShift: Long // in milliseconds
 
+    // Absolute end of day in milliseconds from midnight, 0 - full day.
+    var endOfDayShift: Long
+
+    // How many milliseconds before a timetable slot the preparation
+    // question pops up.
+    var timetablePrepLead: Long
+
+    // Vacation mode: the timetable is paused globally, no slots are
+    // shown and no preparation or follow up notifications fire.
+    var vacationMode: Boolean
+
+    // Planned vacation periods that pause the timetable between start
+    // and end date; serialized by VacationPeriod.
+    var vacationPeriods: String
+
+    // Calendar subscriptions (e.g. WebDAV/Nextcloud URLs); serialized by CalendarSubscription.
+    var calendarSubscriptions: String
+
+    // Show manual audio attenuation button in the Uni tab.
+    var studyBtAudioAttenuationEnabled: Boolean
+
+    var studyAudioGainDb: Int
+
+    var studyAudioFadeDurationSec: Int
+
+    var studyAudioBluetoothOnly: Boolean
+
     var showUntrackedInRecords: Boolean
 
     var showUntrackedInStatistics: Boolean
@@ -98,6 +125,8 @@ interface PrefsRepo {
     var pomodoroShowMoreControls: Boolean
 
     var showGoalsSeparately: Boolean
+
+    var showUniTab: Boolean
 
     var hideFinishedGoals: Boolean
 

@@ -9,6 +9,7 @@ data class RecordTagSelectionParams(
     val fields: List<FieldParam>,
     val preselectedTags: List<RecordTagParam>,
     val requiredValueSelectionTagIds: List<Long>,
+    val timeStartedMs: Long? = null,
 ) : Parcelable, ScreenParams {
 
     sealed interface FieldParam : Parcelable {

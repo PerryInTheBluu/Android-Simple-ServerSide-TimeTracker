@@ -8,6 +8,7 @@ data class RecordTagValueSelectionParams(
     val tag: String? = null,
     val title: String? = null,
     val tagId: Long,
+    val initialValue: Double? = null,
 ) : Parcelable, ScreenParams {
 
     companion object {

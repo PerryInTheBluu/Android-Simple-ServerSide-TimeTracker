@@ -24,3 +24,18 @@ class Config:
     DATA_DIR = os.environ.get("DATA_DIR", "/data")
 
     DEFAULT_TIMEZONE = os.environ.get("DEFAULT_TIMEZONE", "Europe/Berlin")
+
+    # Sync protocol & Android client compatibility
+    SYNC_PROTOCOL_VERSION = 2
+    MIN_SYNC_PROTOCOL_VERSION = int(os.environ.get("MIN_SYNC_PROTOCOL_VERSION", "1"))
+    MIN_ANDROID_VERSION_CODE = int(os.environ.get("MIN_ANDROID_VERSION_CODE", "0"))
+    LATEST_ANDROID_VERSION_CODE = int(os.environ.get("LATEST_ANDROID_VERSION_CODE", "0"))
+    LATEST_ANDROID_VERSION_NAME = os.environ.get("LATEST_ANDROID_VERSION_NAME", "")
+    ANDROID_UPDATE_URL = os.environ.get(
+        "ANDROID_UPDATE_URL",
+        "https://updates.ts.piusdischinger.com/android/timetracker/",
+    )
+    ANDROID_LATEST_META_FILE = os.environ.get(
+        "ANDROID_LATEST_META_FILE",
+        os.path.join(DATA_DIR, "android_latest.json"),
+    )
