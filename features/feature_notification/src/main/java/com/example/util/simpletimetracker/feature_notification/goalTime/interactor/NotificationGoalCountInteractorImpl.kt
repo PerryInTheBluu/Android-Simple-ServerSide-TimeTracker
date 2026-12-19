@@ -6,6 +6,7 @@ import com.example.util.simpletimetracker.domain.extension.orZero
 import com.example.util.simpletimetracker.domain.recordType.extension.value
 import com.example.util.simpletimetracker.domain.notifications.interactor.NotificationGoalCountInteractor
 import com.example.util.simpletimetracker.domain.category.interactor.RecordTypeCategoryInteractor
+import com.example.util.simpletimetracker.domain.prefs.interactor.PrefsInteractor
 import com.example.util.simpletimetracker.domain.recordType.interactor.RecordTypeGoalInteractor
 import com.example.util.simpletimetracker.domain.record.interactor.RunningRecordInteractor
 import com.example.util.simpletimetracker.domain.category.model.RecordTypeCategory
@@ -28,9 +29,11 @@ class NotificationGoalCountInteractorImpl @Inject constructor(
     private val recordTypeCategoryInteractor: RecordTypeCategoryInteractor,
     private val filterGoalsByDayOfWeekInteractor: FilterGoalsByDayOfWeekInteractor,
     private val activityStartedStoppedBroadcastInteractor: ActivityStartedStoppedBroadcastInteractor,
+    private val prefsInteractor: PrefsInteractor,
 ) : NotificationGoalCountInteractor {
 
     override suspend fun checkAndShow(typeId: Long) {
+        if (prefsInteractor.isVacationToday()) return
         checkAndShowType(typeId)
         checkAndShowCategory(typeId)
         checkAndShowTag(typeId)

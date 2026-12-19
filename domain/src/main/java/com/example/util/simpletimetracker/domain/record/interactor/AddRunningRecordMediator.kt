@@ -41,6 +41,8 @@ class AddRunningRecordMediator @Inject constructor(
         typeId: Long,
         updateNotificationSwitch: Boolean = true,
         commentInputAvailable: Boolean = true,
+        timeStarted: StartTime = StartTime.TakeCurrent,
+        checkDefaultDuration: Boolean = true,
         onNeedToShowTagSelection: suspend (RecordDataSelectionDialogResult) -> Unit,
     ): Boolean {
         // Already running
@@ -59,7 +61,9 @@ class AddRunningRecordMediator @Inject constructor(
                 typeId = typeId,
                 tags = emptyList(),
                 comment = "",
+                timeStarted = timeStarted,
                 updateNotificationSwitch = updateNotificationSwitch,
+                checkDefaultDuration = checkDefaultDuration,
             )
             true
         }

@@ -22,6 +22,7 @@ class RecordTagValueSelectionViewModel @Inject constructor(
     val viewData: LiveData<List<ViewHolderType>> by lazy {
         return@lazy MutableLiveData<List<ViewHolderType>>().let { initial ->
             viewModelScope.launch {
+                newValue = extra.initialValue
                 initial.value = loadViewData(fromCommentChange = false)
                 keyboardVisibility.set(true)
             }
@@ -34,11 +35,18 @@ class RecordTagValueSelectionViewModel @Inject constructor(
     private var newValue: Double? = null
 
     fun onValueChange(valueText: String) {
-        val value = valueText.toDoubleOrNull()?.takeIf { it.isFinite() }
+        val value = parseDecimalValue(valueText)
         if (value != newValue) {
             newValue = value
             updateViewData(fromCommentChange = true)
         }
+    }
+
+    internal fun parseDecimalValue(valueText: String): Double? {
+        return valueText.trim()
+            .replace(',', '.')
+            .toDoubleOrNull()
+            ?.takeIf { it.isFinite() }
     }
 
     fun onKeyboardButtonClick() {

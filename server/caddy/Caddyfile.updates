@@ -1,0 +1,33 @@
+# Static Update Hub for Self-Hosted Firefox Add-ons (.xpi) and Android APKs
+# Domain: updates.ts.piusdischinger.com
+# Add this block to /etc/caddy/Caddyfile on ct-caddy alongside time.ts.piusdischinger.com.
+
+updates.ts.piusdischinger.com {
+    tls {
+        dns cloudflare {env.CLOUDFLARE_API_TOKEN}
+    }
+
+    encode gzip zstd
+
+    header Strict-Transport-Security "max-age=15552000; includeSubDomains"
+
+    @manifests path *.json
+    header @manifests Cache-Control "no-cache, no-store, must-revalidate"
+
+    @xpi path *.xpi
+    header @xpi Content-Type "application/x-xpinstall"
+
+    @apk path *.apk
+    header @apk Content-Type "application/vnd.android.package-archive"
+
+    handle {
+        root * /var/www/updates
+        file_server
+    }
+
+    header {
+        X-Content-Type-Options nosniff
+        X-Frame-Options DENY
+        Referrer-Policy strict-origin-when-cross-origin
+    }
+}

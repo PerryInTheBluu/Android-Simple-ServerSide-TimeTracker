@@ -23,8 +23,8 @@ import com.example.util.simpletimetracker.domain.notifications.interactor.Update
 import com.example.util.simpletimetracker.domain.prefs.interactor.PrefsInteractor
 import com.example.util.simpletimetracker.domain.record.interactor.RemoveRunningRecordMediator
 import com.example.util.simpletimetracker.domain.record.interactor.RunningRecordInteractor
+import com.example.util.simpletimetracker.domain.recordType.interactor.PendingRecordTypeDeleteInteractor
 import com.example.util.simpletimetracker.domain.recordType.interactor.RecordTypeInteractor
-import com.example.util.simpletimetracker.domain.recordType.interactor.RemoveRecordTypeMediator
 import com.example.util.simpletimetracker.domain.recordType.model.RecordType
 import com.example.util.simpletimetracker.domain.recordType.model.RecordTypeGoal
 import com.example.util.simpletimetracker.domain.statistics.model.ChartFilterType
@@ -44,7 +44,6 @@ import com.example.util.simpletimetracker.navigation.params.screen.ChangeCategor
 import com.example.util.simpletimetracker.navigation.params.screen.ChangeRecordTypeParams
 import com.example.util.simpletimetracker.navigation.params.screen.ChangeTagData
 import com.example.util.simpletimetracker.navigation.params.screen.DurationDialogParams
-import com.example.util.simpletimetracker.navigation.params.screen.StandardDialogParams
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -65,7 +64,7 @@ class ChangeRecordTypeViewModel @Inject constructor(
     private val recordTypeViewDataMapper: RecordTypeViewDataMapper,
     private val snackBarMessageNavigationInteractor: SnackBarMessageNavigationInteractor,
     private val statisticsDetailNavigationInteractor: StatisticsDetailNavigationInteractor,
-    private val removeRecordTypeMediator: RemoveRecordTypeMediator,
+    private val pendingRecordTypeDeleteInteractor: PendingRecordTypeDeleteInteractor,
     private val goalsViewModelDelegate: GoalsViewModelDelegate,
     private val colorSelectionViewModelDelegate: ColorSelectionViewModelDelegate,
     private val iconSelectionViewModelDelegateImpl: IconSelectionViewModelDelegate,
@@ -230,15 +229,23 @@ class ChangeRecordTypeViewModel @Inject constructor(
     }
 
     fun onDeleteClick() {
-        router.navigate(
-            StandardDialogParams(
-                tag = DELETE_ALERT_DIALOG_TAG,
-                title = resourceRepo.getString(R.string.change_record_type_delete_alert),
-                message = resourceRepo.getString(R.string.archive_deletion_alert),
-                btnPositive = resourceRepo.getString(R.string.ok),
-                btnNegative = resourceRepo.getString(R.string.cancel),
-            ),
-        )
+        deleteButtonEnabled.set(false)
+        viewModelScope.launch {
+            if (recordTypeId != 0L) {
+                val typeId = recordTypeId
+                val typeName = newName.trim().ifEmpty { recordTypeInteractor.get(typeId)?.name.orEmpty() }
+                pendingRecordTypeDeleteInteractor.scheduleDelete(typeId)
+                val baseText = resourceRepo.getString(R.string.archive_activity_deleted)
+                val message = if (typeName.isNotEmpty()) "$baseText ($typeName)" else baseText
+                snackBarMessageNavigationInteractor.showDeleteUndoMessage(
+                    message = message,
+                    onUndo = { pendingRecordTypeDeleteInteractor.undoDelete(typeId) },
+                    onDismiss = { pendingRecordTypeDeleteInteractor.commitDelete(typeId) },
+                )
+                keyboardVisibility.set(false)
+                router.back()
+            }
+        }
     }
 
     fun onStatisticsClick() = viewModelScope.launch {
@@ -312,12 +319,6 @@ class ChangeRecordTypeViewModel @Inject constructor(
         ).let(router::navigate)
     }
 
-    fun onPositiveDialogClick(tag: String?) {
-        when (tag) {
-            DELETE_ALERT_DIALOG_TAG -> delete()
-        }
-    }
-
     fun onDurationSet(tag: String?, duration: Long, anchor: Any) {
         goalsViewModelDelegate.onGoalDurationSet(tag, duration, anchor)
         onDefaultDurationSet(tag, duration)
@@ -332,20 +333,6 @@ class ChangeRecordTypeViewModel @Inject constructor(
         if (tag != DEFAULT_DURATION_DIALOG_TAG) return
         newDefaultDuration = duration
         updateAdditionalState()
-    }
-
-    private fun delete() {
-        router.back() // Close dialog.
-        deleteButtonEnabled.set(false)
-        viewModelScope.launch {
-            if (recordTypeId != 0L) {
-                removeRunningRecordMediator.remove(recordTypeId)
-                removeRecordTypeMediator.remove(recordTypeId, fromArchive = false)
-                showMessage(R.string.archive_activity_deleted)
-                keyboardVisibility.set(false)
-                router.back()
-            }
-        }
     }
 
     private fun isNameEmpty(): Boolean {
@@ -511,7 +498,6 @@ class ChangeRecordTypeViewModel @Inject constructor(
     }
 
     companion object {
-        private const val DELETE_ALERT_DIALOG_TAG = "delete_alert_dialog_tag"
         private const val DEFAULT_DURATION_DIALOG_TAG = "default_duration_dialog_tag"
         private const val COLOR_SELECTION_DIALOG_TAG = "change_record_type_color_selection_dialog_tag"
         private const val ICON_SELECTION_DIALOG_TAG = "change_record_type_icon_selection_dialog_tag"

@@ -65,6 +65,10 @@ class NotificationTypeInteractorImpl @Inject constructor(
         requiredValueSelectionTagIds: List<Long>,
     ) {
         if (!prefsInteractor.getShowNotifications()) return
+        if (prefsInteractor.isVacationToday()) {
+            hide(typeId)
+            return
+        }
 
         val runningRecord = runningRecordInteractor.get(typeId) ?: return
         val recordType = recordTypeInteractor.get(typeId)
@@ -155,7 +159,7 @@ class NotificationTypeInteractorImpl @Inject constructor(
     }
 
     override suspend fun updateNotifications() {
-        if (prefsInteractor.getShowNotifications()) {
+        if (prefsInteractor.getShowNotifications() && !prefsInteractor.isVacationToday()) {
             showAll()
         } else {
             hideAll()
@@ -208,6 +212,11 @@ class NotificationTypeInteractorImpl @Inject constructor(
         } else {
             NotificationControlsParams.Disabled
         }
+
+        val runningIds = runningRecords.mapTo(mutableSetOf(), RunningRecord::id)
+        recordTypes.keys
+            .filterNot(runningIds::contains)
+            .forEach(::hide)
 
         runningRecords
             .forEach { runningRecord ->

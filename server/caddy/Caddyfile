@@ -1,0 +1,38 @@
+# Caddy Configuration for TimeTracker
+# Domain: time.ts.piusdischinger.com
+# Architecture:
+#   - ct-caddy: Caddy (caddy-cloudflare) with Cloudflare DNS-01 TLS + static webroot
+#   - ct-time (192.168.0.15): FastAPI + PostgreSQL in Docker Compose on 192.168.0.15:8080
+
+time.ts.piusdischinger.com {
+    tls {
+        dns cloudflare {env.CLOUDFLARE_API_TOKEN}
+    }
+
+    encode gzip zstd
+
+    header Strict-Transport-Security "max-age=15552000; includeSubDomains"
+
+    # Route 1: Forward all API & WebSocket calls to the FastAPI backend on ct-time
+    handle /api/* {
+        reverse_proxy 192.168.0.15:8080 {
+            header_up X-Real-IP {remote_host}
+            header_up X-Forwarded-For {remote_host}
+            header_up X-Forwarded-Proto {scheme}
+        }
+    }
+
+    # Route 2: Serve the interactive Single Page Application (website/index.html)
+    handle {
+        root * /var/www/timetracker
+        file_server
+        try_files {path} /index.html
+    }
+
+    # Security headers
+    header {
+        X-Content-Type-Options nosniff
+        X-Frame-Options SAMEORIGIN
+        Referrer-Policy strict-origin-when-cross-origin
+    }
+}

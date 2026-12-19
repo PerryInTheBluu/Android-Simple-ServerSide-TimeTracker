@@ -4,6 +4,7 @@ import com.example.util.simpletimetracker.data_local.activityFilter.ActivityFilt
 import com.example.util.simpletimetracker.data_local.activitySuggestion.ActivitySuggestionRepoImpl
 import com.example.util.simpletimetracker.data_local.activityReminder.ActivityReminderOverrideRepoImpl
 import com.example.util.simpletimetracker.data_local.category.CategoryRepoImpl
+import com.example.util.simpletimetracker.data_local.timetable.TimetableRepoImpl
 import com.example.util.simpletimetracker.data_local.category.RecordTypeCategoryRepoImpl
 import com.example.util.simpletimetracker.data_local.complexRule.ComplexRuleRepoImpl
 import com.example.util.simpletimetracker.data_local.favourite.FavouriteColorRepoImpl
@@ -24,6 +25,8 @@ import com.example.util.simpletimetracker.data_local.backup.BackupRepoImpl
 import com.example.util.simpletimetracker.data_local.durationSuggestion.DurationSuggestionRepoImpl
 import com.example.util.simpletimetracker.data_local.file.CsvRepoImpl
 import com.example.util.simpletimetracker.data_local.file.IcsRepoImpl
+import com.example.util.simpletimetracker.data_local.timetable.TimetableIcsRepoImpl
+import com.example.util.simpletimetracker.data_local.timetable.SubjectGoalRepoImpl
 import com.example.util.simpletimetracker.data_local.recordShortcut.RecordShortcutRepoImpl
 import com.example.util.simpletimetracker.data_local.recordTag.RecordShortcutToRecordTagRepoImpl
 import com.example.util.simpletimetracker.data_local.recordsFilter.FavouriteRecordsFilterRepoImpl
@@ -33,6 +36,9 @@ import com.example.util.simpletimetracker.domain.activityFilter.repo.ActivityFil
 import com.example.util.simpletimetracker.domain.activitySuggestion.repo.ActivitySuggestionRepo
 import com.example.util.simpletimetracker.domain.activityReminder.repo.ActivityReminderOverrideRepo
 import com.example.util.simpletimetracker.domain.category.repo.CategoryRepo
+import com.example.util.simpletimetracker.domain.timetable.repo.TimetableIcsRepo
+import com.example.util.simpletimetracker.domain.timetable.repo.SubjectGoalRepo
+import com.example.util.simpletimetracker.domain.timetable.repo.TimetableRepo
 import com.example.util.simpletimetracker.domain.complexRule.repo.ComplexRuleRepo
 import com.example.util.simpletimetracker.domain.favourite.repo.FavouriteColorRepo
 import com.example.util.simpletimetracker.domain.favourite.repo.FavouriteCommentRepo
@@ -95,6 +101,14 @@ interface DataLocalModuleBinds {
     @Binds
     @Singleton
     fun bindCsvRepo(impl: CsvRepoImpl): CsvRepo
+
+    @Binds
+    @Singleton
+    fun bindTimetableIcsRepo(impl: TimetableIcsRepoImpl): TimetableIcsRepo
+
+    @Binds
+    @Singleton
+    fun bindSubjectGoalRepo(impl: SubjectGoalRepoImpl): SubjectGoalRepo
 
     @Binds
     @Singleton
@@ -183,4 +197,8 @@ interface DataLocalModuleBinds {
     @Binds
     @Singleton
     fun bindActivityReminderOverrideRepo(impl: ActivityReminderOverrideRepoImpl): ActivityReminderOverrideRepo
+
+    @Binds
+    @Singleton
+    fun bindTimetableRepo(impl: TimetableRepoImpl): TimetableRepo
 }

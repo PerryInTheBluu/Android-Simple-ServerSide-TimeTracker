@@ -1,6 +1,7 @@
 package com.example.util.simpletimetracker.domain.favourite.interactor
 
 import com.example.util.simpletimetracker.domain.favourite.repo.FavouriteIconRepo
+import com.example.util.simpletimetracker.domain.notifications.interactor.LocalDataChangedBus
 import com.example.util.simpletimetracker.domain.favourite.model.FavouriteIcon
 import javax.inject.Inject
 
@@ -17,10 +18,11 @@ class FavouriteIconInteractor @Inject constructor(
     }
 
     suspend fun add(icon: FavouriteIcon): Long {
-        return repo.add(icon)
+        return repo.add(icon).also { LocalDataChangedBus.publish() }
     }
 
     suspend fun remove(id: Long) {
         repo.remove(id)
+        LocalDataChangedBus.publish()
     }
 }

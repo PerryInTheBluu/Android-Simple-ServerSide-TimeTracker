@@ -1,6 +1,7 @@
 package com.example.util.simpletimetracker.domain.activityReminder.interactor
 
 import com.example.util.simpletimetracker.domain.activityReminder.model.ActivityReminderOverride
+import com.example.util.simpletimetracker.domain.notifications.interactor.LocalDataChangedBus
 import com.example.util.simpletimetracker.domain.activityReminder.repo.ActivityReminderOverrideRepo
 import javax.inject.Inject
 
@@ -18,9 +19,11 @@ class ActivityReminderOverrideInteractor @Inject constructor(
 
     suspend fun save(data: ActivityReminderOverride) {
         repo.save(data)
+        LocalDataChangedBus.publish()
     }
 
     suspend fun remove(activityId: Long) {
         repo.remove(activityId)
+        LocalDataChangedBus.publish()
     }
 }

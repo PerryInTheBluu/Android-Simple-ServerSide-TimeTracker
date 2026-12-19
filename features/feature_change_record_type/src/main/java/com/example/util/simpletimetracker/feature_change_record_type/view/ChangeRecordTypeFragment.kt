@@ -18,7 +18,6 @@ import com.example.util.simpletimetracker.core.base.BaseFragment
 import com.example.util.simpletimetracker.feature_dialogs.api.ColorSelectionDialogListener
 import com.example.util.simpletimetracker.feature_dialogs.api.DurationDialogListener
 import com.example.util.simpletimetracker.feature_dialogs.api.EmojiSelectionDialogListener
-import com.example.util.simpletimetracker.feature_dialogs.api.StandardDialogListener
 import com.example.util.simpletimetracker.core.extension.addOnBackPressedListener
 import com.example.util.simpletimetracker.core.extension.hideKeyboard
 import com.example.util.simpletimetracker.core.extension.observeOnce
@@ -75,8 +74,7 @@ class ChangeRecordTypeFragment :
     BaseFragment<Binding>(),
     DurationDialogListener,
     EmojiSelectionDialogListener,
-    ColorSelectionDialogListener,
-    StandardDialogListener {
+    ColorSelectionDialogListener {
 
     override val inflater: (LayoutInflater, ViewGroup?, Boolean) -> Binding =
         Binding::inflate
@@ -267,10 +265,6 @@ class ChangeRecordTypeFragment :
 
     override fun onColorSelected(tag: String, colorInt: Int) {
         viewModel.onCustomColorSelected(tag = tag, colorInt = colorInt)
-    }
-
-    override fun onPositiveClick(tag: String?, data: Any?) {
-        viewModel.onPositiveDialogClick(tag)
     }
 
     private fun updateUi(item: RecordTypeViewData) = with(binding) {

@@ -56,6 +56,7 @@ class NotificationActivitySwitchInteractorImpl @Inject constructor(
     ) {
         val shouldShow = prefsInteractor.getShowNotifications() &&
             prefsInteractor.getShowNotificationEvenWithNoTimers() &&
+            !prefsInteractor.isVacationToday() &&
             runningRecordInteractor.isEmpty()
 
         if (shouldShow) {

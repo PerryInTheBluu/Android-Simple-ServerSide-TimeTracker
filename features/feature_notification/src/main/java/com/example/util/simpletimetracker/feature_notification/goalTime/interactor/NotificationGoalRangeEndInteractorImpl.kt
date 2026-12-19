@@ -2,6 +2,7 @@ package com.example.util.simpletimetracker.feature_notification.goalTime.interac
 
 import com.example.util.simpletimetracker.core.interactor.GetRangeInteractor
 import com.example.util.simpletimetracker.domain.notifications.interactor.NotificationGoalRangeEndInteractor
+import com.example.util.simpletimetracker.domain.prefs.interactor.PrefsInteractor
 import com.example.util.simpletimetracker.domain.recordType.interactor.RecordTypeGoalInteractor
 import com.example.util.simpletimetracker.domain.statistics.model.RangeLength
 import com.example.util.simpletimetracker.domain.recordType.model.RecordTypeGoal
@@ -12,10 +13,12 @@ class NotificationGoalRangeEndInteractorImpl @Inject constructor(
     private val rangeEndScheduler: NotificationRangeEndScheduler,
     private val getRangeInteractor: GetRangeInteractor,
     private val recordTypeGoalInteractor: RecordTypeGoalInteractor,
+    private val prefsInteractor: PrefsInteractor,
 ) : NotificationGoalRangeEndInteractor {
 
     override suspend fun checkAndReschedule() {
         cancel()
+        if (prefsInteractor.isVacationToday()) return
 
         val goals = recordTypeGoalInteractor.getAll()
 

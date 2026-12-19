@@ -1,6 +1,5 @@
 package com.example.util.simpletimetracker.feature_settings.interactor
 
-import com.example.util.simpletimetracker.core.extension.shiftTimeStamp
 import com.example.util.simpletimetracker.core.mapper.TimeMapper
 import com.example.util.simpletimetracker.core.repo.ResourceRepo
 import com.example.util.simpletimetracker.domain.prefs.interactor.PrefsInteractor
@@ -8,22 +7,18 @@ import com.example.util.simpletimetracker.feature_base_adapter.ViewHolderType
 import com.example.util.simpletimetracker.feature_settings.R
 import com.example.util.simpletimetracker.feature_settings.api.SettingsBlock
 import com.example.util.simpletimetracker.feature_settings.mapper.SettingsMapper
-import com.example.util.simpletimetracker.feature_settings.viewData.FirstDayOfWeekViewData
-import com.example.util.simpletimetracker.feature_settings.viewData.SettingsStartOfDayViewData
 import com.example.util.simpletimetracker.feature_settings.views.SettingsBottomViewData
 import com.example.util.simpletimetracker.feature_settings.views.SettingsCheckboxViewData
 import com.example.util.simpletimetracker.feature_settings.views.SettingsCheckboxWithButtonViewData
 import com.example.util.simpletimetracker.feature_settings.views.SettingsCollapseViewData
-import com.example.util.simpletimetracker.feature_settings.views.SettingsHintViewData
 import com.example.util.simpletimetracker.feature_settings.views.SettingsSelectorViewData
-import com.example.util.simpletimetracker.feature_settings.views.SettingsSelectorWithButtonViewData
+import com.example.util.simpletimetracker.feature_settings.views.SettingsSpinnerEvenViewData
 import com.example.util.simpletimetracker.feature_settings.views.SettingsSpinnerViewData
 import com.example.util.simpletimetracker.feature_settings.views.SettingsTextViewData
 import com.example.util.simpletimetracker.feature_settings.views.SettingsTextWithButtonViewData
 import com.example.util.simpletimetracker.feature_settings.views.SettingsTopViewData
-import java.util.Calendar
+import com.example.util.simpletimetracker.feature_views.spinner.CustomSpinner
 import javax.inject.Inject
-import kotlin.math.abs
 
 class SettingsAdditionalViewDataInteractor @Inject constructor(
     private val resourceRepo: ResourceRepo,
@@ -141,38 +136,81 @@ class SettingsAdditionalViewDataInteractor @Inject constructor(
                 dividerIsVisible = true,
             )
 
-            val firstDayOfWeekViewData = loadFirstDayOfWeekViewData()
-            result += SettingsSpinnerViewData(
-                block = SettingsBlock.AdditionalFirstDayOfWeek,
-                title = resourceRepo.getString(R.string.settings_first_day_of_week),
-                value = firstDayOfWeekViewData.items
-                    .getOrNull(firstDayOfWeekViewData.selectedPosition)?.text.orEmpty(),
-                items = firstDayOfWeekViewData.items,
-                selectedPosition = firstDayOfWeekViewData.selectedPosition,
-                processSameItemSelected = false,
+            val studyAudioButtonEnabled = prefsInteractor.getStudyBtAudioAttenuationEnabled()
+            result += SettingsCheckboxViewData(
+                block = SettingsBlock.AdditionalStudyBtAudioAttenuation,
+                title = resourceRepo.getString(R.string.settings_study_bt_audio_attenuation),
+                subtitle = resourceRepo.getString(R.string.settings_study_bt_audio_attenuation_hint),
+                isChecked = studyAudioButtonEnabled,
+                bottomSpaceIsVisible = !studyAudioButtonEnabled,
+                dividerIsVisible = !studyAudioButtonEnabled,
             )
-
-            val startOfDayViewData = loadStartOfDayViewData()
-            result += SettingsSelectorWithButtonViewData(
-                data = SettingsSelectorViewData(
-                    block = SettingsBlock.AdditionalShiftStartOfDay,
-                    title = resourceRepo.getString(R.string.settings_start_of_day),
-                    subtitle = startOfDayViewData.hint,
-                    selectedValue = startOfDayViewData.startOfDayValue,
-                    bottomSpaceIsVisible = false,
+            if (studyAudioButtonEnabled) {
+                val currentGainDb = prefsInteractor.getStudyAudioGainDb()
+                val gainIndex = toGainDbPosition(currentGainDb)
+                val gainItems = STUDY_AUDIO_GAIN_DB_OPTIONS.map { db ->
+                    CustomSpinner.CustomSpinnerTextItem(formatGainDb(db))
+                }
+                result += SettingsSpinnerViewData(
+                    block = SettingsBlock.AdditionalStudyAudioGainDb,
+                    title = resourceRepo.getString(R.string.settings_study_audio_gain_db),
+                    value = formatGainDb(STUDY_AUDIO_GAIN_DB_OPTIONS[gainIndex]),
+                    items = gainItems,
+                    selectedPosition = gainIndex,
+                    processSameItemSelected = false,
                     dividerIsVisible = false,
-                ),
-                buttonBlock = SettingsBlock.AdditionalShiftStartOfDayButton,
-                buttonContent = if (startOfDayViewData.startOfDaySign.isNotEmpty()) {
-                    SettingsSelectorWithButtonViewData.Button.Text(text = startOfDayViewData.startOfDaySign)
-                } else {
-                    null
-                },
+                    bottomSpaceIsVisible = false,
+                ).let(::SettingsSpinnerEvenViewData)
+
+                val currentFadeSec = prefsInteractor.getStudyAudioFadeDurationSec()
+                val fadeIndex = toFadeDurationPosition(currentFadeSec)
+                val fadeItems = STUDY_AUDIO_FADE_DURATION_OPTIONS_SEC.map { sec ->
+                    CustomSpinner.CustomSpinnerTextItem(formatFadeDuration(sec))
+                }
+                result += SettingsSpinnerViewData(
+                    block = SettingsBlock.AdditionalStudyAudioFadeDuration,
+                    title = resourceRepo.getString(R.string.settings_study_audio_fade_duration),
+                    value = formatFadeDuration(STUDY_AUDIO_FADE_DURATION_OPTIONS_SEC[fadeIndex]),
+                    items = fadeItems,
+                    selectedPosition = fadeIndex,
+                    processSameItemSelected = false,
+                    topSpaceIsVisible = false,
+                    dividerIsVisible = false,
+                    bottomSpaceIsVisible = false,
+                ).let(::SettingsSpinnerEvenViewData)
+
+                result += SettingsCheckboxViewData(
+                    block = SettingsBlock.AdditionalStudyAudioBluetoothOnly,
+                    title = resourceRepo.getString(R.string.settings_study_audio_bluetooth_only),
+                    subtitle = resourceRepo.getString(R.string.settings_study_audio_bluetooth_only_hint),
+                    isChecked = prefsInteractor.getStudyAudioBluetoothOnly(),
+                    topSpaceIsVisible = false,
+                    bottomSpaceIsVisible = true,
+                    dividerIsVisible = true,
+                )
+            }
+
+            val enableRepeatButton = prefsInteractor.getEnableRepeatButton()
+            result += SettingsCheckboxViewData(
+                block = SettingsBlock.DisplayEnableRepeatButton,
+                title = resourceRepo.getString(R.string.settings_show_repeat_button),
+                subtitle = "",
+                isChecked = enableRepeatButton,
+                bottomSpaceIsVisible = true,
+                dividerIsVisible = true,
             )
-            result += SettingsHintViewData(
-                block = SettingsBlock.AdditionalShiftStartOfDayHint,
-                text = resourceRepo.getString(R.string.settings_start_of_day_hint),
-                topSpaceIsVisible = false,
+            val enablePomodoroMode = prefsInteractor.getEnablePomodoroMode()
+            result += SettingsCheckboxWithButtonViewData(
+                data = SettingsCheckboxViewData(
+                    block = SettingsBlock.DisplayEnablePomodoroMode,
+                    title = resourceRepo.getString(R.string.settings_enable_pomodoro_mode),
+                    subtitle = "",
+                    isChecked = enablePomodoroMode,
+                    bottomSpaceIsVisible = true,
+                    dividerIsVisible = true,
+                ),
+                buttonBlock = SettingsBlock.DisplayPomodoroModeActivities,
+                isButtonVisible = enablePomodoroMode,
             )
             result += SettingsTextWithButtonViewData(
                 buttonBlock = SettingsBlock.AdditionalAutomatedTracking,
@@ -235,34 +273,30 @@ class SettingsAdditionalViewDataInteractor @Inject constructor(
             .text
     }
 
-    private suspend fun loadFirstDayOfWeekViewData(): FirstDayOfWeekViewData {
-        return prefsInteractor.getFirstDayOfWeek()
-            .let(settingsMapper::toFirstDayOfWeekViewData)
-    }
+    private fun formatGainDb(gainDb: Int): String = "$gainDb dB"
 
-    private suspend fun loadStartOfDayViewData(): SettingsStartOfDayViewData {
-        val shift = prefsInteractor.getStartOfDayShift()
-        val useMilitaryTime = prefsInteractor.getUseMilitaryTimeFormat()
-        val calendar = Calendar.getInstance()
+    private fun formatFadeDuration(seconds: Int): String = "$seconds s"
 
-        val hint = resourceRepo.getString(
-            R.string.settings_start_of_day_hint_value,
-            timeMapper.formatDateTime(
-                time = calendar.shiftTimeStamp(timeMapper.getStartOfDayTimeStamp(), shift),
-                useMilitaryTime = useMilitaryTime,
-                showSeconds = false,
-            ),
-        )
-        val value = if (shift == 0L) {
-            resourceRepo.getString(R.string.change_record_type_goal_time_disabled)
-        } else {
-            timeMapper.formatDuration(abs(shift) / 1000)
+    companion object {
+        val STUDY_AUDIO_GAIN_DB_OPTIONS = listOf(-5, -10, -15, -20, -25, -30)
+        val STUDY_AUDIO_FADE_DURATION_OPTIONS_SEC = listOf(0, 1, 2, 3, 5, 10)
+        private const val DEFAULT_GAIN_DB = -20
+        private const val DEFAULT_FADE_DURATION_SEC = 3
+
+        fun toGainDbPosition(gainDb: Int): Int {
+            val index = STUDY_AUDIO_GAIN_DB_OPTIONS.indexOf(gainDb)
+            return if (index >= 0) index else STUDY_AUDIO_GAIN_DB_OPTIONS.indexOf(DEFAULT_GAIN_DB)
         }
 
-        return SettingsStartOfDayViewData(
-            startOfDayValue = value,
-            startOfDaySign = settingsMapper.toStartOfDaySign(shift),
-            hint = hint,
-        )
+        fun toGainDb(position: Int): Int =
+            STUDY_AUDIO_GAIN_DB_OPTIONS.getOrElse(position) { DEFAULT_GAIN_DB }
+
+        fun toFadeDurationPosition(seconds: Int): Int {
+            val index = STUDY_AUDIO_FADE_DURATION_OPTIONS_SEC.indexOf(seconds)
+            return if (index >= 0) index else STUDY_AUDIO_FADE_DURATION_OPTIONS_SEC.indexOf(DEFAULT_FADE_DURATION_SEC)
+        }
+
+        fun toFadeDurationSec(position: Int): Int =
+            STUDY_AUDIO_FADE_DURATION_OPTIONS_SEC.getOrElse(position) { DEFAULT_FADE_DURATION_SEC }
     }
 }

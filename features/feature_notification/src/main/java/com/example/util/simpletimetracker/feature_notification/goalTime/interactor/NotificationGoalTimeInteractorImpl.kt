@@ -8,6 +8,7 @@ import com.example.util.simpletimetracker.domain.recordType.extension.value
 import com.example.util.simpletimetracker.domain.notifications.interactor.NotificationGoalRangeEndInteractor
 import com.example.util.simpletimetracker.domain.notifications.interactor.NotificationGoalTimeInteractor
 import com.example.util.simpletimetracker.domain.category.interactor.RecordTypeCategoryInteractor
+import com.example.util.simpletimetracker.domain.prefs.interactor.PrefsInteractor
 import com.example.util.simpletimetracker.domain.recordType.interactor.RecordTypeGoalInteractor
 import com.example.util.simpletimetracker.domain.record.interactor.RunningRecordInteractor
 import com.example.util.simpletimetracker.domain.category.model.RecordTypeCategory
@@ -57,9 +58,15 @@ class NotificationGoalTimeInteractorImpl @Inject constructor(
     private val recordTypeCategoryInteractor: RecordTypeCategoryInteractor,
     private val filterGoalsByDayOfWeekInteractor: FilterGoalsByDayOfWeekInteractor,
     private val activityStartedStoppedBroadcastInteractor: ActivityStartedStoppedBroadcastInteractor,
+    private val prefsInteractor: PrefsInteractor,
 ) : NotificationGoalTimeInteractor {
 
     override suspend fun checkAndReschedule(typeIds: List<Long>) {
+        if (prefsInteractor.isVacationToday()) {
+            cancel(recordTypeGoalInteractor.getAll().map(RecordTypeGoal::id))
+            notificationGoalRangeEndInteractor.cancel()
+            return
+        }
         val typeIdsToCheck = typeIds
             .takeUnless { it.isEmpty() }
             ?: runningRecordInteractor.getAll().map(RunningRecord::id)
@@ -70,6 +77,11 @@ class NotificationGoalTimeInteractorImpl @Inject constructor(
     }
 
     override suspend fun checkAndRescheduleTags(tagIds: List<Long>) {
+        if (prefsInteractor.isVacationToday()) {
+            cancel(recordTypeGoalInteractor.getAllTagGoals().map(RecordTypeGoal::id))
+            notificationGoalRangeEndInteractor.cancel()
+            return
+        }
         val tagIdsToCheck = tagIds
             .takeUnless { it.isEmpty() }
             ?: runningRecordInteractor.getAll().map(RunningRecord::tags)
@@ -98,6 +110,7 @@ class NotificationGoalTimeInteractorImpl @Inject constructor(
     }
 
     override suspend fun show(goal: RecordTypeGoal) {
+        if (prefsInteractor.isVacationToday()) return
         val params = notificationGoalParamsInteractor.execute(goal)
         params?.let(manager::show)
         params?.let {

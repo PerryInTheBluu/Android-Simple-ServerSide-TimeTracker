@@ -24,9 +24,12 @@ import com.example.util.simpletimetracker.domain.statistics.model.StatisticsStre
 import com.example.util.simpletimetracker.domain.widget.model.GridWidgetData
 import com.example.util.simpletimetracker.domain.widget.model.StatisticsWidgetData
 import com.example.util.simpletimetracker.domain.widget.model.QuickSettingsWidgetType
+import com.example.util.simpletimetracker.domain.timetable.model.VacationPeriod
+import com.example.util.simpletimetracker.domain.timetable.model.CalendarSubscription
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
+import java.time.LocalDate
 
 class PrefsInteractor @Inject constructor(
     private val prefsRepo: PrefsRepo,
@@ -329,6 +332,98 @@ class PrefsInteractor @Inject constructor(
         prefsRepo.startOfDayShift
     }
 
+    suspend fun getEndOfDayShift(): Long = withContext(Dispatchers.IO) {
+        prefsRepo.endOfDayShift
+    }
+
+    suspend fun setEndOfDayShift(endOfDay: Long) = withContext(Dispatchers.IO) {
+        prefsRepo.endOfDayShift = endOfDay
+    }
+
+    suspend fun getTimetablePrepLead(): Long = withContext(Dispatchers.IO) {
+        prefsRepo.timetablePrepLead
+    }
+
+    suspend fun setTimetablePrepLead(lead: Long) = withContext(Dispatchers.IO) {
+        prefsRepo.timetablePrepLead = lead
+    }
+
+    suspend fun getVacationMode(): Boolean = withContext(Dispatchers.IO) {
+        prefsRepo.vacationMode
+    }
+
+    suspend fun setVacationMode(isEnabled: Boolean) = withContext(Dispatchers.IO) {
+        prefsRepo.vacationMode = isEnabled
+    }
+
+    suspend fun getVacationPeriods(): List<VacationPeriod> = withContext(Dispatchers.IO) {
+        VacationPeriod.deserialize(prefsRepo.vacationPeriods)
+    }
+
+    suspend fun setVacationPeriods(periods: List<VacationPeriod>) = withContext(Dispatchers.IO) {
+        prefsRepo.vacationPeriods = VacationPeriod.serialize(periods)
+    }
+
+    suspend fun getCalendarSubscriptions(): List<CalendarSubscription> = withContext(Dispatchers.IO) {
+        CalendarSubscription.deserialize(prefsRepo.calendarSubscriptions)
+    }
+
+    suspend fun setCalendarSubscriptions(subscriptions: List<CalendarSubscription>) = withContext(Dispatchers.IO) {
+        prefsRepo.calendarSubscriptions = CalendarSubscription.serialize(subscriptions)
+    }
+
+    suspend fun addCalendarSubscription(subscription: CalendarSubscription) = withContext(Dispatchers.IO) {
+        val current = getCalendarSubscriptions().filter { it.id != subscription.id }
+        setCalendarSubscriptions(current + subscription)
+    }
+
+    suspend fun removeCalendarSubscription(id: String) = withContext(Dispatchers.IO) {
+        val current = getCalendarSubscriptions().filter { it.id != id }
+        setCalendarSubscriptions(current)
+    }
+
+    // The vacation mode toggle and the planned periods pause the
+    // timetable and all notifications for the given day.
+    suspend fun isVacationDay(date: LocalDate): Boolean = withContext(Dispatchers.IO) {
+        prefsRepo.vacationMode || VacationPeriod
+            .deserialize(prefsRepo.vacationPeriods)
+            .any { it.contains(date) }
+    }
+
+    suspend fun isVacationToday(): Boolean = isVacationDay(LocalDate.now())
+
+    suspend fun getStudyBtAudioAttenuationEnabled(): Boolean = withContext(Dispatchers.IO) {
+        prefsRepo.studyBtAudioAttenuationEnabled
+    }
+
+    suspend fun setStudyBtAudioAttenuationEnabled(isEnabled: Boolean) = withContext(Dispatchers.IO) {
+        prefsRepo.studyBtAudioAttenuationEnabled = isEnabled
+    }
+
+    suspend fun getStudyAudioGainDb(): Int = withContext(Dispatchers.IO) {
+        prefsRepo.studyAudioGainDb
+    }
+
+    suspend fun setStudyAudioGainDb(gainDb: Int) = withContext(Dispatchers.IO) {
+        prefsRepo.studyAudioGainDb = gainDb
+    }
+
+    suspend fun getStudyAudioFadeDurationSec(): Int = withContext(Dispatchers.IO) {
+        prefsRepo.studyAudioFadeDurationSec
+    }
+
+    suspend fun setStudyAudioFadeDurationSec(seconds: Int) = withContext(Dispatchers.IO) {
+        prefsRepo.studyAudioFadeDurationSec = seconds
+    }
+
+    suspend fun getStudyAudioBluetoothOnly(): Boolean = withContext(Dispatchers.IO) {
+        prefsRepo.studyAudioBluetoothOnly
+    }
+
+    suspend fun setStudyAudioBluetoothOnly(bluetoothOnly: Boolean) = withContext(Dispatchers.IO) {
+        prefsRepo.studyAudioBluetoothOnly = bluetoothOnly
+    }
+
     suspend fun setStartOfDayShift(startOfDay: Long) = withContext(Dispatchers.IO) {
         prefsRepo.startOfDayShift = startOfDay
     }
@@ -517,6 +612,14 @@ class PrefsInteractor @Inject constructor(
 
     suspend fun setShowGoalsSeparately(isEnabled: Boolean) = withContext(Dispatchers.IO) {
         prefsRepo.showGoalsSeparately = isEnabled
+    }
+
+    suspend fun getShowUniTab(): Boolean = withContext(Dispatchers.IO) {
+        prefsRepo.showUniTab
+    }
+
+    suspend fun setShowUniTab(isEnabled: Boolean) = withContext(Dispatchers.IO) {
+        prefsRepo.showUniTab = isEnabled
     }
 
     suspend fun getHideFinishedGoals(): Boolean = withContext(Dispatchers.IO) {

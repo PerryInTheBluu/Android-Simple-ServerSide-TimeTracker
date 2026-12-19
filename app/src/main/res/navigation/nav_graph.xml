@@ -319,6 +319,16 @@
         android:label="DateTimeDialog"
         tools:layout="@layout/date_dialog_fragment" />
     <dialog
+        android:id="@+id/textInputDialogFragment"
+        android:name="com.example.util.simpletimetracker.feature_dialogs.textInput.view.TextInputDialogFragment"
+        android:label="TextInputDialog"
+        tools:layout="@layout/text_input_dialog_fragment" />
+    <dialog
+        android:id="@+id/timetableSlotDialogFragment"
+        android:name="com.example.util.simpletimetracker.feature_dialogs.timetableSlot.view.TimetableSlotDialogFragment"
+        android:label="TimetableSlotDialog"
+        tools:layout="@layout/timetable_slot_dialog_fragment" />
+    <dialog
         android:id="@+id/durationDialog"
         android:name="com.example.util.simpletimetracker.feature_dialogs.duration.view.DurationDialogFragment"
         android:label="DurationDialog"
@@ -328,7 +338,7 @@
         android:name="com.example.util.simpletimetracker.feature_dialogs.standard.StandardDialogFragment"
         android:label="StandardDialogFragment" />
     <dialog
-        android:id="@+id/chartFilerDialogFragment"
+        android:id="@+id/chartFilterDialogFragment"
         android:name="com.example.util.simpletimetracker.feature_dialogs.chartFilter.view.ChartFilterDialogFragment"
         android:label="ChartFilerDialogFragment"
         tools:layout="@layout/chart_filter_dialog_fragment" />
@@ -461,6 +471,16 @@
         android:name="com.example.util.simpletimetracker.feature_settings.syncServer.view.SyncServerDialogFragment"
         android:label="SyncServerDialogFragment"
         tools:layout="@layout/settings_sync_server_fragment" />
+    <dialog
+        android:id="@+id/calendarSubscriptionDialogFragment"
+        android:name="com.example.util.simpletimetracker.feature_settings.calendarSubscription.view.CalendarSubscriptionDialogFragment"
+        android:label="CalendarSubscriptionDialogFragment"
+        tools:layout="@layout/settings_calendar_subscription_fragment" />
+    <dialog
+        android:id="@+id/syncConflictsDialogFragment"
+        android:name="com.example.util.simpletimetracker.feature_settings.syncConflicts.view.SyncConflictsDialogFragment"
+        android:label="SyncConflictsDialogFragment"
+        tools:layout="@layout/settings_sync_conflicts_fragment" />
     <dialog
         android:id="@+id/optionsListDialogFragment"
         android:name="com.example.util.simpletimetracker.feature_dialogs.optionsDialog.OptionsListDialogFragment"

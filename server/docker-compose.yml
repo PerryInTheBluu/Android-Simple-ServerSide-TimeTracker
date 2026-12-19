@@ -34,7 +34,7 @@ services:
     # Bind only to the LAN IP of the Proxmox host / container.
     # Caddy (already existing on the host) proxies HTTPS to this port.
     ports:
-      - "${API_BIND_IP:-0.0.0.0}:8080:8080"
+      - "${API_BIND_IP:-127.0.0.1}:8080:8080"
 
 volumes:
   db_data:

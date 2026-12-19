@@ -1,5 +1,6 @@
 package com.example.util.simpletimetracker.di
 
+import com.example.util.simpletimetracker.audio.BluetoothStudyAudioController
 import com.example.util.simpletimetracker.core.repo.BaseResourceRepo
 import com.example.util.simpletimetracker.core.interactor.GetCurrentDayInteractorImpl
 import com.example.util.simpletimetracker.core.interactor.IsSystemInDarkModeInteractorImpl
@@ -8,6 +9,7 @@ import com.example.util.simpletimetracker.core.interactor.IsExportFormatAvailabl
 import com.example.util.simpletimetracker.core.mapper.AppColorMapperImpl
 import com.example.util.simpletimetracker.core.provider.ApplicationDataProvider
 import com.example.util.simpletimetracker.core.repo.ResourceRepo
+import com.example.util.simpletimetracker.domain.audio.interactor.StudyAudioAttenuationInteractor
 import com.example.util.simpletimetracker.domain.color.mapper.AppColorMapper
 import com.example.util.simpletimetracker.domain.daysOfWeek.interactor.GetCurrentDayInteractor
 import com.example.util.simpletimetracker.domain.record.interactor.GetUntrackedRecordsInteractor
@@ -51,4 +53,8 @@ interface AppModuleBinds {
     @Binds
     @Singleton
     fun bindIsExportFormatAvailableInteractor(impl: IsExportFormatAvailableInteractorImpl): IsExportFormatAvailableInteractor
+
+    @Binds
+    @Singleton
+    fun bindStudyAudioAttenuationInteractor(impl: BluetoothStudyAudioController): StudyAudioAttenuationInteractor
 }

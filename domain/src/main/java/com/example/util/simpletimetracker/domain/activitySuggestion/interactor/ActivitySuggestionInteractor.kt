@@ -1,6 +1,7 @@
 package com.example.util.simpletimetracker.domain.activitySuggestion.interactor
 
 import com.example.util.simpletimetracker.domain.activitySuggestion.model.ActivitySuggestion
+import com.example.util.simpletimetracker.domain.notifications.interactor.LocalDataChangedBus
 import com.example.util.simpletimetracker.domain.activitySuggestion.repo.ActivitySuggestionRepo
 import javax.inject.Inject
 
@@ -22,10 +23,12 @@ class ActivitySuggestionInteractor @Inject constructor(
 
     suspend fun add(data: List<ActivitySuggestion>) {
         activitySuggestionRepo.add(data)
+        LocalDataChangedBus.publish()
     }
 
     suspend fun remove(ids: List<Long>) {
         activitySuggestionRepo.remove(ids)
+        LocalDataChangedBus.publish()
     }
 
     suspend fun removeTypeId(id: Long) {

@@ -1,0 +1,277 @@
+{
+  "todos": [
+    {
+      "id": "t-vl1",
+      "title": "Vorlesung 1",
+      "band": "Thermo",
+      "section": "Vorlesung",
+      "x": 20,
+      "y": 40,
+      "done": true,
+      "deps": [],
+      "deadline": "2026-12-16",
+      "tags": [
+        "thermo",
+        "uni"
+      ],
+      "created_at": "2026-12-16T10:00:00"
+    },
+    {
+      "id": "t-vl2",
+      "title": "Vorlesung 2",
+      "band": "Thermo",
+      "section": "Vorlesung",
+      "x": 20,
+      "y": 130,
+      "done": true,
+      "deps": [
+        "t-vl1"
+      ],
+      "deadline": "2026-12-18",
+      "tags": [
+        "thermo",
+        "uni"
+      ],
+      "created_at": "2026-12-16T10:00:00"
+    },
+    {
+      "id": "t-vl3",
+      "title": "Vorlesung 3",
+      "band": "Thermo",
+      "section": "Vorlesung",
+      "x": 20,
+      "y": 220,
+      "done": false,
+      "deps": [
+        "t-vl2"
+      ],
+      "deadline": null,
+      "tags": [],
+      "created_at": "2026-12-16T10:00:00"
+    },
+    {
+      "id": "t-ue1",
+      "title": "Übung 1",
+      "band": "Thermo",
+      "section": "Übungen",
+      "x": 260,
+      "y": 40,
+      "done": true,
+      "deps": [
+        "t-vl1"
+      ],
+      "deadline": "2026-12-17",
+      "tags": [
+        "thermo",
+        "übung"
+      ],
+      "created_at": "2026-12-16T10:00:00"
+    },
+    {
+      "id": "t-ue2",
+      "title": "Übung 2",
+      "band": "Thermo",
+      "section": "Übungen",
+      "x": 260,
+      "y": 130,
+      "done": true,
+      "deps": [
+        "t-ue1"
+      ],
+      "deadline": "2026-12-19",
+      "tags": [
+        "thermo",
+        "übung"
+      ],
+      "created_at": "2026-12-16T10:00:00"
+    },
+    {
+      "id": "t-ue3",
+      "title": "Übung 3",
+      "band": "Thermo",
+      "section": "Übungen",
+      "x": 260,
+      "y": 220,
+      "done": false,
+      "deps": [
+        "t-ue2",
+        "t-vl3"
+      ],
+      "deadline": null,
+      "tags": [],
+      "created_at": "2026-12-16T10:00:00"
+    },
+    {
+      "id": "t-ue4",
+      "title": "Übung 4",
+      "band": "Thermo",
+      "section": "Übungen",
+      "x": 500,
+      "y": 130,
+      "done": false,
+      "deps": [
+        "t-ue3"
+      ],
+      "deadline": null,
+      "tags": [],
+      "created_at": "2026-12-16T10:00:00"
+    },
+    {
+      "id": "t-tut1",
+      "title": "Tutorium 1",
+      "band": "Thermo",
+      "section": "Tutorien",
+      "x": 680,
+      "y": 40,
+      "done": false,
+      "deps": [
+        "t-ue1"
+      ],
+      "deadline": "2026-12-20",
+      "tags": [
+        "thermo",
+        "tut"
+      ],
+      "created_at": "2026-12-16T10:00:00",
+      "updated_at": "2026-12-16T11:19:07.677967"
+    },
+    {
+      "id": "t-tut2",
+      "title": "Tutorium 2",
+      "band": "Thermo",
+      "section": "Tutorien",
+      "x": 680,
+      "y": 310,
+      "done": false,
+      "deps": [
+        "t-ue2",
+        "t-tut1"
+      ],
+      "deadline": null,
+      "tags": [],
+      "created_at": "2026-12-16T10:00:00",
+      "updated_at": "2026-12-16T11:20:22.479840"
+    },
+    {
+      "id": "t-kl",
+      "title": "Klausur Thermo",
+      "band": "Thermo",
+      "section": "Klausur",
+      "x": 1120,
+      "y": 310,
+      "done": false,
+      "deps": [
+        "t-ue4",
+        "t-tut2",
+        "s-zahn"
+      ],
+      "deadline": "2026-02-01",
+      "tags": [
+        "thermo",
+        "klausur"
+      ],
+      "created_at": "2026-12-16T10:00:00",
+      "updated_at": "2026-12-16T11:20:00.199592"
+    },
+    {
+      "id": "a-rec1",
+      "title": "Recherche Paper A",
+      "band": "Projekt Arbeit",
+      "section": "Recherche",
+      "x": 20,
+      "y": 490,
+      "done": true,
+      "deps": [],
+      "deadline": "2026-12-22",
+      "tags": [
+        "arbeit"
+      ],
+      "created_at": "2026-12-16T10:00:00",
+      "updated_at": "2026-12-16T11:20:14.255224"
+    },
+    {
+      "id": "a-rec2",
+      "title": "Recherche Paper B",
+      "band": "Projekt Arbeit",
+      "section": "Recherche",
+      "x": 240,
+      "y": 490,
+      "done": false,
+      "deps": [
+        "a-rec1"
+      ],
+      "deadline": null,
+      "tags": [],
+      "created_at": "2026-12-16T10:00:00",
+      "updated_at": "2026-12-16T11:18:31.222461"
+    },
+    {
+      "id": "a-proto",
+      "title": "Prototyp bauen",
+      "band": "Projekt Arbeit",
+      "section": "Prototyp",
+      "x": 240,
+      "y": 670,
+      "done": false,
+      "deps": [
+        "a-rec1"
+      ],
+      "deadline": "2026-12-30",
+      "tags": [
+        "arbeit"
+      ],
+      "created_at": "2026-12-16T10:00:00",
+      "updated_at": "2026-12-16T11:18:36.297292"
+    },
+    {
+      "id": "a-abgabe",
+      "title": "Abgabe Bericht",
+      "band": "Projekt Arbeit",
+      "section": "Abgabe",
+      "x": 460,
+      "y": 580,
+      "done": false,
+      "deps": [
+        "a-proto"
+      ],
+      "deadline": "2027-01-15",
+      "tags": [
+        "arbeit"
+      ],
+      "created_at": "2026-12-16T10:00:00",
+      "updated_at": "2026-12-16T11:20:06.812140"
+    },
+    {
+      "id": "s-zahn",
+      "title": "Zahnarzt-Termin",
+      "band": "Thermo",
+      "section": null,
+      "x": 1560,
+      "y": 400,
+      "done": false,
+      "deps": [],
+      "deadline": "2026-12-18",
+      "tags": [
+        "privat"
+      ],
+      "created_at": "2026-12-16T10:00:00",
+      "updated_at": "2026-12-16T11:19:53.643627"
+    },
+    {
+      "id": "s-sport",
+      "title": "Sport 2x/Woche",
+      "band": null,
+      "section": null,
+      "x": 680,
+      "y": 760,
+      "done": false,
+      "deps": [],
+      "deadline": null,
+      "tags": [
+        "privat"
+      ],
+      "created_at": "2026-12-16T10:00:00",
+      "updated_at": "2026-12-16T11:16:21.321363"
+    }
+  ]
+}

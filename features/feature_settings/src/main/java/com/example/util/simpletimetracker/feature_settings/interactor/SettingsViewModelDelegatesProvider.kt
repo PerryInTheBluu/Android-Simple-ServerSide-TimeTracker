@@ -8,7 +8,6 @@ import com.example.util.simpletimetracker.feature_settings.model.OptionsContent
 import com.example.util.simpletimetracker.feature_settings.viewModel.delegate.SettingsUiDelegated
 import com.example.util.simpletimetracker.feature_settings.viewModel.delegate.SettingsAdditionalViewModelDelegate
 import com.example.util.simpletimetracker.feature_settings.viewModel.delegate.SettingsBackupViewModelDelegate
-import com.example.util.simpletimetracker.feature_settings.viewModel.delegate.SettingsContributorsViewModelDelegate
 import com.example.util.simpletimetracker.feature_settings.viewModel.delegate.SettingsDelegate
 import com.example.util.simpletimetracker.feature_settings.viewModel.delegate.SettingsDisplayViewModelDelegate
 import com.example.util.simpletimetracker.feature_settings.viewModel.delegate.SettingsExportViewModelDelegate
@@ -16,7 +15,6 @@ import com.example.util.simpletimetracker.feature_settings.viewModel.delegate.Se
 import com.example.util.simpletimetracker.feature_settings.viewModel.delegate.SettingsSyncViewModelDelegate
 import com.example.util.simpletimetracker.feature_settings.viewModel.delegate.SettingsNotificationsViewModelDelegate
 import com.example.util.simpletimetracker.feature_settings.viewModel.delegate.SettingsRatingViewModelDelegate
-import com.example.util.simpletimetracker.feature_settings.viewModel.delegate.SettingsTranslatorsViewModelDelegate
 import com.example.util.simpletimetracker.navigation.params.screen.DataExportSettingsResult
 import com.example.util.simpletimetracker.navigation.params.screen.OptionsListParams
 import javax.inject.Inject
@@ -30,8 +28,6 @@ class SettingsViewModelDelegatesProvider @Inject constructor(
     backupDelegate: SettingsBackupViewModelDelegate,
     val syncDelegate: SettingsSyncViewModelDelegate,
     exportDelegate: SettingsExportViewModelDelegate,
-    translatorsDelegate: SettingsTranslatorsViewModelDelegate,
-    contributorsDelegate: SettingsContributorsViewModelDelegate,
 ) : SettingsUiDelegated {
 
     val delegates: List<SettingsDelegate> = listOf(
@@ -43,8 +39,6 @@ class SettingsViewModelDelegatesProvider @Inject constructor(
         backupDelegate,
         syncDelegate,
         exportDelegate,
-        translatorsDelegate,
-        contributorsDelegate,
     )
 
     override fun onHidden() =
@@ -87,20 +81,22 @@ class SettingsViewModelDelegatesProvider @Inject constructor(
         delegates.forEach { it.collapse() }
 
     suspend fun loadContent(): List<ViewHolderType> {
+        return loadSections(forceExpand = false).flatten()
+    }
+
+    suspend fun loadSections(forceExpand: Boolean = false): List<List<ViewHolderType>> {
         val order: List<SettingsDelegate.Key> = listOf(
             SettingsMainViewModelDelegate,
-            SettingsRatingViewModelDelegate,
             SettingsNotificationsViewModelDelegate,
-            SettingsDisplayViewModelDelegate,
             SettingsAdditionalViewModelDelegate,
+            SettingsDisplayViewModelDelegate,
             SettingsBackupViewModelDelegate,
             SettingsSyncViewModelDelegate,
             SettingsExportViewModelDelegate,
-            SettingsTranslatorsViewModelDelegate,
-            SettingsContributorsViewModelDelegate,
+            SettingsRatingViewModelDelegate,
         )
-        val viewData = delegates.map { it.getViewData() }.associateBy { it.key }
-        return order.mapNotNull { key -> viewData[key]?.data }.flatten()
+        val viewData = delegates.map { it.getViewData(forceExpand = forceExpand) }.associateBy { it.key }
+        return order.mapNotNull { key -> viewData[key]?.data }
     }
 
     suspend fun loadOptionsContent(content: OptionsContent): List<ViewHolderType> {

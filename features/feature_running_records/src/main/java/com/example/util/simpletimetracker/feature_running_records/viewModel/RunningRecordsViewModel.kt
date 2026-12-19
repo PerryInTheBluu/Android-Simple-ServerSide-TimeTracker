@@ -2,6 +2,7 @@ package com.example.util.simpletimetracker.feature_running_records.viewModel
 
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import com.example.util.simpletimetracker.core.base.BaseViewModel
 import com.example.util.simpletimetracker.core.base.SingleLiveEvent
@@ -9,22 +10,34 @@ import com.example.util.simpletimetracker.core.extension.set
 import com.example.util.simpletimetracker.core.extension.toPreview
 import com.example.util.simpletimetracker.core.extension.toParams
 import com.example.util.simpletimetracker.core.interactor.GetChangeRecordNavigationParamsInteractor
+import com.example.util.simpletimetracker.core.interactor.FilterGoalsByDayOfWeekInteractor
+import com.example.util.simpletimetracker.core.interactor.GetRunningRecordViewDataMediator
 import com.example.util.simpletimetracker.core.interactor.RecordRepeatInteractor
+import com.example.util.simpletimetracker.core.mapper.TimeMapper
 import com.example.util.simpletimetracker.core.model.NavigationTab
 import com.example.util.simpletimetracker.core.repo.ResourceRepo
 import com.example.util.simpletimetracker.domain.activityFilter.interactor.ChangeSelectedActivityFilterMediator
+import com.example.util.simpletimetracker.domain.audio.interactor.StudyAudioAttenuationInteractor
+import com.example.util.simpletimetracker.domain.audio.interactor.StudyAudioAttenuationInteractor.ToggleResult
 import com.example.util.simpletimetracker.domain.activityFilter.model.ActivityFilterType
 import com.example.util.simpletimetracker.domain.base.UNTRACKED_ITEM_ID
 import com.example.util.simpletimetracker.domain.darkMode.interactor.ThemeChangedInteractor
+import com.example.util.simpletimetracker.domain.notifications.interactor.LocalDataChangedBus
+import com.example.util.simpletimetracker.domain.notifications.interactor.ManualSyncInteractor
 import com.example.util.simpletimetracker.domain.extension.orZero
 import com.example.util.simpletimetracker.domain.prefs.interactor.PrefsInteractor
+import com.example.util.simpletimetracker.domain.record.interactor.AddRecordMediator
 import com.example.util.simpletimetracker.domain.record.interactor.AddRunningRecordMediator
+import com.example.util.simpletimetracker.domain.record.interactor.FillGapModeInteractor
 import com.example.util.simpletimetracker.domain.record.interactor.RecordInteractor
 import com.example.util.simpletimetracker.domain.record.interactor.RemoveRunningRecordMediator
 import com.example.util.simpletimetracker.domain.record.interactor.RunningRecordInteractor
 import com.example.util.simpletimetracker.domain.record.interactor.UpdateRunningRecordsInteractor
+import com.example.util.simpletimetracker.domain.record.model.Record
+import com.example.util.simpletimetracker.domain.recordType.model.RecordType
 import com.example.util.simpletimetracker.domain.record.model.RecordBase
 import com.example.util.simpletimetracker.domain.record.model.RecordDataSelectionDialogResult
+import com.example.util.simpletimetracker.domain.recordTag.interactor.GetSelectableTagsInteractor
 import com.example.util.simpletimetracker.domain.recordType.interactor.RecordTypeInteractor
 import com.example.util.simpletimetracker.feature_base_adapter.ViewHolderType
 import com.example.util.simpletimetracker.feature_base_adapter.activityFilter.ActivityFilterAddViewData
@@ -35,11 +48,15 @@ import com.example.util.simpletimetracker.feature_base_adapter.recordShortcut.Re
 import com.example.util.simpletimetracker.feature_base_adapter.recordType.RecordTypeViewData
 import com.example.util.simpletimetracker.feature_base_adapter.recordTypeSpecial.RunningRecordTypeSpecialViewData
 import com.example.util.simpletimetracker.feature_base_adapter.recordWithHint.RecordWithHintViewData
+import com.example.util.simpletimetracker.feature_base_adapter.runningRecord.GoalTimeViewData
 import com.example.util.simpletimetracker.feature_base_adapter.runningRecord.RunningRecordViewData
 import com.example.util.simpletimetracker.feature_dialogs.api.interactor.CardOrderChangedInteractor
+import com.example.util.simpletimetracker.domain.recordTag.interactor.RecordTagInteractor
+import com.example.util.simpletimetracker.domain.recordType.interactor.RecordTypeGoalInteractor
 import com.example.util.simpletimetracker.feature_running_records.R
 import com.example.util.simpletimetracker.feature_running_records.api.OnShortcutClickInteractor
 import com.example.util.simpletimetracker.feature_running_records.interactor.RunningRecordsViewDataInteractor
+import com.example.util.simpletimetracker.feature_running_records.interactor.UniLectureTimeCalculator
 import com.example.util.simpletimetracker.navigation.Router
 import com.example.util.simpletimetracker.navigation.params.screen.ChangeActivityFilterParams
 import com.example.util.simpletimetracker.navigation.params.screen.ChangeRecordFromMainParams
@@ -51,16 +68,24 @@ import com.example.util.simpletimetracker.navigation.params.screen.ChangeShortcu
 import com.example.util.simpletimetracker.navigation.params.screen.DefaultTypesSelectionDialogParams
 import com.example.util.simpletimetracker.navigation.params.screen.PomodoroParams
 import com.example.util.simpletimetracker.navigation.params.screen.RecordTagSelectionParams
+import com.example.util.simpletimetracker.navigation.params.notification.SnackBarParams
 import com.example.util.simpletimetracker.navigation.params.screen.StandardDialogParams
+import com.example.util.simpletimetracker.domain.base.DurationFormat
+import com.example.util.simpletimetracker.domain.recordTag.model.RecordTag
+import com.example.util.simpletimetracker.domain.recordType.model.RecordTypeGoal
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 @HiltViewModel
 class RunningRecordsViewModel @Inject constructor(
+    savedStateHandle: SavedStateHandle,
     private val router: Router,
     private val resourceRepo: ResourceRepo,
     private val addRunningRecordMediator: AddRunningRecordMediator,
@@ -77,13 +102,27 @@ class RunningRecordsViewModel @Inject constructor(
     private val themeChangedInteractor: ThemeChangedInteractor,
     private val onShortcutClickInteractor: OnShortcutClickInteractor,
     private val cardOrderChangedInteractor: CardOrderChangedInteractor,
+    private val recordTypeGoalInteractor: RecordTypeGoalInteractor,
+    private val recordTagInteractor: RecordTagInteractor,
+    private val filterGoalsByDayOfWeekInteractor: FilterGoalsByDayOfWeekInteractor,
+    private val getRunningRecordViewDataMediator: GetRunningRecordViewDataMediator,
+    private val studyAudioAttenuationInteractor: StudyAudioAttenuationInteractor,
+    private val fillGapModeInteractor: FillGapModeInteractor,
+    private val manualSyncInteractor: ManualSyncInteractor,
+    private val addRecordMediator: AddRecordMediator,
+    private val getSelectableTagsInteractor: GetSelectableTagsInteractor,
+    private val timeMapper: TimeMapper,
+    private val uniLectureTimeCalculator: UniLectureTimeCalculator,
 ) : BaseViewModel() {
 
     override var delayDataLoad: Boolean = false
 
+    private val uniMode: Boolean = savedStateHandle[ARG_UNI_MODE] ?: false
+
     val runningRecords: LiveData<List<ViewHolderType>> by lazy {
         MutableLiveData(listOf(LoaderViewData()))
     }
+    val isRefreshing: LiveData<Boolean> = MutableLiveData(false)
     val resetScreen: SingleLiveEvent<Unit> =
         SingleLiveEvent()
     val previewUpdate: SingleLiveEvent<UpdateRunningRecordsInteractor.Update> =
@@ -91,14 +130,48 @@ class RunningRecordsViewModel @Inject constructor(
 
     private var timerJob: Job? = null
     private var updateJob: Job? = null
+    private var dataChangeJob: Job? = null
+    private var studyAudioStateJob: Job? = null
+    private var fillGapStateJob: Job? = null
     private var searchJob: Job? = null
     private var completeTypeJob: Job? = null
     private var completeTypeIds: Set<Long> = emptySet()
     private var navBarHeightDp: Int = 0
     private var searchText: String = ""
+    private var isViewVisible: Boolean = false
+
+    // Performance: cache metadata during 1-second ticks so we avoid hitting Room DB & SharedPreferences every 1000ms
+    private var cachedRecordTypes: Map<Long, RecordType>? = null
+    private var cachedRecordTags: List<RecordTag>? = null
+    private var cachedGoals: Map<Long, List<RecordTypeGoal>>? = null
+    private var cachedIsDarkTheme: Boolean = false
+    private var cachedUseMilitaryTime: Boolean = false
+    private var cachedDurationFormat: DurationFormat = DurationFormat.MINUTES
+    private var cachedShowSeconds: Boolean = true
+    private var cachedPrefsLoaded: Boolean = false
+
+    private fun invalidateTickCache() {
+        cachedRecordTypes = null
+        cachedRecordTags = null
+        cachedGoals = null
+        cachedPrefsLoaded = false
+    }
 
     init {
         subscribeToUpdates()
+        subscribeToDataChanges()
+    }
+
+    fun onRefresh() {
+        viewModelScope.launch {
+            isRefreshing.set(true)
+            try {
+                manualSyncInteractor.syncNow()
+                updateRunningRecords()
+            } finally {
+                isRefreshing.set(false)
+            }
+        }
     }
 
     fun onRecordTypeClick(
@@ -121,13 +194,40 @@ class RunningRecordsViewModel @Inject constructor(
                 // Stop running record, add new record
                 removeRunningRecordMediator.removeWithRecordAdd(runningRecord)
             } else {
+                val fillGapActive = fillGapModeInteractor.isActive.value
+                var startTime: AddRunningRecordMediator.StartTime = AddRunningRecordMediator.StartTime.TakeCurrent
+                var pendingTimeStartedMs: Long? = null
+                if (fillGapActive && runningRecordInteractor.getAll().isEmpty()) {
+                    val now = System.currentTimeMillis()
+                    val prev = recordInteractor.getPrev(timeStarted = now)
+                    if (prev != null && prev.timeEnded < now) {
+                        startTime = AddRunningRecordMediator.StartTime.Timestamp(prev.timeEnded)
+                        pendingTimeStartedMs = prev.timeEnded
+                    } else if (prev == null) {
+                        router.show(
+                            SnackBarParams(
+                                message = resourceRepo.getString(R.string.running_records_fill_gap_no_previous),
+                                duration = SnackBarParams.Duration.Short,
+                            ),
+                        )
+                    }
+                }
                 // Start running record
                 val wasStarted = addRunningRecordMediator.tryStartTimer(
                     typeId = item.id,
-                    onNeedToShowTagSelection = { showTagSelection(item.id, it) },
+                    timeStarted = startTime,
+                    checkDefaultDuration = pendingTimeStartedMs == null,
+                    onNeedToShowTagSelection = {
+                        showTagSelection(item.id, it, timeStartedMs = pendingTimeStartedMs)
+                    },
                 )
                 if (wasStarted) {
-                    onRecordTypeWithDefaultDurationClick(item.id)
+                    if (fillGapActive) {
+                        fillGapModeInteractor.deactivate()
+                    }
+                    if (pendingTimeStartedMs == null) {
+                        onRecordTypeWithDefaultDurationClick(item.id)
+                    }
                 }
             }
             updateRunningRecords()
@@ -140,10 +240,74 @@ class RunningRecordsViewModel @Inject constructor(
     ) = viewModelScope.launch {
         val startByLongClick = prefsInteractor.getStartTimerByLongClick()
         if (!startByLongClick) {
-            onRecordTypeEdit(item, sharedElements)
+            if (uniMode) {
+                onUniLectureLongClick(item)
+            } else {
+                onRecordTypeEdit(item, sharedElements)
+            }
         } else {
             onRecordTypeStart(item)
         }
+    }
+
+    private suspend fun onUniLectureLongClick(item: RecordTypeViewData) {
+        val recordType = recordTypeInteractor.get(item.id) ?: return
+        val now = System.currentTimeMillis()
+        val range = uniLectureTimeCalculator.calculate(
+            nowMillis = now,
+            defaultDurationSeconds = recordType.defaultDuration,
+        )
+        val lectureTag = getSelectableTagsInteractor.execute(item.id)
+            .firstOrNull { !it.archived && it.name.equals(LECTURE_TAG_NAME, ignoreCase = true) }
+            ?: recordTagInteractor.getAll()
+                .firstOrNull { !it.archived && it.name.equals(LECTURE_TAG_NAME, ignoreCase = true) }
+        val lectureTags = lectureTag?.let {
+            listOf(RecordBase.Tag(tagId = it.id, numericValue = null))
+        }.orEmpty()
+
+        if (!prefsInteractor.getAllowMultitasking()) {
+            runningRecordInteractor.getAll().forEach { running ->
+                removeRunningRecordMediator.removeWithRecordAdd(
+                    runningRecord = running,
+                    timeEnded = range.startMillis,
+                )
+            }
+        }
+
+        addRecordMediator.add(
+            Record(
+                typeId = item.id,
+                timeStarted = range.startMillis,
+                timeEnded = range.endMillis,
+                comment = "",
+                tags = lectureTags,
+            ),
+        )
+
+        val useMilitaryTime = prefsInteractor.getUseMilitaryTimeFormat()
+        val startText = timeMapper.formatTime(
+            time = range.startMillis,
+            useMilitaryTime = useMilitaryTime,
+            showSeconds = false,
+        )
+        val endText = timeMapper.formatTime(
+            time = range.endMillis,
+            useMilitaryTime = useMilitaryTime,
+            showSeconds = false,
+        )
+        router.show(
+            SnackBarParams(
+                message = resourceRepo.getString(
+                    R.string.uni_lecture_logged,
+                    recordType.name,
+                    startText,
+                    endText,
+                ),
+                duration = SnackBarParams.Duration.Short,
+            ),
+        )
+        showCompleteTypeCheckmark(item.id)
+        updateRunningRecords()
     }
 
     fun onRecordTypeEdit(item: RecordTypeViewData, sharedElements: Pair<Any, String>) {
@@ -186,11 +350,38 @@ class RunningRecordsViewModel @Inject constructor(
                 )
             }
             is RunningRecordTypeSpecialViewData.Type.Repeat -> viewModelScope.launch {
-                recordRepeatInteractor.repeat()
+                recordRepeatInteractor.repeatButton()
             }
             is RunningRecordTypeSpecialViewData.Type.Pomodoro -> {
                 delayDataLoad = true
                 router.navigate(PomodoroParams)
+            }
+            is RunningRecordTypeSpecialViewData.Type.StudyAudio -> viewModelScope.launch {
+                when (studyAudioAttenuationInteractor.toggle()) {
+                    ToggleResult.ENABLED,
+                    ToggleResult.DISABLED,
+                    -> updateRunningRecords()
+                    ToggleResult.BLOCKED_NO_BLUETOOTH -> {
+                        router.show(
+                            SnackBarParams(
+                                message = resourceRepo.getString(R.string.study_audio_no_bluetooth),
+                                duration = SnackBarParams.Duration.Short,
+                            ),
+                        )
+                    }
+                    ToggleResult.UNSUPPORTED_ANDROID_VERSION -> {
+                        router.show(
+                            SnackBarParams(
+                                message = resourceRepo.getString(R.string.study_audio_unsupported),
+                                duration = SnackBarParams.Duration.Short,
+                            ),
+                        )
+                    }
+                }
+            }
+            is RunningRecordTypeSpecialViewData.Type.FillGap -> {
+                fillGapModeInteractor.toggle()
+                updateRunningRecords()
             }
         }
     }
@@ -449,12 +640,33 @@ class RunningRecordsViewModel @Inject constructor(
     }
 
     fun onVisible() {
-        startUpdate()
-        checkForRetroActiveMultitaskHint()
+        isViewVisible = true
+        updateRunningRecords()
+        startTimerTick()
+        fillGapStateJob?.cancel()
+        fillGapStateJob = viewModelScope.launch {
+            fillGapModeInteractor.isActive
+                .drop(1)
+                .collect { updateRunningRecords() }
+        }
+        if (uniMode) {
+            studyAudioStateJob?.cancel()
+            studyAudioStateJob = viewModelScope.launch {
+                studyAudioAttenuationInteractor.isActive
+                    .drop(1)
+                    .collect { updateRunningRecords() }
+            }
+        } else {
+            checkForRetroActiveMultitaskHint()
+        }
     }
 
     fun onHidden() {
-        stopUpdate()
+        isViewVisible = false
+        dataChangeJob?.cancel()
+        studyAudioStateJob?.cancel()
+        fillGapStateJob?.cancel()
+        stopTimerTick()
     }
 
     fun onTagSelected() {
@@ -462,7 +674,7 @@ class RunningRecordsViewModel @Inject constructor(
     }
 
     fun onTabReselected(tab: NavigationTab?) {
-        if (tab is NavigationTab.RunningRecords) {
+        if (tab is NavigationTab.RunningRecords || tab is NavigationTab.Uni) {
             resetScreen.set(Unit)
         }
     }
@@ -485,7 +697,10 @@ class RunningRecordsViewModel @Inject constructor(
     private suspend fun onRecordTypeWithDefaultDurationClick(typeId: Long) {
         val defaultDuration = recordTypeInteractor.get(typeId)?.defaultDuration
         if (defaultDuration.orZero() <= 0L) return
+        showCompleteTypeCheckmark(typeId)
+    }
 
+    private fun showCompleteTypeCheckmark(typeId: Long) {
         completeTypeIds = completeTypeIds + typeId
         completeTypeJob?.cancel()
         completeTypeJob = viewModelScope.launch {
@@ -498,6 +713,7 @@ class RunningRecordsViewModel @Inject constructor(
     private fun showTagSelection(
         typeId: Long,
         result: RecordDataSelectionDialogResult,
+        timeStartedMs: Long? = null,
     ) {
         router.navigate(
             RecordTagSelectionParams(
@@ -505,6 +721,7 @@ class RunningRecordsViewModel @Inject constructor(
                 fields = result.fields.toParams(),
                 preselectedTags = result.preselectedTags.map(RecordBase.Tag::toParams),
                 requiredValueSelectionTagIds = result.requiredValueSelectionTagIds,
+                timeStartedMs = timeStartedMs,
             ),
         )
     }
@@ -549,6 +766,7 @@ class RunningRecordsViewModel @Inject constructor(
     private fun updateRunningRecords(
         fromValueChange: Boolean = false,
     ) {
+        invalidateTickCache()
         updateJob?.cancel()
         updateJob = viewModelScope.launch {
             val data = loadRunningRecordsViewData(fromValueChange)
@@ -564,30 +782,135 @@ class RunningRecordsViewModel @Inject constructor(
             navBarHeightDp = navBarHeightDp,
             searchText = searchText,
             fromSearchChange = fromSearchChange,
+            uniMode = uniMode,
         )
     }
 
-    private fun startUpdate() {
+    /**
+     * Data changes can come from widgets, automation or the sync engine
+     * without any ui interaction, so the list is rebuilt (debounced)
+     * whenever tracked data changes.
+     */
+    private fun subscribeToDataChanges() {
+        viewModelScope.launch {
+            LocalDataChangedBus.events.collect {
+                invalidateTickCache()
+                if (!isViewVisible) return@collect
+                dataChangeJob?.cancel()
+                dataChangeJob = viewModelScope.launch {
+                    delay(DATA_CHANGE_DEBOUNCE_MS)
+                    if (isViewVisible) updateRunningRecords()
+                }
+            }
+        }
+    }
+
+    /**
+     * Refreshes only the ticking cards of running timers each second;
+     * the whole list is rebuilt on data changes and visibility instead.
+     * This keeps the main screen smooth with many activities.
+     */
+    private fun startTimerTick() {
         timerJob?.cancel()
         timerJob = viewModelScope.launch {
             delayLoad()
             while (isActive) {
-                // Just in case update takes longer than timer period,
-                // otherwise will be canceled every tick.
-                if (updateJob?.isCompleted != false) updateRunningRecords()
+                tickRunningRecords()
                 delay(TIMER_UPDATE_MS)
             }
         }
     }
 
-    private fun stopUpdate() {
+    private fun stopTimerTick() {
         timerJob?.cancel()
-        updateJob?.cancel()
+    }
+
+    private suspend fun tickRunningRecords() {
+        val currentItems = runningRecords.value.orEmpty()
+        if (currentItems.any { it is LoaderViewData } || updateJob?.isActive == true) return
+        val displayedRunning = currentItems.filterIsInstance<RunningRecordViewData>()
+
+        val updates = withContext(Dispatchers.Default) {
+            val currentRunning = runningRecordInteractor.getAll()
+            val matchesDisplayed = currentRunning.size == displayedRunning.size &&
+                currentRunning.all { record ->
+                    displayedRunning.any { shown ->
+                        shown.id == record.id &&
+                            shown.timeStartedTimestamp == record.timeStarted &&
+                            shown.comment == record.comment
+                    }
+                }
+            if (!matchesDisplayed) return@withContext null
+            if (currentRunning.isEmpty()) return@withContext emptyList()
+
+            if (!cachedPrefsLoaded) {
+                cachedIsDarkTheme = prefsInteractor.getDarkMode()
+                cachedUseMilitaryTime = prefsInteractor.getUseMilitaryTimeFormat()
+                cachedDurationFormat = prefsInteractor.getDurationFormat()
+                cachedShowSeconds = prefsInteractor.getShowSeconds()
+                cachedPrefsLoaded = true
+            }
+
+            val recordTypes = cachedRecordTypes
+                ?: recordTypeInteractor.getAll().associateBy(RecordType::id).also { cachedRecordTypes = it }
+            val recordTags = cachedRecordTags
+                ?: recordTagInteractor.getAll().also { cachedRecordTags = it }
+            val goals = cachedGoals
+                ?: filterGoalsByDayOfWeekInteractor
+                    .execute(recordTypeGoalInteractor.getAllTypeGoals())
+                    .groupBy { it.idData.value }
+                    .also { cachedGoals = it }
+
+            currentRunning.mapNotNull { runningRecord ->
+                val type = recordTypes[runningRecord.id] ?: return@mapNotNull null
+                val data = getRunningRecordViewDataMediator.execute(
+                    type = type,
+                    tags = recordTags,
+                    goals = goals[runningRecord.id].orEmpty(),
+                    record = runningRecord,
+                    nowIconVisible = false,
+                    goalsVisible = true,
+                    totalDurationVisible = true,
+                    isDarkTheme = cachedIsDarkTheme,
+                    useMilitaryTime = cachedUseMilitaryTime,
+                    durationFormat = cachedDurationFormat,
+                    showSeconds = cachedShowSeconds,
+                )
+                UpdateRunningRecordsInteractor.Update(
+                    id = data.id,
+                    timer = data.timer,
+                    timerTotal = data.timerTotal,
+                    goalTimes = data.goalTimes.map { goalTime ->
+                        UpdateRunningRecordsInteractor.GoalTime(
+                            text = goalTime.text,
+                            state = when (goalTime.state) {
+                                GoalTimeViewData.Subtype.Goal ->
+                                    UpdateRunningRecordsInteractor.GoalState.Goal
+                                GoalTimeViewData.Subtype.Limit ->
+                                    UpdateRunningRecordsInteractor.GoalState.Limit
+                                GoalTimeViewData.Subtype.Hidden ->
+                                    UpdateRunningRecordsInteractor.GoalState.Hidden
+                            },
+                        )
+                    },
+                    additionalData = null,
+                    updateTotalDuration = true,
+                )
+            }
+        }
+        if (updates == null) {
+            updateRunningRecords()
+            return
+        }
+        updates.forEach { previewUpdate.set(it) }
     }
 
     companion object {
+        const val ARG_UNI_MODE = "uniMode"
         private const val TIMER_UPDATE_MS = 1000L
+        private const val DATA_CHANGE_DEBOUNCE_MS = 500L
         private const val COMPLETE_TYPE_ANIMATION_MS = 1000L
+        private const val LECTURE_TAG_NAME = "Vorlesung"
         private const val RETRO_MULTITASKING_HINT_TAG = "RETRO_MULTITASKING_HINT_TAG"
     }
 }

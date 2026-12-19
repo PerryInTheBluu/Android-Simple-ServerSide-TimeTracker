@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Todo Graph Demo v2</title>
+<style>
+:root {
+  --bg:#121212; --card:#1e1e1e; --card2:#232323; --text:#e0e0e0; --muted:#9a9a9a;
+  --green:#7bb661; --red:#c45a5a; --accent:#8ab661; --line:#2a2a2a; --chip:#2c2c2c;
+  --blue:#5a8fc4; --pink:#c44d7a; --band:#1a2a1a;
+}
+:root[data-theme="light"] {
+  --bg:#fff; --card:#fff; --card2:#f7f8fa; --text:#1a1a1a; --muted:#666;
+  --green:#4d8a35; --red:#b04343; --accent:#5d8a3d; --line:#e5e7eb; --chip:#f1f2f4;
+  --blue:#3d6f9e; --pink:#b04068; --band:#e8f5e0;
+}
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--text); font:14px/1.4 -apple-system,"Segoe UI",Roboto,sans-serif; }
+.topbar { display:flex; align-items:center; gap:10px; padding:12px 18px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+.topbar h1 { font-size:17px; margin:0; flex:1; }
+.viewToggle { display:flex; gap:4px; background:var(--card); padding:3px; border-radius:9px; border:1px solid var(--line); }
+.viewBtn { background:transparent; color:var(--muted); border:0; border-radius:7px; padding:6px 14px; font-size:13px; font-weight:600; cursor:pointer; }
+.viewBtn.active { background:var(--accent); color:#111; }
+.themeBtn { background:var(--card2); color:var(--text); border:1px solid var(--line); border-radius:8px; padding:6px 12px; cursor:pointer; font-size:13px; }
+.hint { font-size:11px; color:var(--muted); padding:0 18px 8px; }
+
+#graphView { display:none; overflow:auto; position:relative; }
+#graphView.active { display:block; }
+#canvas { position:relative; min-width:1600px; min-height:700px; padding:30px; }
+svg.edges { position:absolute; top:0; left:0; pointer-events:none; z-index:1; }
+svg.edges path { stroke:var(--muted); stroke-width:2; fill:none; }
+svg.edges path.done { stroke:var(--green); }
+svg.edges path.next { stroke:var(--accent); stroke-width:2.5; }
+.band { position:absolute; border:2px dashed var(--blue); border-radius:16px; background:var(--band); opacity:.5; z-index:0; }
+.band-label { position:absolute; top:-10px; left:14px; background:var(--bg); padding:0 8px; font-size:11px; color:var(--blue); font-weight:700; }
+.node { position:absolute; width:150px; min-height:64px; background:var(--card); border:2px solid var(--line); border-radius:12px; padding:10px 12px; z-index:2; cursor:pointer; }
+.node:hover { border-color:var(--accent); }
+.node .t { font-weight:600; font-size:13px; margin-bottom:4px; padding-right:18px; }
+.node .s { font-size:11px; color:var(--muted); }
+.node .kind { font-size:10px; padding:1px 6px; border-radius:8px; background:var(--chip); color:var(--muted); margin-left:4px; }
+.node.done { border-color:var(--green); opacity:.55; }
+.node.done .t { text-decoration:line-through; }
+.node.locked { opacity:.4; border-style:dashed; }
+.node .check { position:absolute; top:8px; right:8px; width:16px; height:16px; accent-color:var(--accent); cursor:pointer; }
+.node.next { border-color:var(--accent); box-shadow:0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent); }
+.node.start { border-left:4px solid var(--blue); }
+.node.single { border-left:4px solid var(--pink); }
+.node .edgeBtn { position:absolute; bottom:6px; right:6px; font-size:10px; background:var(--chip); color:var(--muted); border:0; border-radius:6px; padding:2px 6px; cursor:pointer; }
+
+#miniView { display:none; max-width:480px; margin:0 auto; padding:16px; }
+#miniView.active { display:block; }
+.miniCard { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px 14px; margin-bottom:12px; }
+.miniCard .row1 { display:flex; align-items:center; gap:8px; }
+.miniCard .t { font-weight:600; flex:1; }
+.miniCard .check { width:18px; height:18px; accent-color:var(--accent); }
+.miniBar { background:var(--chip); border-radius:6px; height:8px; margin-top:8px; overflow:hidden; }
+.miniBar > i { display:block; height:100%; background:var(--green); border-radius:6px; }
+.miniMeta { font-size:11px; color:var(--muted); margin-top:4px; }
+.soloChip { display:flex; align-items:center; gap:8px; background:var(--card); border:1px solid var(--line); border-radius:10px; padding:8px 12px; margin-bottom:8px; }
+.soloChip .t { flex:1; font-size:13px; font-weight:500; }
+.soloChip .check { width:16px; height:16px; accent-color:var(--accent); }
+h3.miniH { font-size:13px; color:var(--muted); margin:16px 0 8px; text-transform:uppercase; letter-spacing:.5px; }
+
+#tabletBar { display:none; padding:10px 18px; border-bottom:1px solid var(--line); }
+#tabletBar.show { display:block; }
+
+/* Kontextmenü zum Dependency-Setzen */
+#ctxMenu { display:none; position:fixed; z-index:99; background:var(--card); border:1px solid var(--line); border-radius:10px; padding:8px; box-shadow:0 6px 20px rgba(0,0,0,.4); }
+#ctxMenu .item { padding:6px 12px; cursor:pointer; border-radius:6px; font-size:13px; }
+#ctxMenu .item:hover { background:var(--card2); }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <h1>Todo Planer v2 — synchron, vertikal gestapelt, Start/Single als Zustand</h1>
+  <div class="viewToggle">
+    <button class="viewBtn active" id="btnGraph" onclick="setView('graph')">Flussdiagramm</button>
+    <button class="viewBtn" id="btnMini" onclick="setView('mini')">Minimiert (Handy)</button>
+  </div>
+  <button class="themeBtn" onclick="toggleTheme()">Theme</button>
+  <button class="themeBtn" onclick="toggleTablet()">Tablet-Modus</button>
+</div>
+<div class="hint">Klick auf „+dep" an einer Kachel, dann Ziel-Kachel klicken, um Abhängigkeit zu setzen (Pfeil Ziel → diese Kachel). Zustand „Start"/„Single" ergibt sich automatisch aus deps.</div>
+
+<div id="tabletBar">
+  <button class="viewBtn" style="background:var(--accent);color:#111;border-radius:8px;padding:8px 18px;font-weight:700" onclick="setView('graph')">⤢ Todo-Planer maximieren</button>
+</div>
+
+<div id="graphView" class="active">
+  <div id="canvas">
+    <svg class="edges" id="edgeSvg" width="1600" height="700"></svg>
+  </div>
+</div>
+
+<div id="miniView">
+  <h3 class="miniH">Nächste offene pro Band</h3>
+  <div id="miniNext"></div>
+  <h3 class="miniH">Single Todos (keine Abhängigkeiten)</h3>
+  <div id="miniSolo"></div>
+</div>
+
+<div id="ctxMenu"></div>
+
+<script>
+// ===== Demo-Daten v2 =====
+// deps: array of node ids this node depends on. Empty deps = Start-Todo.
+// Single = no deps AND no other node depends on it.
+let nodes = [
+  { id:'vl1',  t:'Thermo VL 1',   band:'Vorlesung', x:20,  y:40,  done:false, deps:[] },
+  { id:'vl2',  t:'Thermo VL 2',   band:'Vorlesung', x:20,  y:140, done:false, deps:[] },   // Start mitten im Graph möglich
+  { id:'f1',   t:'Foliensatz 1',  band:'Folien',    x:240, y:40,  done:true,  deps:['vl1'] },
+  { id:'f2',   t:'Foliensatz 2',  band:'Folien',    x:240, y:140, done:true,  deps:['vl1'] },   // vertikal gestapelt unter f1
+  { id:'u1',   t:'Übung 1',       band:'Übungen',   x:460, y:40,  done:true,  deps:['f1'] },
+  { id:'u2',   t:'Übung 2',       band:'Übungen',   x:460, y:140, done:true,  deps:['f2'] },
+  { id:'u3',   t:'Übung 3',       band:'Übungen',   x:680, y:90,  done:false, deps:['f1','f2'] }, // zwei Deps -> Pfeile von beiden
+  { id:'u4',   t:'Übung 4',       band:'Übungen',   x:900, y:40,  done:false, deps:['u3'] },
+  { id:'u5',   t:'Übung 5',       band:'Übungen',   x:900, y:140, done:false, deps:['u3'] },  // vertikal gestapelt: u4/u5 hängen beide von u3 ab
+  { id:'kl',   t:'Klausur Thermo',band:'Klausur',   x:1120,y:90,  done:false, deps:['u4','u5'] },
+  { id:'s1',   t:'Thesis-Recherche', band:null,     x:1120,y:300, done:false, deps:[] },   // Single (niemand hängt dran)
+  { id:'s2',   t:'Sport 2x/Woche',   band:null,     x:1120,y:380, done:true,  deps:[] },
+];
+
+const CW=150, CH=64;
+const $ = id => document.getElementById(id);
+
+const dependents = id => nodes.filter(n => (n.deps||[]).includes(id));
+const kindOf = n => {
+  const hasDeps = (n.deps||[]).length > 0;
+  const hasDepsOnIt = dependents(n.id).length > 0;
+  if (!hasDeps && !hasDepsOnIt) return 'single';
+  if (!hasDeps) return 'start';
+  return 'graph';
+};
+const isUnlocked = n => (n.deps||[]).every(d => nodes.find(x=>x.id===d)?.done);
+const nextOpen = n => !n.done && isUnlocked(n);
+
+function renderGraph() {
+  const canvas = $('canvas');
+  canvas.querySelectorAll('.node,.band').forEach(e=>e.remove());
+  const svg = $('edgeSvg');
+  svg.querySelectorAll('path').forEach(e=>e.remove());
+
+  // Bänder gruppiert nach band-name; Höhe wächst mit vertikaler Stapelung
+  const bands = {};
+  nodes.filter(n=>n.band).forEach(n=>{ (bands[n.band] ||= []).push(n); });
+  Object.entries(bands).forEach(([name, arr])=>{
+    const xs=arr.map(n=>n.x), ys=arr.map(n=>n.y);
+    const minX=Math.min(...xs)-14, maxX=Math.max(...xs)+CW+14;
+    const minY=Math.min(...ys)-14, maxY=Math.max(...ys)+CH+14;
+    const b=document.createElement('div');
+    b.className='band';
+    b.style.cssText=`left:${minX}px;top:${minY}px;width:${maxX-minX}px;height:${maxY-minY}px`;
+    b.innerHTML=`<span class="band-label">${name}</span>`;
+    canvas.appendChild(b);
+  });
+
+  // Nodes
+  nodes.forEach(n=>{
+    const el=document.createElement('div');
+    const k=kindOf(n);
+    el.className='node '+k+(n.done?' done':'')+(!isUnlocked(n)?' locked':'')+(nextOpen(n)?' next':'');
+    el.style.cssText=`left:${n.x}px;top:${n.y}px`;
+    el.innerHTML=`<input type="checkbox" class="check" ${n.done?'checked':''} onchange="toggleNode('${n.id}')">
+      <div class="t">${n.t}<span class="kind">${k}</span></div>
+      <div class="s">${n.done?'erledigt':(!isUnlocked(n)?'wartet auf Deps':'offen')}</div>
+      <button class="edgeBtn" onclick="startDep('${n.id}',event)">+dep</button>`;
+    canvas.appendChild(el);
+  });
+
+  // Edges: Pfeil von dep → node
+  nodes.forEach(n=>{
+    (n.deps||[]).forEach(d=>{
+      const a=nodes.find(x=>x.id===d); if(!a) return;
+      const x1=a.x+CW, y1=a.y+CH/2, x2=n.x, y2=n.y+CH/2;
+      const mx=(x1+x2)/2;
+      const p=document.createElementNS('http://www.w3.org/2000/svg','path');
+      p.setAttribute('d',`M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2-4},${y2}`);
+      if (a.done && n.done) p.setAttribute('class','done');
+      else if (nextOpen(n)) p.setAttribute('class','next');
+      // Pfeilspitze
+      const marker=document.createElementNS('http://www.w3.org/2000/svg','marker');
+      marker.setAttribute('id','arr'+d+n.id); marker.setAttribute('markerWidth','8'); marker.setAttribute('markerHeight','8');
+      marker.setAttribute('refX','6'); marker.setAttribute('refY','3'); marker.setAttribute('orient','auto');
+      marker.innerHTML=`<path d="M0,0 L6,3 L0,6 Z" fill="${a.done&&n.done?'#7bb661':'#9a9a9a'}"/>`;
+      svg.appendChild(marker);
+      p.setAttribute('marker-end',`url(#arr${d}${n.id})`);
+      svg.appendChild(p);
+    });
+  });
+}
+
+function renderMini() {
+  // Pro Band: das am linkesten (kleinstes x) unerledigte, freigeschaltete Todo
+  const bands={};
+  nodes.filter(n=>n.band).forEach(n=>{(bands[n.band] ||= []).push(n);});
+  const nextEl=$('miniNext'); nextEl.innerHTML='';
+  Object.entries(bands).forEach(([name,arr])=>{
+    const open=arr.filter(n=>!n.done && isUnlocked(n)).sort((a,b)=>a.x-b.x);
+    const firstOpen=open[0]; if(!firstOpen) return;
+    const done=arr.filter(n=>n.done).length;
+    const pct=Math.round(done/arr.length*100);
+    const c=document.createElement('div');
+    c.className='miniCard';
+    c.innerHTML=`<div class="row1"><input type="checkbox" class="check" onchange="toggleNode('${firstOpen.id}')"><span class="t">${name}: ${firstOpen.t}</span></div>
+      <div class="miniBar"><i style="width:${pct}%"></i></div><div class="miniMeta">${done}/${arr.length} erledigt · linkestes offenes</div>`;
+    nextEl.appendChild(c);
+  });
+  // Singles
+  const singles=nodes.filter(n=>kindOf(n)==='single' && !n.done);
+  const soloEl=$('miniSolo'); soloEl.innerHTML='';
+  singles.forEach(n=>{
+    const c=document.createElement('div');
+    c.className='soloChip';
+    c.innerHTML=`<input type="checkbox" class="check" onchange="toggleNode('${n.id}')"><span class="t">${n.t}</span>`;
+    soloEl.appendChild(c);
+  });
+}
+
+function toggleNode(id){ const n=nodes.find(x=>x.id===id); if(n) n.done=!n.done; renderGraph(); renderMini(); }
+
+// Dependency per Klick setzen: +dep an Ziel, dann Quelle klicken
+let pendingDep=null;
+function startDep(id,ev){ ev.stopPropagation(); pendingDep=id; showCtx(ev.clientX,ev.clientY); }
+function showCtx(x,y){
+  const m=$('ctxMenu'); m.innerHTML='Abhängig von:<br>';
+  nodes.filter(n=>n.id!==pendingDep).forEach(n=>{
+    const d=document.createElement('div'); d.className='item'; d.textContent=n.t;
+    d.onclick=()=>{ const t=nodes.find(z=>z.id===pendingDep); if(!t.deps.includes(n.id)) t.deps.push(n.id); m.style.display='none'; pendingDep=null; renderGraph(); renderMini(); };
+    m.appendChild(d);
+  });
+  m.style.display='block'; m.style.left=x+'px'; m.style.top=y+'px';
+}
+document.addEventListener('click',()=>{ $('ctxMenu').style.display='none'; });
+
+function setView(v){
+  $('graphView').classList.toggle('active',v==='graph');
+  $('miniView').classList.toggle('active',v==='mini');
+  $('btnGraph').classList.toggle('active',v==='graph');
+  $('btnMini').classList.toggle('active',v==='mini');
+}
+function toggleTheme(){ const r=document.documentElement; r.dataset.theme=r.dataset.theme==='light'?'':'light'; }
+function toggleTablet(){ $('tabletBar').classList.toggle('show'); setView('mini'); }
+
+renderGraph(); renderMini();
+</script>
+</body>
+</html>

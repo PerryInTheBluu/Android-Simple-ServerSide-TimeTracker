@@ -18,6 +18,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.concurrent.CancellationException
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -28,6 +29,10 @@ class WearMessenger @Inject constructor(
 
     private val tag: String = WearMessenger::class.java.name
     private var listener: (suspend () -> Unit)? = null
+
+    private companion object {
+        const val AWAIT_TIMEOUT_SECONDS = 10L
+    }
 
     suspend fun send(
         capability: String,
@@ -88,7 +93,7 @@ class WearMessenger @Inject constructor(
         // Find all nodes which support the time tracking message
         Log.d(tag, "Searching for nodes with ${context.packageName} installed")
         val nodeClient = Wearable.getNodeClient(context)
-        val connectedNodes = Tasks.await(nodeClient.connectedNodes)
+        val connectedNodes = Tasks.await(nodeClient.connectedNodes, AWAIT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         connectedNodes.forEach {
             Log.d(tag, "Connected to ${it.displayName} (id: ${it.id}) (nearby: ${it.isNearby})")
         }
@@ -96,6 +101,8 @@ class WearMessenger @Inject constructor(
         val capabilityInfo: CapabilityInfo = Tasks.await(
             Wearable.getCapabilityClient(context)
                 .getCapability(capability, CapabilityClient.FILTER_REACHABLE),
+            AWAIT_TIMEOUT_SECONDS,
+            TimeUnit.SECONDS,
         )
 
         // Choose the best node (the closest one connected to the watch)

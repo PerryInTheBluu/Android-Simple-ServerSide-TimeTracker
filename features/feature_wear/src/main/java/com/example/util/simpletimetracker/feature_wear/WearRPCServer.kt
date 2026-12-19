@@ -23,6 +23,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import timber.log.Timber
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 
 // Application side.
@@ -64,7 +65,7 @@ class WearRPCServer @Inject constructor(
             Timber.d("Searching for nodes with ${context.packageName} installed")
             val nodesList = Wearable.getNodeClient(context)
                 .connectedNodes
-                .let { Tasks.await(it) }
+                .let { Tasks.await(it, AWAIT_TIMEOUT_SECONDS, TimeUnit.SECONDS) }
 
             nodesList.forEach {
                 Timber.d("Connected to ${it.displayName} (id: ${it.id}) (nearby: ${it.isNearby})")
@@ -143,6 +144,10 @@ class WearRPCServer @Inject constructor(
     private suspend fun onOpenPhoneApp(): ByteArray? {
         repo.openPhoneApp()
         return null
+    }
+
+    private companion object {
+        const val AWAIT_TIMEOUT_SECONDS = 10L
     }
 
     private fun <T> mapToBytes(data: T): ByteArray {

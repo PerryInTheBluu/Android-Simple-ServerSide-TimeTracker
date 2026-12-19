@@ -8,10 +8,17 @@ import androidx.emoji2.bundled.BundledEmojiCompatConfig
 import androidx.emoji2.text.EmojiCompat
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
+import com.example.util.simpletimetracker.data_sync.keystore.SyncCredentialStore
+import com.example.util.simpletimetracker.data_sync.work.SyncOnDataChangeInteractor
 import com.example.util.simpletimetracker.data_sync.work.SyncScheduler
+import com.example.util.simpletimetracker.domain.audio.interactor.StudyAudioAttenuationInteractor
 import dagger.hilt.android.HiltAndroidApp
 import timber.log.Timber
 import timber.log.Timber.DebugTree
+import java.util.Calendar
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @HiltAndroidApp
@@ -22,6 +29,15 @@ class TimeTrackerApp : Application(), Configuration.Provider {
 
     @Inject
     lateinit var syncScheduler: SyncScheduler
+
+    @Inject
+    lateinit var syncOnDataChangeInteractor: SyncOnDataChangeInteractor
+
+    @Inject
+    lateinit var syncCredentialStore: SyncCredentialStore
+
+    @Inject
+    lateinit var studyAudioAttenuationInteractor: StudyAudioAttenuationInteractor
 
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder()
@@ -35,6 +51,7 @@ class TimeTrackerApp : Application(), Configuration.Provider {
         initLibraries()
         initStrictMode()
         initSync()
+        studyAudioAttenuationInteractor.startMonitoring()
     }
 
     private fun initLanguage() {
@@ -59,6 +76,22 @@ class TimeTrackerApp : Application(), Configuration.Provider {
 
     private fun initSync() {
         syncScheduler.schedulePeriodicSync()
+        syncOnDataChangeInteractor.subscribe()
+        warmUpTimezoneDatabase()
+    }
+
+    /**
+     * The timezone database is lazily mmapped on first use; if that happens
+     * on the main thread (for example through PrefsRepoImpl first day of
+     * week default) StrictMode kills debug builds. Load it here on a
+     * background thread instead.
+     */
+    private fun warmUpTimezoneDatabase() {
+        CoroutineScope(Dispatchers.IO).launch {
+            Calendar.getInstance().firstDayOfWeek
+            // Pre-warm EncryptedSharedPreferences / Android Keystore off the main thread.
+            runCatching { syncCredentialStore.isConfigured }
+        }
     }
 
     private fun initStrictMode() {
@@ -67,7 +100,6 @@ class TimeTrackerApp : Application(), Configuration.Provider {
                 StrictMode.ThreadPolicy.Builder()
                     .detectAll()
                     .penaltyLog()
-                    .penaltyDialog()
                     .build(),
             )
             StrictMode.setVmPolicy(
