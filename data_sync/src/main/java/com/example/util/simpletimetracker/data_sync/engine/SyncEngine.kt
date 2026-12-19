@@ -544,17 +544,17 @@ class SyncEngine @Inject constructor(
         val recordCandidates = records
             .filter { (it.timeEnded - it.timeStarted) >= MIN_RECORD_DURATION_MILLIS }
             .mapNotNull { record ->
-            val syncId = mappings.syncIdOf(ENTITY_TIME_ENTRY, record.id)
-            val typeSyncId = mappings.existingSyncId(ENTITY_ACTIVITY, record.typeId)
-                ?: return@mapNotNull null.also {
-                    Timber.w("Record %s references unknown activity %s", record.id, record.typeId)
-                }
-            SyncDeltaCalculator.Candidate(
-                entityType = ENTITY_TIME_ENTRY,
-                entityId = syncId,
-                payload = record.toPayloadContent(syncId, typeSyncId, tagsPayload(record.tags, mappings)),
-            )
-        }
+                val syncId = mappings.syncIdOf(ENTITY_TIME_ENTRY, record.id)
+                val typeSyncId = mappings.existingSyncId(ENTITY_ACTIVITY, record.typeId)
+                    ?: return@mapNotNull null.also {
+                        Timber.w("Record %s references unknown activity %s", record.id, record.typeId)
+                    }
+                SyncDeltaCalculator.Candidate(
+                    entityType = ENTITY_TIME_ENTRY,
+                    entityId = syncId,
+                    payload = record.toPayloadContent(syncId, typeSyncId, tagsPayload(record.tags, mappings)),
+                )
+            }
         val runningCandidates = runningRecordRepo.getAll().mapNotNull { running ->
             val typeSyncId = mappings.existingSyncId(ENTITY_ACTIVITY, running.id)
                 ?: return@mapNotNull null.also {
@@ -2150,8 +2150,12 @@ class SyncEngine @Inject constructor(
                     val serverStart = parseEpochMilli(entry.started_at)
                     if (serverStart == null || (localRunning != null && Math.abs(serverStart - localRunning.timeStarted) < 5000L)) {
                         actId
-                    } else null
-                } else null
+                    } else {
+                        null
+                    }
+                } else {
+                    null
+                }
             }
             if (targetTypeId != null) {
                 if (runningRecordRepo.has(targetTypeId)) {
@@ -2191,9 +2195,11 @@ class SyncEngine @Inject constructor(
                 val parsedTags = decodeTags(entry.tags)
                 val localTags = localizeTags(parsedTags, mappings)
                 if (existingLocal != null &&
-                    (abs(existingLocal.timeStarted - timeStarted) > 1_000L ||
-                        existingLocal.comment != entry.comment ||
-                        existingLocal.tags != localTags)
+                    (
+                        abs(existingLocal.timeStarted - timeStarted) > 1_000L ||
+                            existingLocal.comment != entry.comment ||
+                            existingLocal.tags != localTags
+                        )
                 ) {
                     removeRunningRecordMediator.remove(typeId = localTypeId)
                     addRunningRecordMediator.addAfterChange(
@@ -2246,9 +2252,11 @@ class SyncEngine @Inject constructor(
         }
         val existingSameType = runningRecordRepo.get(typeLocalId)
         if (existingSameType != null &&
-            (abs(existingSameType.timeStarted - timeStarted) > 1_000L ||
-                existingSameType.comment != entry.comment ||
-                existingSameType.tags != localTags)
+            (
+                abs(existingSameType.timeStarted - timeStarted) > 1_000L ||
+                    existingSameType.comment != entry.comment ||
+                    existingSameType.tags != localTags
+                )
         ) {
             stopStaleLocalRunningTimer(typeLocalId, mappings)
         }
