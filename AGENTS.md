@@ -39,11 +39,22 @@ git worktree add /tmp/wt-<thema> feat/<thema>
 4. **Coordinator merged am Ende** — ein einzelner Durchgang merged alle Branches in `dev`
 5. **Klare Ownership** — jeder Agent owns genau ein Thema/Verzeichnis
 
-### Aufräumen nach Merge
+### Branch-Zustandsprüfung vor Arbeitsbeginn (Subagents)
+
+Vor jeder Arbeitsaufnahme prüft der Agent Branch **und** Worktree:
+
+- **Fehlt Branch/Worktree:** Feature-Branch von aktuellem `dev` anlegen und Worktree nach obigem Setup anlegen, dann arbeiten.
+- **Branch + Worktree vorhanden und aktuell** (keine neuen Commits in `dev` seit Branch-Erstellung): ausschließlich in diesem Worktree arbeiten, committen und Branch pushen. Nicht selbst in `dev` mergen.
+- **Branch veraltet** (`dev` hat seit Branch-Erstellung neue Commits): nicht eigenmächtig rebasen — kurz beim Coordinator/User nachfragen, was zu tun ist. Ausnahme: offensichtliche, triviale Fälle (z. B. reine Doku-/Config-Updates ohne fachlichen Konflikt).
+
+### Aufräumen nach Merge (Coordinator-Pflicht)
+
+Der Coordinator (Haupt-Agent) integriert nach Abschluss: Feature-Branch in `dev` mergen, dann Branch und Worktree entfernen, damit der naechste Agent sauber anfangen kann:
 
 ```bash
 git worktree remove /tmp/wt-<thema>
 git branch -d feat/<thema>
+git push origin --delete feat/<thema>   # remote nur nach Freigabe
 ```
 
 Beispiel-Themen:
