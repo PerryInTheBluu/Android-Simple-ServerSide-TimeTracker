@@ -41,7 +41,9 @@ data class CalendarSubscription(
                         enabled = parts[4].toBooleanStrictOrNull() ?: true,
                         lastFetched = parts[5].toLongOrNull() ?: 0L,
                     )
-                } else null
+                } else {
+                    null
+                }
             }
         }
     }

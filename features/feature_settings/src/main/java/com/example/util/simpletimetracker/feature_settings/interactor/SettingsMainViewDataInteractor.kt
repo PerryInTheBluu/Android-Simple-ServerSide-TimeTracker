@@ -95,7 +95,9 @@ class SettingsMainViewDataInteractor @Inject constructor(
         val subscriptionSubtitle = if (activeSub != null) {
             val lastSyncedText = if (activeSub.lastFetched > 0L) {
                 timeMapper.formatDateTime(activeSub.lastFetched, prefsInteractor.getUseMilitaryTimeFormat(), false)
-            } else ""
+            } else {
+                ""
+            }
             if (lastSyncedText.isNotEmpty()) {
                 "${activeSub.name} ($lastSyncedText)"
             } else {

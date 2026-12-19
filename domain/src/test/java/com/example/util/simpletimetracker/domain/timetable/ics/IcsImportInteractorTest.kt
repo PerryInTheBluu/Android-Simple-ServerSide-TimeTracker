@@ -224,9 +224,16 @@ class IcsImportInteractorTest {
             events.add(event.copy(id = id))
             return id
         }
-        override suspend fun removeEvent(id: Long) { events.removeAll { it.id == id } }
-        override suspend fun clearEvents() { events.clear() }
-        override suspend fun clearAll() { events.clear(); overrides.clear() }
+        override suspend fun removeEvent(id: Long) {
+            events.removeAll { it.id == id }
+        }
+        override suspend fun clearEvents() {
+            events.clear()
+        }
+        override suspend fun clearAll() {
+            events.clear()
+            overrides.clear()
+        }
         override suspend fun getOverrides(date: String): List<TimetableEventOverride> = overrides.filter { it.date == date }
         override suspend fun getAllOverrides(): List<TimetableEventOverride> = overrides
         override suspend fun addOverride(override: TimetableEventOverride): Long {
@@ -234,7 +241,9 @@ class IcsImportInteractorTest {
             overrides.add(override.copy(id = id))
             return id
         }
-        override suspend fun removeOverride(id: Long) { overrides.removeAll { it.id == id } }
+        override suspend fun removeOverride(id: Long) {
+            overrides.removeAll { it.id == id }
+        }
         override suspend fun getDays(): List<TimetableDay> = emptyList()
         override suspend fun addDay(day: TimetableDay): Long = 1L
         override suspend fun removeDay(id: Long) {}
@@ -250,11 +259,18 @@ class IcsImportInteractorTest {
         override suspend fun getAll(): List<RecordType> = types
         override suspend fun get(id: Long): RecordType? = types.find { it.id == id }
         override suspend fun get(name: String): List<RecordType> = types.filter { it.name == name }
-        override suspend fun add(recordType: RecordType): Long { types.add(recordType); return recordType.id }
+        override suspend fun add(recordType: RecordType): Long {
+            types.add(recordType)
+            return recordType.id
+        }
         override suspend fun archive(id: Long) {}
         override suspend fun restore(id: Long) {}
-        override suspend fun remove(id: Long) { types.removeAll { it.id == id } }
-        override suspend fun clear() { types.clear() }
+        override suspend fun remove(id: Long) {
+            types.removeAll { it.id == id }
+        }
+        override suspend fun clear() {
+            types.clear()
+        }
     }
 
     private class FakeCategoryRepo : CategoryRepo {
@@ -262,9 +278,16 @@ class IcsImportInteractorTest {
         override suspend fun getAll(): List<Category> = categories
         override suspend fun get(id: Long): Category? = categories.find { it.id == id }
         override suspend fun get(name: String): List<Category> = categories.filter { it.name == name }
-        override suspend fun add(category: Category): Long { categories.add(category); return category.id }
-        override suspend fun remove(id: Long) { categories.removeAll { it.id == id } }
-        override suspend fun clear() { categories.clear() }
+        override suspend fun add(category: Category): Long {
+            categories.add(category)
+            return category.id
+        }
+        override suspend fun remove(id: Long) {
+            categories.removeAll { it.id == id }
+        }
+        override suspend fun clear() {
+            categories.clear()
+        }
     }
 
     private class FakeRecordTypeCategoryRepo : RecordTypeCategoryRepo {
@@ -272,14 +295,22 @@ class IcsImportInteractorTest {
         override suspend fun getAll(): List<RecordTypeCategory> = links
         override suspend fun getCategoryIdsByType(typeId: Long): Set<Long> = links.filter { it.recordTypeId == typeId }.map { it.categoryId }.toSet()
         override suspend fun getTypeIdsByCategory(categoryId: Long): Set<Long> = links.filter { it.categoryId == categoryId }.map { it.recordTypeId }.toSet()
-        override suspend fun add(recordTypeCategory: RecordTypeCategory) { links.add(recordTypeCategory) }
+        override suspend fun add(recordTypeCategory: RecordTypeCategory) {
+            links.add(recordTypeCategory)
+        }
         override suspend fun addCategories(typeId: Long, categoryIds: List<Long>) {}
         override suspend fun removeCategories(typeId: Long, categoryIds: List<Long>) {}
         override suspend fun addTypes(categoryId: Long, typeIds: List<Long>) {}
         override suspend fun removeTypes(categoryId: Long, typeIds: List<Long>) {}
-        override suspend fun removeAll(categoryId: Long) { links.removeAll { it.categoryId == categoryId } }
-        override suspend fun removeAllByType(typeId: Long) { links.removeAll { it.recordTypeId == typeId } }
-        override suspend fun clear() { links.clear() }
+        override suspend fun removeAll(categoryId: Long) {
+            links.removeAll { it.categoryId == categoryId }
+        }
+        override suspend fun removeAllByType(typeId: Long) {
+            links.removeAll { it.recordTypeId == typeId }
+        }
+        override suspend fun clear() {
+            links.clear()
+        }
     }
 
     private class FakeTimetableIcsRepo : TimetableIcsRepo {

@@ -59,13 +59,34 @@ class AppConfigSyncMapperTest {
         val prefs = mock<SharedPreferences>()
         val editor = mock<SharedPreferences.Editor>()
 
-        doAnswer { inv -> data[inv.getArgument(0)] = inv.getArgument<Boolean>(1); editor }.`when`(editor).putBoolean(any(), any())
-        doAnswer { inv -> data[inv.getArgument(0)] = inv.getArgument<Int>(1); editor }.`when`(editor).putInt(any(), any())
-        doAnswer { inv -> data[inv.getArgument(0)] = inv.getArgument<Long>(1); editor }.`when`(editor).putLong(any(), any())
-        doAnswer { inv -> data[inv.getArgument(0)] = inv.getArgument<String>(1); editor }.`when`(editor).putString(any(), any())
-        doAnswer { inv -> data[inv.getArgument(0)] = inv.getArgument<Set<String>>(1); editor }.`when`(editor).putStringSet(any(), any())
-        doAnswer { inv -> data.remove(inv.getArgument(0)); editor }.`when`(editor).remove(any())
-        doAnswer { data.clear(); editor }.`when`(editor).clear()
+        doAnswer { inv ->
+            data[inv.getArgument(0)] = inv.getArgument<Boolean>(1)
+            editor
+        }.`when`(editor).putBoolean(any(), any())
+        doAnswer { inv ->
+            data[inv.getArgument(0)] = inv.getArgument<Int>(1)
+            editor
+        }.`when`(editor).putInt(any(), any())
+        doAnswer { inv ->
+            data[inv.getArgument(0)] = inv.getArgument<Long>(1)
+            editor
+        }.`when`(editor).putLong(any(), any())
+        doAnswer { inv ->
+            data[inv.getArgument(0)] = inv.getArgument<String>(1)
+            editor
+        }.`when`(editor).putString(any(), any())
+        doAnswer { inv ->
+            data[inv.getArgument(0)] = inv.getArgument<Set<String>>(1)
+            editor
+        }.`when`(editor).putStringSet(any(), any())
+        doAnswer { inv ->
+            data.remove(inv.getArgument(0))
+            editor
+        }.`when`(editor).remove(any())
+        doAnswer {
+            data.clear()
+            editor
+        }.`when`(editor).clear()
         doAnswer { }.`when`(editor).apply()
         doAnswer { true }.`when`(editor).commit()
 
@@ -394,13 +415,19 @@ class AppConfigSyncMapperTest {
     private fun fakeGoalRepo(store: MutableList<RecordTypeGoal>) = mock<RecordTypeGoalRepo> {
         onBlocking { getAll() }.thenAnswer { store.toList() }
         onBlocking { clear() }.thenAnswer { store.clear() }
-        onBlocking { add(any()) }.thenAnswer { inv -> store.add(inv.getArgument(0)); 1L }
+        onBlocking { add(any()) }.thenAnswer { inv ->
+            store.add(inv.getArgument(0))
+            1L
+        }
     }
 
     private fun fakeReminderRepo(store: MutableList<ScheduledReminder>) = mock<ScheduledReminderRepo> {
         onBlocking { getAll() }.thenAnswer { store.toList() }
         onBlocking { clear() }.thenAnswer { store.clear() }
-        onBlocking { add(any()) }.thenAnswer { inv -> store.add(inv.getArgument(0)); 1L }
+        onBlocking { add(any()) }.thenAnswer { inv ->
+            store.add(inv.getArgument(0))
+            1L
+        }
     }
 
     private fun fakeOverrideRepo(store: MutableList<ActivityReminderOverride>) = mock<ActivityReminderOverrideRepo> {
@@ -412,13 +439,19 @@ class AppConfigSyncMapperTest {
     private fun fakeComplexRuleRepo(store: MutableList<ComplexRule>) = mock<ComplexRuleRepo> {
         onBlocking { getAll() }.thenAnswer { store.toList() }
         onBlocking { clear() }.thenAnswer { store.clear() }
-        onBlocking { add(any()) }.thenAnswer { inv -> store.add(inv.getArgument(0)); 1L }
+        onBlocking { add(any()) }.thenAnswer { inv ->
+            store.add(inv.getArgument(0))
+            1L
+        }
     }
 
     private fun fakeFilterRepo(store: MutableList<ActivityFilter>) = mock<ActivityFilterRepo> {
         onBlocking { getAll() }.thenAnswer { store.toList() }
         onBlocking { clear() }.thenAnswer { store.clear() }
-        onBlocking { add(any()) }.thenAnswer { inv -> store.add(inv.getArgument(0)); 1L }
+        onBlocking { add(any()) }.thenAnswer { inv ->
+            store.add(inv.getArgument(0))
+            1L
+        }
     }
 
     private fun fakeSuggestionRepo(store: MutableList<ActivitySuggestion>) = mock<ActivitySuggestionRepo> {
@@ -442,13 +475,19 @@ class AppConfigSyncMapperTest {
     private fun fakeFavColorRepo(store: MutableList<FavouriteColor>) = mock<FavouriteColorRepo> {
         onBlocking { getAll() }.thenAnswer { store.toList() }
         onBlocking { clear() }.thenAnswer { store.clear() }
-        onBlocking { add(any()) }.thenAnswer { inv -> store.add(inv.getArgument(0)); 1L }
+        onBlocking { add(any()) }.thenAnswer { inv ->
+            store.add(inv.getArgument(0))
+            1L
+        }
     }
 
     private fun fakeFavIconRepo(store: MutableList<FavouriteIcon>) = mock<FavouriteIconRepo> {
         onBlocking { getAll() }.thenAnswer { store.toList() }
         onBlocking { clear() }.thenAnswer { store.clear() }
-        onBlocking { add(any()) }.thenAnswer { inv -> store.add(inv.getArgument(0)); 1L }
+        onBlocking { add(any()) }.thenAnswer { inv ->
+            store.add(inv.getArgument(0))
+            1L
+        }
     }
 
     private fun fakeFavCommentRepo(store: MutableList<FavouriteComment>) = mock<FavouriteCommentRepo> {
