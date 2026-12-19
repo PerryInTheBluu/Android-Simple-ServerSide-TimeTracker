@@ -7,6 +7,7 @@ import { buildDemoTodos, baseDemoTodos } from './features/todoFlow/demoScenario'
 import type { TodoItem } from './features/todoFlow/types';
 import { useTheme, setTheme } from './features/todoFlow/theme';
 import { loadTodos, saveTodos } from './features/todoFlow/persistence';
+import { buildVersionLine, copyVersionLine, setVersionLinePref, useVersionLinePref, type StandInfo } from './features/todoFlow/versionLine';
 
 function readHashSeed(): number | null {
   const m = /seed=(\d+)/.exec(window.location.hash);
@@ -54,6 +55,27 @@ export default function App() {
   const graphControlsRef = useRef<{ undo: () => void; redo: () => void } | null>(null);
   const [historyState, setHistoryState] = useState({ canUndo: false, canRedo: false });
   const theme = useTheme();
+  // Coordinator-Präferenz: kopierbare Versionszeile (globale Präferenz,
+  // persistiert unter todo-flow:version-line, Default an).
+  const versionLineOn = useVersionLinePref();
+  const [stand, setStand] = useState<StandInfo | null>(null);
+  const [versionCopied, setVersionCopied] = useState(false);
+  // Stand-Endpoint nur auf vite dev/preview verfuegbar (wie Stand-Badge im Graph).
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/__stand.json')
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+      .then((d) => { if (!cancelled) setStand(d); })
+      .catch(() => { /* static-server: kein Stand-Endpoint */ });
+    return () => { cancelled = true; };
+  }, []);
+  const versionLine = buildVersionLine(stand);
+  const onCopyVersionLine = async () => {
+    if (await copyVersionLine(versionLine)) {
+      setVersionCopied(true);
+      setTimeout(() => setVersionCopied(false), 1500);
+    }
+  };
   // Tags einer Notiz setzen (Band-Zugehörigkeit ergibt sich aus den deps).
   const setTags = (todoId: string, tags: string[]) => {
     setTodos((ts) => ts.map((t) => (t.id === todoId ? { ...t, tags } : t)));
@@ -147,8 +169,25 @@ export default function App() {
         <div className="app-header-title">
           <h1>Todo Flow — Flowchart-Logik</h1>
           <p>Kette A→B→C, Verzweigung A→D, isoliert: E</p>
+          {versionLineOn && (
+            <button
+              className="version-line"
+              onClick={onCopyVersionLine}
+              title="Versionszeile kopieren — globale Präferenz todo-flow:version-line"
+            >
+              {versionCopied ? 'kopiert!' : versionLine}
+            </button>
+          )}
         </div>
         <div className="app-header-actions">
+          <button
+            className="icon-btn"
+            onClick={() => setVersionLinePref(!versionLineOn)}
+            title="Globale Präferenz: kopierbare Versionszeile ein/aus"
+            aria-label="Versionszeile umschalten"
+          >
+            {versionLineOn ? 'V an' : 'V aus'}
+          </button>
           <button
             className="icon-btn"
             onClick={() => graphControlsRef.current?.undo()}

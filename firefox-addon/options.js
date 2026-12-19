@@ -266,6 +266,23 @@ async function loadVersionFooter() {
   } catch {}
   const baseLabel = manifestVer ? `Add-on v${manifestVer}` : "Add-on";
   footer.textContent = baseLabel;
+  // Globale Präferenz (Coordinator): Versionszeile klick-zum-Kopieren —
+  // wie im Popup (popup.js loadVersionFooter).
+  footer.title = "Klicken zum Kopieren";
+  footer.style.cursor = "pointer";
+  footer.onclick = async () => {
+    const text = footer.textContent;
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+    }
+  };
   try {
     const res = await fetch(`${state.serverUrl}/dashboard-meta.json`, { cache: "no-store" });
     if (!res.ok) return;

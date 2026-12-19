@@ -6683,6 +6683,22 @@ try {
 (async function loadDashboardVersionFooter() {
   const elFooter = $("dashboardVersionFooter");
   if (!elFooter || typeof fetch !== "function") return;
+  // Globale Präferenz (Coordinator): Versionszeile klick-zum-Kopieren.
+  elFooter.title = "Klicken zum Kopieren";
+  elFooter.style.cursor = "pointer";
+  elFooter.onclick = async () => {
+    const text = elFooter.textContent;
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+    }
+  };
   try {
     const res = await fetch("./dashboard-meta.json", { cache: "no-store" });
     if (res.ok) {
