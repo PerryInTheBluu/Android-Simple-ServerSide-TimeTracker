@@ -236,7 +236,7 @@ class RunningRecordsViewDataInteractor @Inject constructor(
                             isDarkTheme = isDarkTheme,
                         ).let(::add)
                     }
-                    if (showPomodoroButton && !uniMode) {
+                    if (showPomodoroButton) {
                         recordTypeViewDataMapper.mapToPomodoroItem(
                             numberOfCards = numberOfCards,
                             isDarkTheme = isDarkTheme,

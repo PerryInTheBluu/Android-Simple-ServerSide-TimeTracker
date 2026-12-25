@@ -27,8 +27,10 @@ from sqlalchemy.orm import Session
 from app.config import Config
 from app.db import (
     Activity,
+    Alarm,
     ConflictLog,
     Goal,
+    PomodoroCycle,
     SessionLocal,
     SiteUsageDaily,
     SyncCategory,
@@ -42,6 +44,7 @@ from app.db import (
     utcnow,
 )
 from app.events import manager
+from app.scheduler import alarm_payload, cycle_payload
 from app.mqtt import (
     MQTT_TOPIC_PREFIX,
     get_ha_device_info,
@@ -1897,11 +1900,24 @@ def assist_mqtt_discovery(user_id: str = Depends(require_user)):
     }
 
 
+ALLOWED_WS_DEVICES = {"laptop", "pc", "handy", "tablet", "web"}
+
+
+def _normalize_ws_device(raw: Optional[str]) -> str:
+    val = (raw or "").strip().lower()
+    return val if val in ALLOWED_WS_DEVICES else "unknown"
+
+
 @api_router.websocket("/ws")
-async def websocket_events(websocket: WebSocket, token: Optional[str] = Query(None)):
-    """Real-time event stream over WebSocket for Web dashboards and Home Assistant."""
+async def websocket_events(
+    websocket: WebSocket,
+    token: Optional[str] = Query(None),
+    device: Optional[str] = Query(None),
+):
+    """Real-time event stream over WebSocket for Web dashboards, overlays, and Home Assistant."""
     db = SessionLocal()
     user_id = None
+    norm_device = _normalize_ws_device(device)
     try:
         if token:
             user_id = authenticate_token(token, db)
@@ -1909,13 +1925,16 @@ async def websocket_events(websocket: WebSocket, token: Optional[str] = Query(No
             await websocket.close(code=4003)
             return
 
-        await manager.connect(user_id, websocket)
+        await manager.connect(user_id, websocket, device=norm_device)
+        connected_devices = await manager.connected_devices(user_id)
 
         # Immediately send current state snapshot
         status = assist_status(db=db, user_id=user_id)
         await websocket.send_json({
             "event": "connected",
             "server_time": iso(utcnow()),
+            "device": norm_device,
+            "connected_devices": connected_devices,
             "status": status,
         })
 
@@ -1939,6 +1958,536 @@ async def websocket_events(websocket: WebSocket, token: Optional[str] = Query(No
             await manager.disconnect(user_id, websocket)
     finally:
         db.close()
+
+
+# ---------------------------------------------------------------------------
+# Server-side Alarms & Pomodoro
+# ---------------------------------------------------------------------------
+
+class AlarmCreateIn(BaseModel):
+    fire_at: str
+    label: str = ""
+    bib_mode: bool = True
+
+
+class AlarmPatchIn(BaseModel):
+    label: Optional[str] = None
+    fire_at: Optional[str] = None
+    enabled: Optional[bool] = None
+    bib_mode: Optional[bool] = None
+
+
+class AlarmSnoozeIn(BaseModel):
+    minutes: int = 5
+
+
+@api_router.post("/alarms")
+def create_alarm(
+    body: AlarmCreateIn,
+    db: Session = Depends(get_db),
+    user_id: str = Depends(require_user),
+):
+    now = utcnow()
+    fire_dt = parse_dt(body.fire_at)
+    alarm = Alarm(
+        id=new_id(),
+        user_id=user_id,
+        label=(body.label or "").strip()[:200],
+        fire_at=fire_dt,
+        enabled=True,
+        bib_mode=bool(body.bib_mode),
+        status="scheduled",
+        snooze_count=0,
+        created_at=now,
+        updated_at=now,
+    )
+    db.add(alarm)
+    db.commit()
+    db.refresh(alarm)
+    out = alarm_payload(alarm)
+    manager.broadcast_sync(user_id, {"event": "alarm_updated", "data": out})
+    return out
+
+
+@api_router.get("/alarms")
+def list_alarms(
+    db: Session = Depends(get_db),
+    user_id: str = Depends(require_user),
+):
+    rows = (
+        db.query(Alarm)
+        .filter(Alarm.user_id == user_id, Alarm.deleted_at.is_(None))
+        .order_by(Alarm.fire_at.asc())
+        .all()
+    )
+    return [alarm_payload(a) for a in rows]
+
+
+@api_router.patch("/alarms/{alarm_id}")
+def update_alarm(
+    alarm_id: str,
+    body: AlarmPatchIn,
+    db: Session = Depends(get_db),
+    user_id: str = Depends(require_user),
+):
+    alarm = (
+        db.query(Alarm)
+        .filter(Alarm.id == alarm_id, Alarm.user_id == user_id, Alarm.deleted_at.is_(None))
+        .first()
+    )
+    if alarm is None:
+        raise HTTPException(status_code=404, detail="Alarm not found")
+    if body.label is not None:
+        alarm.label = body.label.strip()[:200]
+    if body.fire_at is not None:
+        alarm.fire_at = parse_dt(body.fire_at)
+        alarm.status = "scheduled"
+        alarm.fired_at = None
+        alarm.ring_until = None
+    if body.enabled is not None:
+        alarm.enabled = bool(body.enabled)
+    if body.bib_mode is not None:
+        alarm.bib_mode = bool(body.bib_mode)
+    alarm.updated_at = utcnow()
+    db.commit()
+    db.refresh(alarm)
+    out = alarm_payload(alarm)
+    manager.broadcast_sync(user_id, {"event": "alarm_updated", "data": out})
+    return out
+
+
+@api_router.delete("/alarms/{alarm_id}")
+def delete_alarm(
+    alarm_id: str,
+    db: Session = Depends(get_db),
+    user_id: str = Depends(require_user),
+):
+    alarm = (
+        db.query(Alarm)
+        .filter(Alarm.id == alarm_id, Alarm.user_id == user_id, Alarm.deleted_at.is_(None))
+        .first()
+    )
+    if alarm is None:
+        raise HTTPException(status_code=404, detail="Alarm not found")
+    now = utcnow()
+    alarm.deleted_at = now
+    alarm.enabled = False
+    alarm.updated_at = now
+    db.commit()
+    manager.broadcast_sync(user_id, {"event": "alarm_dismissed", "data": alarm_payload(alarm)})
+    return {"deleted": True, "id": alarm_id}
+
+
+@api_router.post("/alarms/{alarm_id}/snooze")
+def snooze_alarm(
+    alarm_id: str,
+    body: Optional[AlarmSnoozeIn] = Body(default=None),
+    db: Session = Depends(get_db),
+    user_id: str = Depends(require_user),
+):
+    alarm = (
+        db.query(Alarm)
+        .filter(Alarm.id == alarm_id, Alarm.user_id == user_id, Alarm.deleted_at.is_(None))
+        .first()
+    )
+    if alarm is None:
+        raise HTTPException(status_code=404, detail="Alarm not found")
+    mins = max(1, min(60, int(body.minutes) if body else 5))
+    now = utcnow()
+    alarm.fire_at = now + timedelta(minutes=mins)
+    alarm.status = "snoozed"
+    alarm.enabled = True
+    alarm.snooze_count = (alarm.snooze_count or 0) + 1
+    alarm.fired_at = None
+    alarm.ring_until = None
+    alarm.updated_at = now
+    db.commit()
+    db.refresh(alarm)
+    out = alarm_payload(alarm)
+    manager.broadcast_sync(user_id, {"event": "alarm_updated", "data": out})
+    return out
+
+
+@api_router.post("/alarms/{alarm_id}/dismiss")
+def dismiss_alarm(
+    alarm_id: str,
+    db: Session = Depends(get_db),
+    user_id: str = Depends(require_user),
+):
+    alarm = (
+        db.query(Alarm)
+        .filter(Alarm.id == alarm_id, Alarm.user_id == user_id, Alarm.deleted_at.is_(None))
+        .first()
+    )
+    if alarm is None:
+        raise HTTPException(status_code=404, detail="Alarm not found")
+    alarm.status = "dismissed"
+    alarm.enabled = False
+    alarm.updated_at = utcnow()
+    db.commit()
+    db.refresh(alarm)
+    out = alarm_payload(alarm)
+    manager.broadcast_sync(user_id, {"event": "alarm_dismissed", "data": out})
+    return out
+
+
+class PomodoroConfigIn(BaseModel):
+    work_min: Optional[int] = None
+    break_min: Optional[int] = None
+    auto_alternate: Optional[bool] = None
+    bib_mode: Optional[bool] = None
+
+
+class PomodoroStartIn(BaseModel):
+    activity_id: Optional[str] = None
+    work_min: Optional[int] = None
+    break_min: Optional[int] = None
+
+
+class PomodoroNextIn(BaseModel):
+    switch_activity: bool = True
+
+
+class PomodoroExtendBreakIn(BaseModel):
+    minutes: int = 5
+
+
+def _load_pomodoro_config(db: Session, user_id: str) -> dict:
+    row = (
+        db.query(SyncAppConfig)
+        .filter(
+            SyncAppConfig.user_id == user_id,
+            SyncAppConfig.entity_type == "app_settings",
+            SyncAppConfig.id == "default",
+            SyncAppConfig.deleted_at.is_(None),
+        )
+        .first()
+    )
+    prefs: dict[str, Any] = {}
+    if row is not None and row.data:
+        try:
+            loaded = json.loads(row.data)
+            if isinstance(loaded.get("prefs"), dict):
+                prefs = loaded["prefs"]
+        except Exception:
+            prefs = {}
+    work_raw = prefs.get("pomodoro_work_min", prefs.get("pomodoro_minutes", 25))
+    try:
+        work_min = max(1, min(240, int(work_raw)))
+    except (TypeError, ValueError):
+        work_min = 25
+    try:
+        break_min = max(1, min(120, int(prefs.get("pomodoro_break_min", 5))))
+    except (TypeError, ValueError):
+        break_min = 5
+    return {
+        "work_min": work_min,
+        "break_min": break_min,
+        "auto_alternate": bool(prefs.get("pomodoro_auto_alternate", True)),
+        "bib_mode": bool(prefs.get("pomodoro_bib_mode", True)),
+    }
+
+
+def _find_pause_activity(db: Session, user_id: str) -> Optional[Activity]:
+    acts = (
+        db.query(Activity)
+        .filter(Activity.user_id == user_id, Activity.deleted_at.is_(None), Activity.archived.is_(False))
+        .order_by(Activity.sort_order.asc())
+        .all()
+    )
+    exact = next((a for a in acts if a.name.strip().lower() == "pause"), None)
+    if exact:
+        return exact
+    return next(
+        (a for a in acts if "pause" in a.name.lower() or "break" in a.name.lower()),
+        None,
+    )
+
+
+def _get_open_pomodoro_cycle(db: Session, user_id: str) -> Optional[PomodoroCycle]:
+    return (
+        db.query(PomodoroCycle)
+        .filter(
+            PomodoroCycle.user_id == user_id,
+            PomodoroCycle.phase.in_(("work", "break", "awaiting_confirm")),
+        )
+        .order_by(PomodoroCycle.started_at.desc())
+        .first()
+    )
+
+
+@api_router.get("/pomodoro/config")
+def get_pomodoro_config(
+    db: Session = Depends(get_db),
+    user_id: str = Depends(require_user),
+):
+    return _load_pomodoro_config(db, user_id)
+
+
+@api_router.post("/pomodoro/config")
+def set_pomodoro_config(
+    body: PomodoroConfigIn,
+    db: Session = Depends(get_db),
+    user_id: str = Depends(require_user),
+):
+    cur = _load_pomodoro_config(db, user_id)
+    work_min = max(1, min(240, int(body.work_min))) if body.work_min is not None else cur["work_min"]
+    break_min = max(1, min(120, int(body.break_min))) if body.break_min is not None else cur["break_min"]
+    auto_alternate = bool(body.auto_alternate) if body.auto_alternate is not None else cur["auto_alternate"]
+    bib_mode = bool(body.bib_mode) if body.bib_mode is not None else cur["bib_mode"]
+    patch_app_settings_prefs(
+        body=AppSettingsPrefsPatch(
+            prefs={
+                "pomodoro_work_min": work_min,
+                "pomodoro_break_min": break_min,
+                "pomodoro_auto_alternate": auto_alternate,
+                "pomodoro_bib_mode": bib_mode,
+                "pomodoro_minutes": work_min,
+            }
+        ),
+        db=db,
+        user_id=user_id,
+    )
+    out = {
+        "work_min": work_min,
+        "break_min": break_min,
+        "auto_alternate": auto_alternate,
+        "bib_mode": bib_mode,
+    }
+    manager.broadcast_sync(user_id, {"event": "pomodoro_config_updated", "data": out})
+    return out
+
+
+@api_router.post("/pomodoro/start")
+def start_pomodoro(
+    body: Optional[PomodoroStartIn] = Body(default=None),
+    db: Session = Depends(get_db),
+    user_id: str = Depends(require_user),
+):
+    now = utcnow()
+    cfg = _load_pomodoro_config(db, user_id)
+    work_min = max(1, min(240, int(body.work_min))) if (body and body.work_min is not None) else cfg["work_min"]
+    break_min = max(1, min(120, int(body.break_min))) if (body and body.break_min is not None) else cfg["break_min"]
+
+    open_cycles = (
+        db.query(PomodoroCycle)
+        .filter(
+            PomodoroCycle.user_id == user_id,
+            PomodoroCycle.phase.in_(("work", "break", "awaiting_confirm")),
+        )
+        .all()
+    )
+    for old in open_cycles:
+        old.phase = "aborted"
+        old.aborted = True
+        old.ended_at = now
+        old.updated_at = now
+
+    activity_id = body.activity_id if (body and body.activity_id) else None
+    if not activity_id:
+        running = (
+            db.query(TimeEntry)
+            .filter(TimeEntry.user_id == user_id, TimeEntry.ended_at.is_(None), TimeEntry.deleted_at.is_(None))
+            .order_by(TimeEntry.started_at.desc())
+            .first()
+        )
+        if running:
+            activity_id = running.activity_id
+
+    cycle = PomodoroCycle(
+        id=new_id(),
+        user_id=user_id,
+        started_at=now,
+        ended_at=None,
+        work_min=work_min,
+        break_min=break_min,
+        phase="work",
+        phase_started_at=now,
+        phase_ends_at=now + timedelta(minutes=work_min),
+        extra_break_min=0,
+        aborted=False,
+        activity_id=activity_id,
+        created_at=now,
+        updated_at=now,
+    )
+    db.add(cycle)
+    db.commit()
+    db.refresh(cycle)
+    out = cycle_payload(cycle)
+    manager.broadcast_sync(user_id, {"event": "pomodoro_phase_changed", "data": out})
+    return out
+
+
+@api_router.post("/pomodoro/next")
+def next_pomodoro_phase(
+    body: Optional[PomodoroNextIn] = Body(default=None),
+    db: Session = Depends(get_db),
+    user_id: str = Depends(require_user),
+):
+    switch_activity = bool(body.switch_activity) if body is not None else True
+    cycle = _get_open_pomodoro_cycle(db, user_id)
+    if cycle is None:
+        raise HTTPException(status_code=404, detail="No active Pomodoro cycle")
+
+    now = utcnow()
+    cfg = _load_pomodoro_config(db, user_id)
+    is_work = cycle.phase == "work" or (
+        cycle.phase == "awaiting_confirm"
+        and cycle.ended_at is None
+        and _aware(cycle.phase_started_at) == _aware(cycle.started_at)
+    )
+
+    if is_work:
+        cycle.phase = "break"
+        cycle.phase_started_at = now
+        cycle.phase_ends_at = now + timedelta(minutes=cycle.break_min)
+        cycle.updated_at = now
+        db.commit()
+        db.refresh(cycle)
+        if switch_activity:
+            pause_act = _find_pause_activity(db, user_id)
+            if pause_act is not None:
+                start_timer(body=TimerStartIn(activity_id=pause_act.id), db=db, user_id=user_id)
+        out = cycle_payload(cycle)
+        manager.broadcast_sync(user_id, {"event": "pomodoro_phase_changed", "data": out})
+        return {"completed_cycle": None, "current_cycle": out}
+
+    # Completing break phase
+    prev_activity_id = cycle.activity_id
+    cycle.phase = "completed"
+    cycle.ended_at = now
+    cycle.aborted = False
+    cycle.updated_at = now
+    db.commit()
+    db.refresh(cycle)
+    completed_out = cycle_payload(cycle)
+
+    next_out = None
+    if cfg["auto_alternate"]:
+        new_cycle = PomodoroCycle(
+            id=new_id(),
+            user_id=user_id,
+            started_at=now,
+            ended_at=None,
+            work_min=cfg["work_min"],
+            break_min=cfg["break_min"],
+            phase="work",
+            phase_started_at=now,
+            phase_ends_at=now + timedelta(minutes=cfg["work_min"]),
+            extra_break_min=0,
+            aborted=False,
+            activity_id=prev_activity_id,
+            created_at=now,
+            updated_at=now,
+        )
+        db.add(new_cycle)
+        db.commit()
+        db.refresh(new_cycle)
+        next_out = cycle_payload(new_cycle)
+        if switch_activity and prev_activity_id:
+            prev_act = (
+                db.query(Activity)
+                .filter(Activity.id == prev_activity_id, Activity.user_id == user_id, Activity.deleted_at.is_(None))
+                .first()
+            )
+            if prev_act is not None:
+                start_timer(body=TimerStartIn(activity_id=prev_act.id), db=db, user_id=user_id)
+
+    broadcast_data = next_out if next_out is not None else completed_out
+    manager.broadcast_sync(user_id, {"event": "pomodoro_phase_changed", "data": broadcast_data})
+    return {"completed_cycle": completed_out, "current_cycle": next_out}
+
+
+@api_router.post("/pomodoro/extend-break")
+def extend_pomodoro_break(
+    body: Optional[PomodoroExtendBreakIn] = Body(default=None),
+    db: Session = Depends(get_db),
+    user_id: str = Depends(require_user),
+):
+    cycle = _get_open_pomodoro_cycle(db, user_id)
+    if cycle is None:
+        raise HTTPException(status_code=404, detail="No active Pomodoro cycle")
+    in_break = cycle.phase == "break" or (
+        cycle.phase == "awaiting_confirm"
+        and cycle.ended_at is None
+        and _aware(cycle.phase_started_at) != _aware(cycle.started_at)
+    )
+    if not in_break:
+        raise HTTPException(status_code=400, detail="Current Pomodoro phase is not a break")
+    mins = max(1, min(60, int(body.minutes) if body else 5))
+    now = utcnow()
+    base_end = max(_aware(cycle.phase_ends_at), now)
+    cycle.phase = "break"
+    cycle.extra_break_min = (cycle.extra_break_min or 0) + mins
+    cycle.phase_ends_at = base_end + timedelta(minutes=mins)
+    cycle.updated_at = now
+    db.commit()
+    db.refresh(cycle)
+    out = cycle_payload(cycle)
+    manager.broadcast_sync(user_id, {"event": "pomodoro_phase_changed", "data": out})
+    return out
+
+
+@api_router.post("/pomodoro/stop")
+def stop_pomodoro(
+    db: Session = Depends(get_db),
+    user_id: str = Depends(require_user),
+):
+    cycle = _get_open_pomodoro_cycle(db, user_id)
+    if cycle is None:
+        return {"stopped": None}
+    now = utcnow()
+    cycle.phase = "aborted"
+    cycle.aborted = True
+    cycle.ended_at = now
+    cycle.updated_at = now
+    db.commit()
+    db.refresh(cycle)
+    out = cycle_payload(cycle)
+    manager.broadcast_sync(user_id, {"event": "pomodoro_phase_changed", "data": out})
+    return {"stopped": out}
+
+
+@api_router.get("/pomodoro/stats")
+def get_pomodoro_stats(
+    db: Session = Depends(get_db),
+    user_id: str = Depends(require_user),
+):
+    cfg = _load_pomodoro_config(db, user_id)
+    current = _get_open_pomodoro_cycle(db, user_id)
+    finished = (
+        db.query(PomodoroCycle)
+        .filter(
+            PomodoroCycle.user_id == user_id,
+            PomodoroCycle.phase.in_(("completed", "aborted")),
+        )
+        .order_by(PomodoroCycle.started_at.desc(), PomodoroCycle.created_at.desc())
+        .all()
+    )
+    consecutive = 0
+    for c in finished:
+        if c.phase == "completed" and not c.aborted:
+            consecutive += 1
+        else:
+            break
+    today_start = utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+    completed_today = sum(
+        1
+        for c in finished
+        if c.phase == "completed" and not c.aborted and _aware(c.started_at) >= today_start
+    )
+    aborted_today = sum(
+        1
+        for c in finished
+        if c.aborted and _aware(c.started_at) >= today_start
+    )
+    return {
+        "config": cfg,
+        "current_cycle": cycle_payload(current) if current else None,
+        "consecutive_cycles": consecutive,
+        "total_completed_today": completed_today,
+        "total_aborted_today": aborted_today,
+    }
 
 
 
