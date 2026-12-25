@@ -60,10 +60,20 @@ In Home Assistant unter **Entwicklerwerkzeuge** ➔ **YAML-Konfiguration neu lad
 - `sensor.timetracker_status`: Zustand (`tracking` oder `idle`)
 - `sensor.timetracker_active_activity`: Name der aktuell aktiven Aktivität (z. B. `Pause`, `Thermodynamik`, `Keine`)
 - `sensor.timetracker_duration_minutes`: Bisherige Laufzeit in Minuten
+- `input_boolean.sport`: Toggle für Sport-Tracking. Einschalten startet `sport:lifting` über `/api/timer/start`, Ausschalten stoppt den laufenden Timer über `/api/timer/stop`.
 
 ---
 
-## 5. MQTT Autodiscovery & WebSocket Event Push
+## 5. Sport-Toggle (`input_boolean.sport`)
+
+Das Package definiert den Toggle `input_boolean.sport` samt zwei Automationen:
+- **Ein (`off` → `on`)**: Ruft `rest_command.timetracker_start_activity` mit `activity_name: "sport:lifting"` auf. Gibt es eine Aktivität namens `sport:lifting`, wird sie direkt gestartet. Andernfalls löst der Server `sport` als Aktivität und `lifting` als `SyncTag` auf.
+- **Aus (`on` → `off`)**: Ruft `rest_command.timetracker_stop_timer` auf und beendet das aktive Tracking.
+- Anschließend wird `sensor.timetracker_status` sofort aktualisiert.
+
+---
+
+## 6. MQTT Autodiscovery & WebSocket Event Push
 
 Neben dem klassischen REST-Polling (alle 30s) unterstützt der TimeTracker-Server jetzt auch echten Echtzeit-Push:
 

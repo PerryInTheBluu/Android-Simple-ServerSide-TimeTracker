@@ -2178,6 +2178,73 @@ def test_sync_push_accepts_running_timer_with_future_fixed_entry_and_clock_skew(
     assert curr["entry"]["id"] == "run-new-after-skew"
 
 
+def test_timer_start_literal_colon_activity_name():
+    client = TestClient(app)
+    token = create_isolated_user("timer-start-literal-colon")
+    headers = auth_headers(token)
+
+    literal = client.post(
+        "/api/activities",
+        json={"name": "sport:lifting", "color": "#4CAF50", "color_id": 1, "icon": "dumbbell"},
+        headers=headers,
+    ).json()
+    client.post(
+        "/api/activities",
+        json={"name": "Sport", "color": "#2196F3", "color_id": 2, "icon": "run"},
+        headers=headers,
+    )
+
+    resp = client.post(
+        "/api/timer/start",
+        json={"activity_name": "sport:lifting"},
+        headers=headers,
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["running"] is True
+    assert body["entry"]["activity"]["id"] == literal["id"]
+    assert body["entry"]["activity"]["name"] == "sport:lifting"
+
+
+def test_timer_start_colon_shorthand_resolves_activity_and_tag():
+    import json
+    from app.api import utcnow
+
+    client = TestClient(app)
+    token = create_isolated_user("timer-start-colon-tag")
+    headers = auth_headers(token)
+
+    sport = client.post(
+        "/api/activities",
+        json={"name": "Sport", "color": "#4CAF50", "color_id": 1, "icon": "dumbbell"},
+        headers=headers,
+    ).json()
+    r_tag = push_item(
+        client,
+        token,
+        "record_tag",
+        {
+            "id": "tag-lifting-1",
+            "name": "lifting",
+            "color": "#FF9800",
+            "archived": False,
+            "updated_at": utcnow().isoformat(),
+        },
+    )
+    assert r_tag["applied"] == 1
+
+    resp = client.post(
+        "/api/timer/start",
+        json={"activity_name": "sport:lifting"},
+        headers=headers,
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["running"] is True
+    assert body["entry"]["activity"]["id"] == sport["id"]
+    assert json.loads(body["entry"]["tags"]) == [{"id": "tag-lifting-1", "value": None}]
+
+
 
 
 

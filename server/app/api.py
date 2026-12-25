@@ -1470,6 +1470,7 @@ def get_tracking_status(db: Session, user_id: str) -> dict:
 @api_router.post("/timer/start")
 def start_timer(body: TimerStartIn, db: Session = Depends(get_db), user_id: str = Depends(require_user)):
     activity = None
+    inferred_tag_name = None
     if body.activity_id:
         activity = db.query(Activity).filter(Activity.id == body.activity_id, Activity.user_id == user_id).first()
     elif body.activity_name:
@@ -1491,11 +1492,38 @@ def start_timer(body: TimerStartIn, db: Session = Depends(get_db), user_id: str 
                 .filter(Activity.user_id == user_id, Activity.deleted_at.is_(None), Activity.archived.is_(False))
                 .all()
             )
+            # 1b. Support "activity:tag" shorthand (e.g. "sport:lifting") when no literal activity matches
+            if ":" in name_clean:
+                act_part, tag_part = [p.strip() for p in name_clean.split(":", 1)]
+                if act_part:
+                    act_low = act_part.lower()
+                    activity = (
+                        db.query(Activity)
+                        .filter(
+                            Activity.user_id == user_id,
+                            Activity.deleted_at.is_(None),
+                            func.lower(Activity.name) == act_low,
+                        )
+                        .order_by(Activity.archived.asc(), Activity.sort_order.asc())
+                        .first()
+                    )
+                    if not activity:
+                        activity = next(
+                            (a for a in all_acts if act_low in a.name.lower() or a.name.lower() in act_low),
+                            None,
+                        )
+                    if not activity:
+                        matches = difflib.get_close_matches(act_low, [a.name.lower() for a in all_acts], n=1, cutoff=0.5)
+                        if matches:
+                            activity = next((a for a in all_acts if a.name.lower() == matches[0]), None)
+                    if activity and tag_part:
+                        inferred_tag_name = tag_part
             # 2. Substring or prefix match
-            activity = next(
-                (a for a in all_acts if name_clean.lower() in a.name.lower() or a.name.lower() in name_clean.lower()),
-                None,
-            )
+            if not activity:
+                activity = next(
+                    (a for a in all_acts if name_clean.lower() in a.name.lower() or a.name.lower() in name_clean.lower()),
+                    None,
+                )
             # 3. Fuzzy match
             if not activity:
                 matches = difflib.get_close_matches(name_clean.lower(), [a.name.lower() for a in all_acts], n=1, cutoff=0.5)
@@ -1571,6 +1599,27 @@ def start_timer(body: TimerStartIn, db: Session = Depends(get_db), user_id: str 
             raise HTTPException(status_code=400, detail="Invalid tag_id length")
         if clean_ids:
             tags_str = json.dumps([{"id": tid, "value": None} for tid in clean_ids])
+    elif not tags_str and inferred_tag_name:
+        tag_rows = (
+            db.query(SyncTag)
+            .filter(SyncTag.user_id == user_id, SyncTag.deleted_at.is_(None))
+            .all()
+        )
+        target_tag = inferred_tag_name.lower()
+        matched_tag = None
+        matched_archived = None
+        for row in tag_rows:
+            payload = _parse_sync_payload(row.data)
+            t_name = (payload.get("name") or "").strip().lower()
+            if t_name == target_tag:
+                if not payload.get("archived", False):
+                    matched_tag = row
+                    break
+                if matched_archived is None:
+                    matched_archived = row
+        chosen_tag = matched_tag or matched_archived
+        if chosen_tag is not None:
+            tags_str = json.dumps([{"id": chosen_tag.id, "value": None}])
 
     entry = TimeEntry(
         id=new_id(),

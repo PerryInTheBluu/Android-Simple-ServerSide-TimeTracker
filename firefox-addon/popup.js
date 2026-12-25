@@ -1167,13 +1167,15 @@ async function saveManualToken() {
 
 async function openDashboardTab() {
   let url = normalizeBaseUrl(state.serverUrl);
-  const params = [];
-  if (state.apiToken) params.push(`token=${encodeURIComponent(state.apiToken)}`);
+  const queryParams = [];
   if (state.dashboardAutoclose) {
     const graceMs = Math.round(state.dashboardAutocloseGraceSec * 1000);
-    params.push("stt_autoclose=1", `stt_autoclose_grace_ms=${graceMs}`);
+    queryParams.push("stt_autoclose=1", `stt_autoclose_grace_ms=${graceMs}`);
   }
-  if (params.length) url += `${url.includes("?") ? "&" : "?"}${params.join("&")}`;
+  if (queryParams.length) url += `${url.includes("?") ? "&" : "?"}${queryParams.join("&")}`;
+  if (state.apiToken) {
+    url += `${url.includes("#") ? "&" : "#"}token=${encodeURIComponent(state.apiToken)}`;
+  }
   try {
     await browser.tabs.create({ url });
     window.close();
