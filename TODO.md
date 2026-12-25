@@ -1,16 +1,12 @@
 # TODO — Simple Time Tracker
 
-Stand: 2026-12-18 (Branch `dev`)
+> **Hinweis:** Aktive To-dos liegen zentral im `director`-Repo (Branch `vibe`, siehe `AGENTS.md`). Diese Datei dient nur noch als historisches Repo-Archiv.
+
+Stand: 2026-12-25 (Branch `dev`)
 
 ---
 
 ## Offene Aufgaben
-
-### Auto-Close Debugging (Stand 2026-12-18)
-
-- [ ] **Auto-Close verifizieren** — Add-on-Fix lokal testen via `about:debugging` → `/tmp/wt-autoclose-fix/firefox-addon/manifest.json`
-- [ ] **Debug-Buttons entfernen** — nach Verifizierung aus `website/index.html` entfernen und redeployen (ct-caddy)
-- [ ] **Branch mergen** — `feat/autoclose-token-fix` in dev mergen erst NACH Verifizierung
 
 ### Overlay
 
@@ -47,6 +43,7 @@ Stand: 2026-12-18 (Branch `dev`)
 - [x] O1a: Overlay-Layout — Vibe-Ecke rechts oben, Aktions-Icon links
 - [x] O1: Webdash Uni-Tab Klickverhalten (1-Klick Start/Stop ohne Rückfrage)
 - [x] ARGB-Farben auf #RRGGBB gekürzt (Tkinter/Alphaprobleme) — Commit `3ca20cf5a`
+- [x] Auto-Close verifiziert, Debug-Buttons entfernt, Branch `feat/autoclose-token-fix` in `dev` gemerged (`d69d829de`)
 
 ### Web-Dashboard (Allgemein)
 

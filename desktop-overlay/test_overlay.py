@@ -421,7 +421,39 @@ class TestPomodoroCountdownAlarm(unittest.TestCase):
         self.assertFalse(cfg["show_pomodoro"])      # pomodoro-zeile default aus
         self.assertEqual(cfg["countdown_minutes"], 0)
         self.assertFalse(cfg["alarm_sound"])       # weckton default aus
+        self.assertFalse(cfg["pomodoro_paused"])
+        self.assertIsNone(cfg["pomodoro_paused_at"])
+        self.assertEqual(cfg["pomodoro_paused_seconds"], 0)
+        self.assertIsNone(cfg["pomodoro_pause_entry_id"])
         self.assertTrue(cfg["dashboard_autoclose"])  # auto-close default an
+
+    def test_pomodoro_paused_suppresses_alarm_and_shows_label(self):
+        cfg = make_cfg()
+        cfg["pomodoro_minutes"] = 25
+        cfg["show_pomodoro"] = True
+        cfg["pomodoro_paused"] = True
+        d = render(running_timer(ACT_CRT, 7200), base_dur=7200, cfg=cfg, mono=1000.0)
+        self.assertIsNone(d["alarm"])
+        self.assertEqual(d["pomodoro_label"], "P Pause")
+        self.assertEqual(d["bg"], "#2196F3")
+
+    def test_pomodoro_paused_seconds_offsets_only_matching_entry(self):
+        cfg = make_cfg()
+        cfg["pomodoro_minutes"] = 25
+        cfg["show_pomodoro"] = True
+        # 2h (7200s) elapsed, 100m (6000s) paused -> 20m (1200s) effective -> 5m left
+        cfg["pomodoro_paused_seconds"] = 6000
+        timer = running_timer(ACT_CRT, 7200)
+        cfg["pomodoro_pause_entry_id"] = timer["entry"]["id"]
+        d_match = render(timer, base_dur=7200, cfg=cfg, mono=1000.0)
+        self.assertIsNone(d_match["alarm"])
+        self.assertEqual(d_match["pomodoro_label"], "P 5:00")
+
+        # different entry id -> offset must NOT apply
+        cfg["pomodoro_pause_entry_id"] = "other-entry-id"
+        d_other = render(timer, base_dur=7200, cfg=cfg, mono=1000.0)
+        self.assertEqual(d_other["alarm"], "pomodoro")
+        self.assertEqual(d_other["pomodoro_label"], "P 0:00")
 
 
 class TestDashboardUrl(unittest.TestCase):
@@ -442,6 +474,34 @@ class TestDashboardUrl(unittest.TestCase):
         cfg["dashboard_url"] = "https://x.example/dashboard?tab=uni"
         self.assertEqual(overlay.dashboard_url(cfg),
                          "https://x.example/dashboard?tab=uni&stt_autoclose=1")
+
+    def test_token_in_fragment_with_autoclose(self):
+        cfg = make_cfg()
+        cfg["dashboard_url"] = "https://x.example/dashboard"
+        cfg["api_token"] = "tok/1+2"
+        self.assertEqual(
+            overlay.dashboard_url(cfg),
+            "https://x.example/dashboard?stt_autoclose=1#token=tok%2F1%2B2",
+        )
+
+    def test_token_in_fragment_without_autoclose(self):
+        cfg = make_cfg()
+        cfg["dashboard_url"] = "https://x.example/dashboard"
+        cfg["dashboard_autoclose"] = False
+        cfg["api_token"] = "secret-abc"
+        self.assertEqual(
+            overlay.dashboard_url(cfg),
+            "https://x.example/dashboard#token=secret-abc",
+        )
+
+    def test_token_in_fragment_with_existing_query(self):
+        cfg = make_cfg()
+        cfg["dashboard_url"] = "https://x.example/dashboard?tab=uni"
+        cfg["api_token"] = "secret-xyz"
+        self.assertEqual(
+            overlay.dashboard_url(cfg),
+            "https://x.example/dashboard?tab=uni&stt_autoclose=1#token=secret-xyz",
+        )
 
 
 class TestFindLastFinishedEntry(unittest.TestCase):

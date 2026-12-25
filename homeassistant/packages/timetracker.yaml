@@ -51,6 +51,63 @@ rest_command:
     payload: >
       {"text": "{{ text }}"}
 
+  timetracker_start_activity:
+    url: "https://time.ts.piusdischinger.com/api/timer/start"
+    method: POST
+    headers:
+      Authorization: !secret timetracker_token
+      Content-Type: "application/json"
+    payload: >
+      {"activity_name": "{{ activity_name }}", "if_not_running": true}
+
+  timetracker_stop_timer:
+    url: "https://time.ts.piusdischinger.com/api/timer/stop"
+    method: POST
+    headers:
+      Authorization: !secret timetracker_token
+      Content-Type: "application/json"
+    payload: >
+      {% if activity_name is defined and activity_name %}{"activity_name": "{{ activity_name }}"}{% else %}{}{% endif %}
+
+# ---------------------------------------------------------------------------
+# Toggles & Automations (Sport-Tracking)
+# ---------------------------------------------------------------------------
+input_boolean:
+  sport:
+    name: "Sport"
+    icon: mdi:dumbbell
+
+automation:
+  - id: timetracker_sport_toggle_on
+    alias: "TimeTracker: Sport starten"
+    trigger:
+      - platform: state
+        entity_id: input_boolean.sport
+        from: "off"
+        to: "on"
+    action:
+      - service: rest_command.timetracker_start_activity
+        data:
+          activity_name: "sport:lifting"
+      - service: homeassistant.update_entity
+        target:
+          entity_id: sensor.timetracker_status
+
+  - id: timetracker_sport_toggle_off
+    alias: "TimeTracker: Sport stoppen"
+    trigger:
+      - platform: state
+        entity_id: input_boolean.sport
+        from: "on"
+        to: "off"
+    action:
+      - service: rest_command.timetracker_stop_timer
+        data:
+          activity_name: "sport:lifting"
+      - service: homeassistant.update_entity
+        target:
+          entity_id: sensor.timetracker_status
+
 # ---------------------------------------------------------------------------
 # Intent Script (Sprachverarbeitung & TTS Antwort für Assist)
 # ---------------------------------------------------------------------------

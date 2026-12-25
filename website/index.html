@@ -2548,7 +2548,16 @@ function getSyncedShowCommentInput() {
 // Pomodoro/Countdown-Einstellungen des Desktop-Overlays werden als
 // Server-Prefs (app_settings) gepflegt: Dashboard ist die Steuerzentrale,
 // das Overlay laedt die Werte per GET /api/app-settings/prefs.
-const POMODORO_PREF_DEFAULTS = { pomodoro_minutes: 25, show_pomodoro: false, countdown_minutes: 0, alarm_sound: false, pomodoro_paused: false };
+const POMODORO_PREF_DEFAULTS = {
+  pomodoro_minutes: 25,
+  show_pomodoro: false,
+  countdown_minutes: 0,
+  alarm_sound: false,
+  pomodoro_paused: false,
+  pomodoro_paused_at: null,
+  pomodoro_paused_seconds: 0,
+  pomodoro_pause_entry_id: null,
+};
 let POMODORO_SECTION_VISIBLE = false;
 
 function getPomodoroPrefs() {
@@ -2567,6 +2576,9 @@ function getPomodoroPrefs() {
   prefs.show_pomodoro = !!prefs.show_pomodoro;
   prefs.alarm_sound = !!prefs.alarm_sound;
   prefs.pomodoro_paused = !!prefs.pomodoro_paused;
+  prefs.pomodoro_paused_at = typeof prefs.pomodoro_paused_at === "string" && prefs.pomodoro_paused_at ? prefs.pomodoro_paused_at : null;
+  prefs.pomodoro_paused_seconds = Math.max(0, parseInt(prefs.pomodoro_paused_seconds, 10) || 0);
+  prefs.pomodoro_pause_entry_id = typeof prefs.pomodoro_pause_entry_id === "string" && prefs.pomodoro_pause_entry_id ? prefs.pomodoro_pause_entry_id : null;
   return prefs;
 }
 
@@ -2596,12 +2608,16 @@ async function savePomodoroPrefs() {
   const cdEl = $("pomodoroCountdownInput");
   const rowEl = $("pomodoroShowRowInput");
   const alarmEl = $("pomodoroAlarmInput");
+  const curPrefs = getPomodoroPrefs();
   const prefs = {
     pomodoro_minutes: Math.max(0, Math.min(240, parseInt(minEl && minEl.value, 10) || 0)),
     countdown_minutes: Math.max(0, Math.min(240, parseInt(cdEl && cdEl.value, 10) || 0)),
     show_pomodoro: !!(rowEl && rowEl.checked),
     alarm_sound: !!(alarmEl && alarmEl.checked),
-    pomodoro_paused: getPomodoroPrefs().pomodoro_paused,
+    pomodoro_paused: curPrefs.pomodoro_paused,
+    pomodoro_paused_at: curPrefs.pomodoro_paused_at,
+    pomodoro_paused_seconds: curPrefs.pomodoro_paused_seconds,
+    pomodoro_pause_entry_id: curPrefs.pomodoro_pause_entry_id,
   };
   // Lokalen DATA-Stand sofort nachfuehren (Muster wie onTrackingNotesToggleChange).
   if (DATA) {
@@ -2638,14 +2654,37 @@ async function savePomodoroPrefs() {
 
 async function togglePomodoroPause() {
   const prefs = getPomodoroPrefs();
-  prefs.pomodoro_paused = !prefs.pomodoro_paused;
+  const entryId = CURRENT_TIMER && CURRENT_TIMER.running && CURRENT_TIMER.entry ? CURRENT_TIMER.entry.id : null;
+  let nextPaused = !prefs.pomodoro_paused;
+  let nextPausedAt = prefs.pomodoro_paused_at;
+  let nextPausedSeconds = prefs.pomodoro_paused_seconds;
+  let nextEntryId = prefs.pomodoro_pause_entry_id;
+  if (nextPaused) {
+    if (entryId !== prefs.pomodoro_pause_entry_id) nextPausedSeconds = 0;
+    nextPausedAt = new Date().toISOString();
+    nextEntryId = entryId;
+  } else {
+    if (prefs.pomodoro_paused_at && entryId === prefs.pomodoro_pause_entry_id) {
+      const pauseStartMs = new Date(prefs.pomodoro_paused_at).getTime();
+      if (Number.isFinite(pauseStartMs)) {
+        nextPausedSeconds += Math.max(0, Math.floor((Date.now() - pauseStartMs) / 1000));
+      }
+    }
+    nextPausedAt = null;
+  }
+  const patch = {
+    pomodoro_paused: nextPaused,
+    pomodoro_paused_at: nextPausedAt,
+    pomodoro_paused_seconds: nextPausedSeconds,
+    pomodoro_pause_entry_id: nextEntryId,
+  };
   // Lokalen DATA-Stand aktualisieren
   if (DATA) {
     if (!Array.isArray(DATA.app_settings)) DATA.app_settings = [];
     let row = DATA.app_settings.find((s) => s && !s.deleted_at && s.id === "default");
     if (!row) { row = { id: "default", prefs: {} }; DATA.app_settings.push(row); }
     if (!row.prefs || typeof row.prefs !== "object") row.prefs = {};
-    row.prefs.pomodoro_paused = prefs.pomodoro_paused;
+    Object.assign(row.prefs, patch);
   }
   // Server-Update
   const token = $("token") ? $("token").value.trim() : "";
@@ -2654,7 +2693,7 @@ async function togglePomodoroPause() {
       await fetch("/api/app-settings/prefs", {
         method: "PATCH",
         headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
-        body: JSON.stringify({ prefs: { pomodoro_paused: prefs.pomodoro_paused } }),
+        body: JSON.stringify({ prefs: patch }),
       });
     } catch (e) { /* ignore */ }
   }
@@ -2662,10 +2701,10 @@ async function togglePomodoroPause() {
   const btn = $("pomodoroPauseBtn");
   if (btn) {
     const icon = (path) => '<svg class="monoIcon" viewBox="0 0 24 24" style="width:14px;height:14px;vertical-align:middle"><path d="' + path + '"/></svg>';
-    btn.innerHTML = prefs.pomodoro_paused
+    btn.innerHTML = nextPaused
       ? icon('M8 5v14l11-7z')  // play
       : icon('M6 19h4V5H6v14zm8-14v14h4V5h-4z'); // pause
-    btn.title = prefs.pomodoro_paused ? 'Pomodoro fortsetzen' : 'Pomodoro pausieren';
+    btn.title = nextPaused ? 'Pomodoro fortsetzen' : 'Pomodoro pausieren';
   }
   updatePomodoroLiveStatus();
 }
@@ -2679,11 +2718,12 @@ function updatePomodoroLiveStatus() {
   }
   const prefs = getPomodoroPrefs();
   if (prefs.pomodoro_paused) {
-    el.textContent = "⏸ Pausiert";
+    el.textContent = "Pausiert";
     return;
   }
   const startedAt = new Date(CURRENT_TIMER.entry.started_at).getTime();
-  const elapsed = Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
+  const pausedSec = prefs.pomodoro_pause_entry_id === CURRENT_TIMER.entry.id ? prefs.pomodoro_paused_seconds : 0;
+  const elapsed = Math.max(0, Math.floor((Date.now() - startedAt) / 1000) - pausedSec);
   const parts = [];
   if (prefs.pomodoro_minutes > 0) {
     const remaining = prefs.pomodoro_minutes * 60 - elapsed;
@@ -6521,16 +6561,23 @@ function loadMoreHistoryDays() {
   renderHistoryAccordion();
 }
 
-// Token aus URL-Parameter (?token=) oder localStorage laden.
-// Overlay/Addon übergeben das Token per URL, damit der Timer-Poll
-// (und damit Auto-Close) ohne manuelles Token-Eingeben funktioniert.
+// Token aus URL-Fragment (#token=), Legacy-Query-Parameter (?token=) oder localStorage laden.
+// Overlay/Addon übergeben das Token per Fragment, damit es nicht in HTTP-Requests oder Server-Logs landet.
 (() => {
   try {
-    const urlToken = new URLSearchParams(window.location.search).get("token");
+    const hashRaw = window.location.hash ? window.location.hash.replace(/^#/, "") : "";
+    const hashParams = new URLSearchParams(hashRaw);
+    const searchParams = new URLSearchParams(window.location.search);
+    const urlToken = hashParams.get("token") || searchParams.get("token");
     if (urlToken) {
       localStorage.setItem("tt_token", urlToken);
       const url = new URL(window.location.href);
       url.searchParams.delete("token");
+      if (hashParams.has("token")) {
+        hashParams.delete("token");
+        const nextHash = hashParams.toString();
+        url.hash = nextHash ? `#${nextHash}` : "";
+      }
       window.history.replaceState({}, "", url.toString());
     }
   } catch (e) {}

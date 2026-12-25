@@ -60,14 +60,30 @@ export function kindOf(todo: TodoItem, todos: TodoItem[]): 'single' | 'start' | 
 }
 
 // Deadline parsen: "tt.mm" oder "tt.mm.jjjj" -> ISO "jjjj-mm-tt".
+// Ungültige Kalenderdaten (z. B. 99.99.2026 oder 31.02.2026) geben null zurück.
 export function parseDeadline(str: string): string | null {
   if (!str) return null;
   const s = str.trim();
+  let day: number;
+  let month: number;
+  let year: number;
   let m = s.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/);
-  if (m) return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
-  m = s.match(/^(\d{1,2})\.(\d{1,2})$/);
-  if (m) return `${new Date().getFullYear()}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
-  return null;
+  if (m) {
+    day = Number(m[1]);
+    month = Number(m[2]);
+    year = Number(m[3]);
+  } else {
+    m = s.match(/^(\d{1,2})\.(\d{1,2})$/);
+    if (!m) return null;
+    day = Number(m[1]);
+    month = Number(m[2]);
+    year = new Date().getFullYear();
+  }
+  const d = new Date(year, month - 1, day);
+  if (d.getFullYear() !== year || d.getMonth() !== month - 1 || d.getDate() !== day) {
+    return null;
+  }
+  return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
 // ISO -> "tt.mm" für Anzeige.
