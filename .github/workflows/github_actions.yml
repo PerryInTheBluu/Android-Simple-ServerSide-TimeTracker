@@ -96,6 +96,8 @@ jobs:
           python-version: '3.12'
 
       - name: Run web dashboard edge case tests
+        env:
+          TZ: Europe/Berlin
         run: node website/test_edge_cases.js
 
       - name: Run desktop overlay tests
