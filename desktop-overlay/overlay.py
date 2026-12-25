@@ -16,6 +16,7 @@ re-detected (subprocess) when dark_mode=auto.
 import json
 import os
 import re
+import socket
 import sys
 import threading
 import time
@@ -81,6 +82,7 @@ DEFAULT_CONFIG = {
     "pomodoro_paused_seconds": 0,    # accumulated pause duration for the paused entry
     "pomodoro_pause_entry_id": None, # entry id that paused_seconds applies to
     "dashboard_autoclose": True,  # dashboard opened from the overlay closes when another activity starts
+    "device_name": "",            # optional override: "laptop" or "pc" (auto-detected if empty)
 }
 
 # Server-Prefs (app_settings), die das Web-Dashboard steuert. Wenn der Server
@@ -356,7 +358,33 @@ def category_seconds_today(stats, cat_keys, now):
     return total
 
 
-def compute_display(timer, stats, base_ts, base_dur, cfg, theme_bg, mono, now, kde_activity="", alarm_ack=False):
+def detect_device_name(cfg=None, hostname=None, has_battery=None):
+    """Return presence device name ('laptop' or 'pc', or configured override)."""
+    cfg = cfg or {}
+    override = str(cfg.get("device_name") or "").strip().lower()
+    if override:
+        return override
+    host = (hostname if hostname is not None else socket.gethostname()).lower()
+    if "t14" in host or "laptop" in host:
+        return "laptop"
+    if has_battery is None:
+        try:
+            has_battery = any(name.startswith("BAT") for name in os.listdir("/sys/class/power_supply"))
+        except OSError:
+            has_battery = False
+    return "laptop" if has_battery else "pc"
+
+
+def _is_within_ring_window(server_alarm, now):
+    if not server_alarm:
+        return False
+    ring_until = _parse_iso(server_alarm.get("ring_until") or "")
+    if ring_until is None:
+        return True
+    return _now_in_tz(now, ring_until.tzinfo) < ring_until
+
+
+def compute_display(timer, stats, base_ts, base_dur, cfg, theme_bg, mono, now, kde_activity="", alarm_ack=False, server_alarm=None):
     """Pure render decision for the overlay window.
 
     Returns {"label", "sublabel", "pomodoro_label", "bg", "fg", "show_pause",
@@ -474,10 +502,18 @@ def compute_display(timer, stats, base_ts, base_dur, cfg, theme_bg, mono, now, k
         # Paused: zeigen "Pausiert" statt Countdown
         if cfg.get("show_pomodoro", False):
             pomodoro_label = "P Pause"
+    server_alarm_audible = False
+    if server_alarm:
+        kind = str(server_alarm.get("kind") or "server_alarm")
+        alarm = f"{alarm}+{kind}" if alarm else kind
+        server_alarm_audible = _is_within_ring_window(server_alarm, now)
+        if not pomodoro_label and server_alarm.get("label"):
+            pomodoro_label = str(server_alarm["label"])
     if alarm and alarm_ack:
         # user clicked the blinking overlay once -> quittieren, bis die
         # naechste Aktivitaet startet (kein Blinken mehr, Weckton aus)
         alarm = None
+        server_alarm_audible = False
     if alarm and int(mono) % 2 == 0:
         bg = ALARM_BG
     fg = fg_for_bg(bg)
@@ -491,7 +527,8 @@ def compute_display(timer, stats, base_ts, base_dur, cfg, theme_bg, mono, now, k
             "bg": bg, "fg": fg,
             "show_pause": show_pause, "show_repeat": show_repeat,
             "show_vibe_corner": show_vibe_corner, "show_grip": show_grip,
-            "alarm": alarm}
+            "alarm": alarm,
+            "alarm_audible": bool(alarm and (not server_alarm or server_alarm_audible))}
 
 
 def find_last_finished_entry(stats, exclude_activity_id, now):
@@ -807,6 +844,7 @@ class OverlayApp:
         self._last_alarm = None        # last pomodoro/countdown alarm state (for one-shot bell)
         self._alarm_ack = False         # user quittierte the blinking alarm with a click
         self._alarm_activity = None    # activity_id the current alarm belongs to
+        self._server_alarm = None      # active server-pushed alarm/pomodoro confirmation
         self._last_pomodoro = None     # last pomodoro row text (show/hide only on change)
         self._activity_job = None
 
@@ -1318,7 +1356,8 @@ class OverlayApp:
 
     def _ws_loop(self):
         ws_url = self.cfg["server_url"].rstrip("/").replace("https://", "wss://").replace("http://", "ws://")
-        url = f"{ws_url}/api/ws?token={self.cfg['api_token']}"
+        device = quote(detect_device_name(self.cfg), safe="")
+        url = f"{ws_url}/api/ws?token={self.cfg['api_token']}&device={device}"
         while True:
             try:
                 ws = websocket.create_connection(url, timeout=30)
@@ -1343,6 +1382,33 @@ class OverlayApp:
                     elif event == "sync_completed":
                         # sync may have changed activities/categories -> refetch meta too
                         self.root.after(0, lambda: self._fetch_stats(force_meta=True))
+                    elif event == "alarm_fired":
+                        payload = data.get("data") or {}
+                        self._server_alarm = {
+                            "kind": "server_alarm",
+                            "label": payload.get("label") or "Wecker",
+                            "ring_until": payload.get("ring_until"),
+                            "bib_mode": bool(data.get("bib_mode", payload.get("bib_mode", True))),
+                        }
+                        self._alarm_ack = False
+                        self.root.after(0, self._render)
+                    elif event == "alarm_dismissed":
+                        self._server_alarm = None
+                        self.root.after(0, self._render)
+                    elif event == "pomodoro_phase_changed":
+                        payload = data.get("data") or {}
+                        if payload.get("phase") == "awaiting_confirm":
+                            expired = data.get("expired_phase") or "work"
+                            lbl = "Pause fertig" if expired == "break" else "Pomodoro fertig"
+                            self._server_alarm = {
+                                "kind": "pomodoro_phase",
+                                "label": lbl,
+                                "ring_until": None,
+                            }
+                            self._alarm_ack = False
+                        else:
+                            self._server_alarm = None
+                        self.root.after(0, self._render)
                 ws.close()
             except Exception:
                 pass
@@ -1508,11 +1574,12 @@ class OverlayApp:
             datetime.now().astimezone(),
             kde_activity=self._kde_activity,
             alarm_ack=self._alarm_ack,
+            server_alarm=self._server_alarm,
         )
         # one-shot audible bell when a pomodoro/countdown alarm fires (opt-in,
         # default off; the visual blink is always active)
         alarm = d.get("alarm")
-        if alarm and alarm != self._last_alarm and self.cfg.get("alarm_sound", False):
+        if alarm and d.get("alarm_audible", True) and alarm != self._last_alarm and self.cfg.get("alarm_sound", False):
             try:
                 self.root.bell()
             except Exception:

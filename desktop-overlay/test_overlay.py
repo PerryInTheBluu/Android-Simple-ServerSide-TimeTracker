@@ -455,6 +455,46 @@ class TestPomodoroCountdownAlarm(unittest.TestCase):
         self.assertEqual(d_other["alarm"], "pomodoro")
         self.assertEqual(d_other["pomodoro_label"], "P 0:00")
 
+    def test_detect_device_name(self):
+        self.assertEqual(overlay.detect_device_name({"device_name": "laptop"}), "laptop")
+        self.assertEqual(overlay.detect_device_name({}, hostname="cachyos-T14s", has_battery=True), "laptop")
+        self.assertEqual(overlay.detect_device_name({}, hostname="pius-pc", has_battery=False), "pc")
+        self.assertEqual(overlay.detect_device_name({}, hostname="workstation", has_battery=True), "laptop")
+
+    def test_server_alarm_blink_ack_and_ring_until(self):
+        cfg = make_cfg()
+        timer = {"running": False, "entry": None, "has_active_fixed_entry": False, "fixed_entry": None}
+        # NOW is 2024-01-01T12:00:00+00:00 -> within ring_until (12:10)
+        sa_active = {
+            "kind": "server_alarm",
+            "label": "Bib Pause",
+            "ring_until": (NOW.replace(minute=10)).isoformat(),
+        }
+        d = overlay.compute_display(timer, STATS, None, 0, cfg, THEME_BG, 1000.0, NOW,
+                                    alarm_ack=False, server_alarm=sa_active)
+        self.assertEqual(d["alarm"], "server_alarm")
+        self.assertTrue(d["alarm_audible"])
+        self.assertEqual(d["bg"], overlay.ALARM_BG)
+        self.assertEqual(d["pomodoro_label"], "Bib Pause")
+
+        # After ack -> no blink, no sound
+        d_ack = overlay.compute_display(timer, STATS, None, 0, cfg, THEME_BG, 1000.0, NOW,
+                                        alarm_ack=True, server_alarm=sa_active)
+        self.assertIsNone(d_ack["alarm"])
+        self.assertFalse(d_ack["alarm_audible"])
+
+        # After ring_until expired (11:55 < NOW 12:00) -> visual blink stays, audible stops
+        sa_expired = {
+            "kind": "server_alarm",
+            "label": "Bib Pause",
+            "ring_until": (NOW.replace(hour=11, minute=55)).isoformat(),
+        }
+        d_exp = overlay.compute_display(timer, STATS, None, 0, cfg, THEME_BG, 1000.0, NOW,
+                                        alarm_ack=False, server_alarm=sa_expired)
+        self.assertEqual(d_exp["alarm"], "server_alarm")
+        self.assertFalse(d_exp["alarm_audible"])
+        self.assertEqual(d_exp["bg"], overlay.ALARM_BG)
+
 
 class TestDashboardUrl(unittest.TestCase):
     def test_autoclose_appends_param(self):

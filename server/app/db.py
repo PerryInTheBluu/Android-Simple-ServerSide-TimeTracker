@@ -255,6 +255,53 @@ class SiteUsageDaily(Base):
     updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
 
 
+class Alarm(Base):
+    """Scheduled or firing server-side alarm clock entry."""
+
+    __tablename__ = "alarms"
+    __table_args__ = (
+        Index("ix_alarms_user_due", "user_id", "enabled", "status", "fire_at"),
+    )
+
+    id = Column(String, primary_key=True, default=new_id)
+    user_id = Column(String, nullable=False, index=True)
+    label = Column(String, default="", nullable=False)
+    fire_at = Column(DateTime(timezone=True), nullable=False)
+    enabled = Column(Boolean, default=True, nullable=False)
+    bib_mode = Column(Boolean, default=True, nullable=False)
+    status = Column(String, default="scheduled", nullable=False)
+    snooze_count = Column(Integer, default=0, nullable=False)
+    fired_at = Column(DateTime(timezone=True), nullable=True)
+    ring_until = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+    deleted_at = Column(DateTime(timezone=True), nullable=True)
+
+
+class PomodoroCycle(Base):
+    """Server-side Pomodoro work/break cycle tracking."""
+
+    __tablename__ = "pomodoro_cycles"
+    __table_args__ = (
+        Index("ix_pomodoro_cycles_user_started", "user_id", "started_at"),
+    )
+
+    id = Column(String, primary_key=True, default=new_id)
+    user_id = Column(String, nullable=False, index=True)
+    started_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    ended_at = Column(DateTime(timezone=True), nullable=True)
+    work_min = Column(Integer, default=25, nullable=False)
+    break_min = Column(Integer, default=5, nullable=False)
+    phase = Column(String, default="work", nullable=False)
+    phase_started_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    phase_ends_at = Column(DateTime(timezone=True), nullable=False)
+    extra_break_min = Column(Integer, default=0, nullable=False)
+    aborted = Column(Boolean, default=False, nullable=False)
+    activity_id = Column(String, nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+
 def init_db() -> None:
     """Create tables. In production, Alembic migrations are used instead."""
     import app.models  # noqa: F401  ensure models are registered

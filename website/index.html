@@ -1651,13 +1651,22 @@ function getPomodoroCardHtml() {
     '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:' + (collapsed ? '0' : '8px') + '">' +
     '<h3 style="margin:0;font-size:13px;font-weight:600;display:flex;align-items:center;gap:6px;cursor:pointer" onclick="togglePomodoroCollapse()" title="' + (collapsed ? 'Aufklappen' : 'Einklappen') + '">' +
     '<span style="display:inline-flex;transition:transform 0.15s">' + '<svg class="monoIcon" viewBox="0 0 24 24" style="width:14px;height:14px;' + (collapsed ? '' : 'transform:rotate(90deg);') + '"><path d="' + ICONS.chevronRight + '"/></svg></span>' +
-    icon(ICONS.timer) + ' Pomodoro</h3>' +
+    icon(ICONS.timer) + ' Pomodoro' +
+    '<span id="pomodoroCyclesBadge" class="small muted" style="font-weight:500">Zyklen: 0</span>' +
+    '</h3>' +
     '<div style="display:flex;align-items:center;gap:8px">' +
+    '<span id="pomodoroPhaseStatus" class="small muted"></span>' +
     '<span id="pomodoroLiveStatus" class="small muted"></span>' +
     '<button type="button" id="pomodoroPauseBtn" class="offsetBtn" onclick="togglePomodoroPause()" title="Pomodoro pausieren/fortsetzen" style="padding:4px 8px">' + icon(ICONS.pause) + '</button>' +
     '</div>' +
     '</div>' +
     '<div id="pomodoroCardBody" style="display:' + (collapsed ? 'none' : 'block') + '">' +
+    '<div style="display:flex;align-items:center;flex-wrap:wrap;gap:6px;font-size:12px;margin-bottom:8px">' +
+    '<button type="button" class="offsetBtn" onclick="startServerPomodoro()" title="Server-Pomodoro starten" style="padding:4px 8px;display:inline-flex;align-items:center;gap:4px">' + icon(ICONS.play) + ' Start</button>' +
+    '<button type="button" class="offsetBtn" onclick="nextServerPomodoroPhase()" title="Naechste Phase (Work/Pause)" style="padding:4px 8px;display:inline-flex;align-items:center;gap:4px">' + icon(ICONS.chevronRight) + ' Weiter</button>' +
+    '<button type="button" class="offsetBtn" onclick="extendServerPomodoroBreak(5)" title="Pause um 5 min verlaengern" style="padding:4px 8px">+5 min</button>' +
+    '<button type="button" class="offsetBtn" onclick="stopServerPomodoro()" title="Pomodoro beenden" style="padding:4px 8px;display:inline-flex;align-items:center;gap:4px">' + icon(ICONS.stop) + ' Stopp</button>' +
+    '</div>' +
     '<div style="display:flex;align-items:center;flex-wrap:wrap;gap:10px;font-size:12px">' +
     '<label style="display:flex;align-items:center;gap:4px" title="Phase-Dauer in Minuten (0=aus)">' + icon(ICONS.timer) +
     '<input type="number" id="pomodoroMinutesInput" min="0" max="240" step="1" style="width:56px;padding:4px 6px;font-size:12px">' +
@@ -1673,6 +1682,19 @@ function getPomodoroCardHtml() {
     '</label> ' +
     '<button type="button" class="offsetBtn" onclick="savePomodoroPrefs()" title="Einstellungen speichern" style="padding:4px 8px">' + icon(ICONS.save) + '</button>' +
     '<span id="pomodoroSaveStatus" class="small muted"></span>' +
+    '</div>' +
+    '<div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:6px;font-size:12px">' +
+    '<div style="display:flex;align-items:center;flex-wrap:wrap;gap:6px">' +
+    '<span style="display:inline-flex;align-items:center;gap:4px;font-weight:600">' + icon(ICONS.bell) + ' Wecker</span>' +
+    '<input type="time" id="alarmTimeInput" style="padding:3px 6px;font-size:12px">' +
+    '<input type="text" id="alarmLabelInput" placeholder="Label" maxlength="80" style="width:120px;padding:3px 6px;font-size:12px">' +
+    '<label style="display:flex;align-items:center;gap:4px" title="Bib-Modus (Ton nur bei BT-Audio)">' +
+    '<input type="checkbox" id="alarmBibModeInput" checked style="accent-color:var(--accent)"> Bib' +
+    '</label>' +
+    '<button type="button" class="offsetBtn" onclick="createServerAlarm()" style="padding:4px 8px">Wecker setzen</button>' +
+    '<span id="alarmSaveStatus" class="small muted"></span>' +
+    '</div>' +
+    '<div id="alarmListContainer" style="display:flex;flex-direction:column;gap:4px"></div>' +
     '</div>' +
     '</div>' +
     '</div>';
@@ -2734,6 +2756,167 @@ function updatePomodoroLiveStatus() {
     parts.push(remaining > 0 ? "Countdown restlich " + formatElapsedSeconds(remaining) : "Countdown abgelaufen");
   }
   el.textContent = parts.join(" · ");
+}
+
+let SERVER_POMODORO_STATS = null;
+let SERVER_ALARMS = [];
+
+function getAuthToken() {
+  return $("token") ? $("token").value.trim() : "";
+}
+
+function renderServerPomodoroStats() {
+  const badge = $("pomodoroCyclesBadge");
+  const phaseEl = $("pomodoroPhaseStatus");
+  if (badge) {
+    const n = SERVER_POMODORO_STATS ? (SERVER_POMODORO_STATS.consecutive_cycles || 0) : 0;
+    badge.textContent = "Zyklen: " + n;
+  }
+  if (phaseEl) {
+    const cyc = SERVER_POMODORO_STATS ? SERVER_POMODORO_STATS.current_cycle : null;
+    if (!cyc) {
+      phaseEl.textContent = "";
+    } else if (cyc.phase === "awaiting_confirm") {
+      phaseEl.textContent = "Phase abgelaufen";
+    } else if (cyc.phase === "break") {
+      phaseEl.textContent = "Pause";
+    } else if (cyc.phase === "work") {
+      phaseEl.textContent = "Fokus";
+    } else {
+      phaseEl.textContent = "";
+    }
+  }
+}
+
+async function fetchPomodoroStats() {
+  const token = getAuthToken();
+  if (!token || typeof fetch !== "function") return;
+  try {
+    const resp = await fetch("/api/pomodoro/stats", { headers: { Authorization: "Bearer " + token } });
+    if (!resp.ok) return;
+    SERVER_POMODORO_STATS = await resp.json();
+    renderServerPomodoroStats();
+  } catch (e) {}
+}
+
+async function callServerPomodoro(path, body) {
+  const token = getAuthToken();
+  const status = $("pomodoroSaveStatus");
+  if (!token || typeof fetch !== "function") {
+    if (status) status.textContent = "Token fehlt.";
+    return;
+  }
+  try {
+    const resp = await fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+      body: JSON.stringify(body || {}),
+    });
+    if (status) status.textContent = resp.ok ? "OK" : "Fehler: HTTP " + resp.status;
+    await fetchPomodoroStats();
+    if (typeof fetchCurrentTimer === "function") fetchCurrentTimer();
+  } catch (e) {
+    if (status) status.textContent = "Anfrage fehlgeschlagen.";
+  }
+}
+
+function startServerPomodoro() { return callServerPomodoro("/api/pomodoro/start", {}); }
+function nextServerPomodoroPhase() { return callServerPomodoro("/api/pomodoro/next", { switch_activity: true }); }
+function extendServerPomodoroBreak(minutes) { return callServerPomodoro("/api/pomodoro/extend-break", { minutes: minutes || 5 }); }
+function stopServerPomodoro() { return callServerPomodoro("/api/pomodoro/stop", {}); }
+
+function renderAlarmList() {
+  const container = $("alarmListContainer");
+  if (!container) return;
+  const activeAlarms = (SERVER_ALARMS || []).filter((a) => a && a.status !== "dismissed");
+  if (!activeAlarms.length) {
+    container.innerHTML = "";
+    return;
+  }
+  container.innerHTML = activeAlarms.map((a) => {
+    const dt = new Date(a.fire_at);
+    const hhmm = Number.isFinite(dt.getTime())
+      ? String(dt.getHours()).padStart(2, "0") + ":" + String(dt.getMinutes()).padStart(2, "0")
+      : "";
+    const label = escapeHtml(a.label || "Wecker");
+    const statusText = a.status === "firing" ? "klingelt" : (a.status === "snoozed" ? "snooze" : "");
+    const bibText = a.bib_mode ? "Bib" : "Ton";
+    return '<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:3px 6px;border:1px solid var(--line);border-radius:6px">' +
+      '<span>' + escapeHtml(hhmm) + ' ' + label + ' <span class="small muted">(' + bibText + (statusText ? ', ' + statusText : '') + ')</span></span>' +
+      '<span style="display:flex;gap:4px">' +
+      '<button type="button" class="offsetBtn" onclick="snoozeServerAlarm(\'' + escapeHtml(a.id) + '\', 5)" style="padding:2px 6px;font-size:11px">Snooze +5m</button>' +
+      '<button type="button" class="offsetBtn" onclick="dismissServerAlarm(\'' + escapeHtml(a.id) + '\')" style="padding:2px 6px;font-size:11px">Quittieren</button>' +
+      '</span></div>';
+  }).join("");
+}
+
+async function fetchAlarms() {
+  const token = getAuthToken();
+  if (!token || typeof fetch !== "function") return;
+  try {
+    const resp = await fetch("/api/alarms", { headers: { Authorization: "Bearer " + token } });
+    if (!resp.ok) return;
+    SERVER_ALARMS = await resp.json();
+    renderAlarmList();
+  } catch (e) {}
+}
+
+async function createServerAlarm() {
+  const token = getAuthToken();
+  const status = $("alarmSaveStatus");
+  const timeEl = $("alarmTimeInput");
+  const labelEl = $("alarmLabelInput");
+  const bibEl = $("alarmBibModeInput");
+  if (!token || typeof fetch !== "function") {
+    if (status) status.textContent = "Token fehlt.";
+    return;
+  }
+  const hhmm = timeEl && timeEl.value ? timeEl.value.trim() : "";
+  if (!/^\d{2}:\d{2}$/.test(hhmm)) {
+    if (status) status.textContent = "Uhrzeit HH:MM waehlen.";
+    return;
+  }
+  const [hh, mm] = hhmm.split(":").map((n) => parseInt(n, 10));
+  const target = new Date();
+  target.setHours(hh, mm, 0, 0);
+  if (target.getTime() <= Date.now()) target.setDate(target.getDate() + 1);
+  try {
+    const resp = await fetch("/api/alarms", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+      body: JSON.stringify({
+        fire_at: target.toISOString(),
+        label: labelEl ? labelEl.value.trim() : "",
+        bib_mode: !!(bibEl && bibEl.checked),
+      }),
+    });
+    if (status) status.textContent = resp.ok ? "Gesetzt" : "Fehler: HTTP " + resp.status;
+    if (resp.ok && labelEl) labelEl.value = "";
+    await fetchAlarms();
+  } catch (e) {
+    if (status) status.textContent = "Speichern fehlgeschlagen.";
+  }
+}
+
+async function snoozeServerAlarm(id, minutes) {
+  const token = getAuthToken();
+  if (!token || typeof fetch !== "function") return;
+  await fetch("/api/alarms/" + encodeURIComponent(id) + "/snooze", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+    body: JSON.stringify({ minutes: minutes || 5 }),
+  }).catch(() => {});
+  await fetchAlarms();
+}
+
+async function dismissServerAlarm(id) {
+  const token = getAuthToken();
+  if (!token || typeof fetch !== "function") return;
+  await fetch("/api/alarms/" + encodeURIComponent(id) + "/dismiss", {
+    method: "POST",
+    headers: { Authorization: "Bearer " + token },
+  }).catch(() => {});
+  await fetchAlarms();
 }
 
 // Section nur zeigen, wenn die Uni-Kacheln sichtbar sind: im Uni-Tab
@@ -5082,11 +5265,17 @@ function startTimerPolling() {
   if (conflictPollInterval) clearInterval(conflictPollInterval);
   fetchCurrentTimer();
   fetchConflicts();
+  fetchPomodoroStats();
+  fetchAlarms();
   // Autoclose-Modus: schnelleres Polling, damit Activity-Wechsel
   // innerhalb der Grace-Period erkannt werden (~1s statt 5s).
   const pollMs = DASHBOARD_AUTOCLOSE ? 1000 : 5000;
   timerPollInterval = setInterval(fetchCurrentTimer, pollMs);
-  conflictPollInterval = setInterval(fetchConflicts, 30000);
+  conflictPollInterval = setInterval(() => {
+    fetchConflicts();
+    fetchPomodoroStats();
+    fetchAlarms();
+  }, 30000);
 }
 
 async function load() {
