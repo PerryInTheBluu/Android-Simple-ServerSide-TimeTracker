@@ -2245,6 +2245,104 @@ def test_timer_start_colon_shorthand_resolves_activity_and_tag():
     assert json.loads(body["entry"]["tags"]) == [{"id": "tag-lifting-1", "value": None}]
 
 
+def test_timer_start_if_not_running_and_conditional_stop_edge_cases():
+    import json
+    from app.api import utcnow
+
+    client = TestClient(app)
+    token = create_isolated_user("timer-haos-edge-cases")
+    headers = auth_headers(token)
+
+    sport = client.post(
+        "/api/activities",
+        json={"name": "Sport", "color": "#4CAF50", "color_id": 1, "icon": "dumbbell"},
+        headers=headers,
+    ).json()
+    shower = client.post(
+        "/api/activities",
+        json={"name": "Duschen", "color": "#2196F3", "color_id": 2, "icon": "shower"},
+        headers=headers,
+    ).json()
+    r_tag = push_item(
+        client,
+        token,
+        "record_tag",
+        {
+            "id": "tag-lifting-edge",
+            "name": "lifting",
+            "color": "#FF9800",
+            "archived": False,
+            "updated_at": utcnow().isoformat(),
+        },
+    )
+    assert r_tag["applied"] == 1
+
+    # 1. Start sport:lifting
+    first = client.post(
+        "/api/timer/start",
+        json={"activity_name": "sport:lifting", "if_not_running": True},
+        headers=headers,
+    ).json()
+    assert first["running"] is True
+    assert first.get("already_running") is None
+    first_id = first["entry"]["id"]
+    first_started_at = first["entry"]["started_at"]
+
+    # 2. Starting sport:lifting again with if_not_running=True keeps exact same entry
+    second = client.post(
+        "/api/timer/start",
+        json={"activity_name": "sport:lifting", "if_not_running": True},
+        headers=headers,
+    ).json()
+    assert second["running"] is True
+    assert second["already_running"] is True
+    assert second["entry"]["id"] == first_id
+    assert second["entry"]["started_at"] == first_started_at
+
+    # 3. Running "Sport" WITHOUT tag lifting switches cleanly when if_not_running=True
+    sport_no_tag = client.post(
+        "/api/timer/start",
+        json={"activity_id": sport["id"]},
+        headers=headers,
+    ).json()
+    switched = client.post(
+        "/api/timer/start",
+        json={"activity_name": "sport:lifting", "if_not_running": True},
+        headers=headers,
+    ).json()
+    assert switched["running"] is True
+    assert switched.get("already_running") is None
+    assert switched["entry"]["id"] != sport_no_tag["entry"]["id"]
+    assert json.loads(switched["entry"]["tags"]) == [{"id": "tag-lifting-edge", "value": None}]
+
+    # 4. Conditional stop stops sport:lifting when it is the active entry
+    stopped = client.post(
+        "/api/timer/stop",
+        json={"activity_name": "sport:lifting"},
+        headers=headers,
+    ).json()
+    assert stopped["running"] is False
+    assert stopped["stopped"]["id"] == switched["entry"]["id"]
+
+    # 5. Conditional stop for sport:lifting leaves "Duschen" running untouched
+    duschen_run = client.post(
+        "/api/timer/start",
+        json={"activity_id": shower["id"]},
+        headers=headers,
+    ).json()
+    skipped = client.post(
+        "/api/timer/stop",
+        json={"activity_name": "sport:lifting"},
+        headers=headers,
+    ).json()
+    assert skipped["running"] is True
+    assert skipped["stopped"] is None
+    assert skipped["skipped_different_activity"] is True
+    curr = client.get("/api/timer/current", headers=headers).json()
+    assert curr["running"] is True
+    assert curr["entry"]["id"] == duschen_run["entry"]["id"]
+
+
 
 
 

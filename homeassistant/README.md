@@ -67,8 +67,8 @@ In Home Assistant unter **Entwicklerwerkzeuge** ➔ **YAML-Konfiguration neu lad
 ## 5. Sport-Toggle (`input_boolean.sport`)
 
 Das Package definiert den Toggle `input_boolean.sport` samt zwei Automationen:
-- **Ein (`off` → `on`)**: Ruft `rest_command.timetracker_start_activity` mit `activity_name: "sport:lifting"` auf. Gibt es eine Aktivität namens `sport:lifting`, wird sie direkt gestartet. Andernfalls löst der Server `sport` als Aktivität und `lifting` als `SyncTag` auf.
-- **Aus (`on` → `off`)**: Ruft `rest_command.timetracker_stop_timer` auf und beendet das aktive Tracking.
+- **Ein (`off` → `on`)**: Ruft `rest_command.timetracker_start_activity` mit `activity_name: "sport:lifting"` und `if_not_running: true` auf. Gibt es eine Aktivität namens `sport:lifting`, wird sie direkt gestartet. Andernfalls löst der Server `sport` als Aktivität und `lifting` als `SyncTag` auf. Läuft `sport:lifting` bereits, wird der bestehende Eintrag nahtlos weitergetrackt (kein Teilen, ursprüngliche Startzeit bleibt erhalten).
+- **Aus (`on` → `off`)**: Ruft `rest_command.timetracker_stop_timer` mit `activity_name: "sport:lifting"` auf. Stoppt nur, wenn `sport:lifting` noch läuft; läuft inzwischen eine andere Aktivität (z. B. `Duschen`), bleibt diese unberührt.
 - Anschließend wird `sensor.timetracker_status` sofort aktualisiert.
 
 ---

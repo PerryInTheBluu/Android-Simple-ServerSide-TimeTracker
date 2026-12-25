@@ -58,7 +58,7 @@ rest_command:
       Authorization: !secret timetracker_token
       Content-Type: "application/json"
     payload: >
-      {"activity_name": "{{ activity_name }}"}
+      {"activity_name": "{{ activity_name }}", "if_not_running": true}
 
   timetracker_stop_timer:
     url: "https://time.ts.piusdischinger.com/api/timer/stop"
@@ -66,7 +66,8 @@ rest_command:
     headers:
       Authorization: !secret timetracker_token
       Content-Type: "application/json"
-    payload: "{}"
+    payload: >
+      {% if activity_name is defined and activity_name %}{"activity_name": "{{ activity_name }}"}{% else %}{}{% endif %}
 
 # ---------------------------------------------------------------------------
 # Toggles & Automations (Sport-Tracking)
@@ -101,6 +102,8 @@ automation:
         to: "off"
     action:
       - service: rest_command.timetracker_stop_timer
+        data:
+          activity_name: "sport:lifting"
       - service: homeassistant.update_entity
         target:
           entity_id: sensor.timetracker_status
